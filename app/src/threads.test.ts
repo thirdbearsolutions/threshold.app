@@ -41,19 +41,23 @@ test("a flag re-sent with each revision shows once, as its newest copy", () => {
     // Same line, different words: a different flag.
     ev(24, { ...flag, text: "and this" }),
   ];
-  assert.deepEqual([...repeatedFlags(events)].sort((a, b) => a - b), [3, 14]);
+  assert.deepEqual([...repeatedFlags(events).keys()].sort((a, b) => a - b), [3, 14]);
+  assert.equal(repeatedFlags(events).get(3), 23, "shown in its place: the newest copy");
   assert.deepEqual(withoutRepeatedFlags(events).map((e) => e.seq), [1, 10, 20, 23, 24]);
 });
 
-test("an answered copy of a repeated flag stays, and the bare copies go", () => {
+test("an answered copy from this revision stands in for the bare copies", () => {
   const flag = { file: "a.ts", line_content: "x()", flag: "caution" as const, text: "risky" };
-  const events = [
-    ev(2, flag),
-    ev(3, { from: "human", in_reply_to: 2, text: "why?" }),
-    ev(5, flag),
-    ev(6, flag),
-  ];
-  assert.deepEqual([...repeatedFlags(events)].sort((a, b) => a - b), [5, 6]);
+  const events = [ev(2, flag), ev(3, { from: "human", in_reply_to: 2, text: "why?" }), ev(5, flag), ev(6, { ...flag, line_content: "  x()  " })];
+  assert.deepEqual([...repeatedFlags(events).entries()].sort(), [[5, 2], [6, 2]]);
+});
+
+test("after a revision the newest copy stays beside an answered older one", () => {
+  // The older copy may be outdated once the code moved; the newest was
+  // written against the code on screen, so the line keeps its flag.
+  const flag = { file: "a.ts", line_content: "x()", flag: "caution" as const, text: "risky" };
+  const events = [ev(2, flag), ev(3, { from: "human", in_reply_to: 2, text: "why?" }), ev(4, { kind: "revised" }), ev(5, flag), ev(6, { kind: "revised" }), ev(7, flag)];
+  assert.deepEqual([...repeatedFlags(events).entries()], [[5, 7]]);
 });
 
 test("the reviewer's notes are never folded, however alike", () => {

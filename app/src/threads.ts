@@ -17,28 +17,32 @@ export function threadOf(events: SessionEvent[], root: number): SessionEvent[] {
   return events.filter((e) => ids.has(e.seq));
 }
 
-/** Seqs of Claude's flags that repeat another flag word for word.
+/** Claude's flags that repeat another flag word for word, each mapped to
+ *  the copy that is shown in its place.
  *
- *  Flags carry across revisions while their line is still there, so an
- *  agent that sends the same flag again after a `revised` event has said
- *  nothing new. Without this the line shows one mark per revision. Same
- *  file, line text, kind and words make a copy. A copy someone has
- *  answered is a conversation and always stays. Of the copies nobody has
- *  answered, the newest stays, unless an answered copy is already showing. */
-export function repeatedFlags(events: SessionEvent[]): Set<number> {
+ *  An agent that sends the same flag again after a `revised` event has
+ *  said nothing new, and without this the line shows one mark per
+ *  revision. Same file, line text (ignoring surrounding whitespace), kind
+ *  and words make a copy. A copy someone has answered is a conversation
+ *  and always stays. The newest copy stays too, since it was written
+ *  against the code on screen, unless an answered copy was also written
+ *  after the last revision. Every other copy is hidden. */
+export function repeatedFlags(events: SessionEvent[]): Map<number, number> {
   const groups = new Map<string, SessionEvent[]>();
   for (const e of events) {
     if (e.kind !== "note" || e.from !== "agent" || !e.flag || e.in_reply_to != null) continue;
-    const key = JSON.stringify([e.file ?? null, e.line_content ?? null, e.flag, e.text ?? ""]);
+    const key = JSON.stringify([e.file ?? null, (e.line_content ?? "").trim(), e.flag, e.text ?? ""]);
     groups.set(key, [...(groups.get(key) ?? []), e]);
   }
-  const hidden = new Set<number>();
+  const lastRevised = Math.max(0, ...events.filter((e) => e.from === "agent" && e.kind === "revised").map((e) => e.seq));
+  const hidden = new Map<number, number>();
   for (const copies of groups.values()) {
     if (copies.length < 2) continue;
     const answered = copies.filter((c) => threadOf(events, c.seq).length > 1);
-    const bare = copies.filter((c) => !answered.includes(c));
-    const keep = answered.length ? null : bare[bare.length - 1];
-    for (const c of bare) if (c !== keep) hidden.add(c.seq);
+    const current = answered.filter((c) => c.seq > lastRevised);
+    const newest = copies[copies.length - 1];
+    const shown = current.length ? current[current.length - 1] : newest;
+    for (const c of copies) if (c !== shown && !answered.includes(c)) hidden.set(c.seq, shown.seq);
   }
   return hidden;
 }

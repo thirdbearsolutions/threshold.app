@@ -352,19 +352,20 @@ pub fn flagged(events: &[Event]) -> Vec<&Event> {
 }
 
 /// Seqs of Claude's flags that repeat another flag word for word: same
-/// file, line text, kind and words. A copy someone has answered is a
-/// conversation and always stays. Of the copies nobody has answered, the
-/// newest stays, unless an answered copy is already showing. The UI hides
-/// the same ones (`threads.ts`, `repeatedFlags`).
+/// file, line text (ignoring surrounding whitespace), kind and words. A
+/// copy someone has answered is a conversation and always stays. The
+/// newest copy stays too, since it was written against the code on
+/// screen, unless an answered copy was also written after the last
+/// revision. The UI hides the same ones (`threads.ts`, `repeatedFlags`).
 pub fn repeated_flags(events: &[Event]) -> std::collections::HashSet<u64> {
-    type Key<'a> = (Option<&'a str>, Option<&'a str>, Flag, &'a str);
+    type Key<'a> = (Option<&'a str>, &'a str, Flag, &'a str);
     let mut groups: Vec<(Key, Vec<u64>)> = Vec::new();
     for e in events {
         if e.from != Author::Agent {
             continue;
         }
         let Body::Note { flag: Some(flag), in_reply_to: None, file, line_content, text, .. } = &e.body else { continue };
-        let key = (file.as_deref(), line_content.as_deref(), *flag, text.as_str());
+        let key = (file.as_deref(), line_content.as_deref().unwrap_or("").trim(), *flag, text.as_str());
         match groups.iter_mut().find(|(k, _)| *k == key) {
             Some((_, seqs)) => seqs.push(e.seq),
             None => groups.push((key, vec![e.seq])),
@@ -385,11 +386,17 @@ pub fn repeated_flags(events: &[Event]) -> std::collections::HashSet<u64> {
         }
         any
     };
+    let last_revised = events
+        .iter()
+        .filter(|e| e.from == Author::Agent && matches!(e.body, Body::Revised { .. }))
+        .map(|e| e.seq)
+        .max()
+        .unwrap_or(0);
     let mut hidden = std::collections::HashSet::new();
     for (_, seqs) in groups.iter().filter(|(_, s)| s.len() > 1) {
-        let bare: Vec<u64> = seqs.iter().copied().filter(|s| !answered(*s)).collect();
-        let keep = if bare.len() == seqs.len() { bare.last().copied() } else { None };
-        hidden.extend(bare.into_iter().filter(|s| Some(*s) != keep));
+        let answered: Vec<u64> = seqs.iter().copied().filter(|s| answered(*s)).collect();
+        let shown = answered.iter().copied().filter(|s| *s > last_revised).last().unwrap_or(*seqs.last().unwrap());
+        hidden.extend(seqs.iter().copied().filter(|s| *s != shown && !answered.contains(s)));
     }
     hidden
 }
@@ -1100,7 +1107,9 @@ mod tests {
         let mut events = vec![flag(3, 40, "look here"), flag(14, 44, "look here"), flag(23, 47, "look here"), flag(24, 47, "and this")];
         assert_eq!(flagged(&events).iter().map(|e| e.seq).collect::<Vec<_>>(), vec![23, 24]);
 
-        // Once the first copy is answered it is the one that stays.
+        // An answered copy always stays. With no revision events in this
+        // log it was written against the code on screen, so it stands in
+        // for the bare copies.
         events.push(Event {
             seq: 25,
             at_ms: 25,
@@ -1109,5 +1118,11 @@ mod tests {
             body: Body::Note { text: "why?".into(), file: None, line: None, line_content: None, chapter: None, in_reply_to: Some(3), flag: None },
         });
         assert_eq!(flagged(&events).iter().map(|e| e.seq).collect::<Vec<_>>(), vec![3, 24]);
+
+        // After a revision the newest copy stays beside it: the old one may
+        // no longer be on the code on screen.
+        events.push(Event { seq: 26, at_ms: 26, from: Author::Agent, revision: None, body: Body::Revised { to: "main...HEAD".into(), note: None } });
+        events.push(flag(27, 49, "look here"));
+        assert_eq!(flagged(&events).iter().map(|e| e.seq).collect::<Vec<_>>(), vec![3, 24, 27]);
     }
 }
