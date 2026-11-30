@@ -93,7 +93,9 @@ diff:
   preview shows the words alone.
 - **Markdown and images.** A changed Markdown file is rendered, with the
   changed blocks marked (an edited table row is tinted in place), and its
-  relative images inline. Changed images
+  relative images inline. Inside an edited paragraph, list item or table
+  cell, the words that are new are highlighted and the words that went
+  are struck through, so a small edit reads as one. Changed images
   are shown, before and after. A web or mail link in a rendered file
   opens in your browser, however you activate it; a path into the repo
   or an anchor does nothing. Threshold's own window never navigates
@@ -316,8 +318,10 @@ handed to the system (http, https and mailto, never `file:`, another
 app's scheme or anything git-option-shaped) and which pages the window
 may load (only Threshold's own).
 
-The UI's pure logic (the inbox, threads and when one is settled, drafts, Markdown rendering for
-files and for messages, what a link does, the outline, and the scroll invariant: a region's position is a function of
+The UI's pure logic (the inbox, threads and when one is settled, drafts,
+Markdown rendering for files and for messages, which words of an edited
+passage changed, what a link does, the outline, and the scroll
+invariant: a region's position is a function of
 its key, and rendering never changes it) is tested with `npm test`.
 
 ## Status

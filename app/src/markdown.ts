@@ -51,6 +51,15 @@ export interface Changes {
   /** The text of those removed lines, under the same keys. Says whether
    *  what went was rows of a table or something else beside one. */
   removedText?: Map<number, string[]>;
+  /** Passages rewritten in place: the new-side lines `from`..`to`, and
+   *  the lines they replaced. What the word-level marks are made from. */
+  rewrites?: Rewrite[];
+}
+
+export interface Rewrite {
+  from: number;
+  to: number;
+  old: string[];
 }
 
 /** The changes made by `hunks` of `file`, or all of them. */
@@ -58,6 +67,7 @@ export function changesOf(file: DiffFile, hunks?: number[]): Changes {
   const changed = new Set<number>();
   const removedBefore = new Map<number, number>();
   const removedText = new Map<number, string[]>();
+  const rewrites: Rewrite[] = [];
   const gone = (n: number, lines: string[]) => {
     removedBefore.set(n, (removedBefore.get(n) ?? 0) + lines.length);
     removedText.set(n, [...(removedText.get(n) ?? []), ...lines]);
@@ -69,11 +79,17 @@ export function changesOf(file: DiffFile, hunks?: number[]): Changes {
     const m = /\+(\d+)/.exec(hunk.header);
     let n = m ? Number(m[1]) : 1;
     let removed: string[] = [];
+    // The rewrite the added lines being read belong to, if any.
+    let rewriting: Rewrite | null = null;
     for (const line of hunk.lines) {
       if (line.kind === "removed") {
         removed.push(line.content);
+        rewriting = null;
         continue;
       }
+      if (line.kind === "added" && removed.length) rewrites.push((rewriting = { from: n, to: n, old: removed }));
+      else if (line.kind === "added" && rewriting) rewriting.to = n;
+      else rewriting = null;
       // Removed lines followed by added ones are those lines rewritten,
       // which the added lines already mark. Only removed lines followed
       // by unchanged ones are gone without replacement.
@@ -84,7 +100,7 @@ export function changesOf(file: DiffFile, hunks?: number[]): Changes {
     }
     if (removed.length) gone(n, removed);
   }
-  return { changed, removedBefore, removedText };
+  return { changed, removedBefore, removedText, rewrites };
 }
 
 /** Block tokens that stand for something a reader sees as one unit. */
@@ -132,8 +148,9 @@ function covering(blocks: Block[], line: number): Block[] {
 }
 
 function addClass(t: Token, cls: string): void {
-  const now = t.attrGet("class");
-  t.attrSet("class", now ? `${now} ${cls}` : cls);
+  const now = (t.attrGet("class") ?? "").split(" ").filter(Boolean);
+  for (const c of cls.split(" ")) if (!now.includes(c)) now.push(c);
+  t.attrSet("class", now.join(" "));
 }
 
 function createRenderer(): MarkdownIt {
@@ -223,7 +240,302 @@ export function renderMarkdown(source: string, changes: Changes, notedLines: num
   }
 
   markRowCells(tokens);
+  markWords(tokens, source.split("\n"), changes);
   return md.renderer.render(tokens, md.options, env);
+}
+
+/** Inside a block that was edited, mark the words that are new
+ *  (`<ins class="md-ins">`) and show the ones that went
+ *  (`<del class="md-del">`), so a small edit reads as a small edit and
+ *  not as a whole new paragraph.
+ *
+ *  A block at a time, not a diff hunk at a time. Git reports the lines
+ *  of a wrapped paragraph that changed, which is rarely the whole
+ *  paragraph, so the block's old text is put back together (its
+ *  unchanged lines, and what the changed ones replaced) and compared
+ *  with its new text as a whole. A table row is compared cell by cell.
+ *
+ *  Only where the new text is recognisably the old one edited; a block
+ *  that shares little with what it replaced is left as simply changed.
+ *  A link's address is not prose and is not compared. Nothing is marked
+ *  inside a code block. Wherever no words are marked, the bar beside
+ *  the block and the diff still say it changed. */
+function markWords(tokens: Token[], lines: string[], changes: Changes): void {
+  const rewrites = changes.rewrites ?? [];
+  if (!tokens.length || (!rewrites.length && !changes.removedText?.size)) return;
+  const Tok = tokens[0].constructor as new (type: string, tag: string, nesting: number) => Token;
+  const raw = (html: string) => Object.assign(new Tok("html_inline", "", 0), { content: html });
+  const text = (content: string) => Object.assign(new Tok("text", "", 0), { content });
+  const del = (gone: string, after = " ") => raw(`<del class="md-del">${md.utils.escapeHtml(gone)}</del>${after}`);
+
+  // Rewrites by each new-side line they cover, and how the old lines of
+  // each line up with its new ones.
+  const byLine = new Map<number, Rewrite>();
+  for (const r of rewrites) for (let n = r.from; n <= r.to; n++) byLine.set(n, r);
+  const aligned = new Map<Rewrite, Alignment | null>();
+  const alignmentOf = (r: Rewrite): Alignment | null => {
+    if (!aligned.has(r)) aligned.set(r, alignLines(r.old, lines.slice(r.from - 1, r.to)));
+    return aligned.get(r)!;
+  };
+  // The comparison is quadratic in a block's words. A file rewritten
+  // from top to bottom stops getting word marks rather than stalling.
+  let budget = 4_000_000;
+
+  /** What new-side lines `first`..`last` replaced, or null when the diff
+   *  did not touch them or the rewrite is too large to line up.
+   *
+   *  A diff says which run of lines replaced which, not which line
+   *  became which, so each rewrite's old lines are matched to its new
+   *  ones by what they say (see `alignLines`). An old line with no
+   *  counterpart was removed: if it continued a paragraph, it is shown
+   *  with the line it followed; if it was an item, row or paragraph of
+   *  its own, it is not this block's to show. */
+  const before = (first: number, last: number): string[] | null => {
+    const out: string[] = [];
+    let touched = false;
+    for (let n = first; n <= last; n++) {
+      // Lines removed from inside the block. Ones removed just above it
+      // belonged to whatever stood there.
+      if (n > first && changes.removedText?.has(n)) { out.push(...changes.removedText.get(n)!); touched = true; }
+      const r = byLine.get(n);
+      if (!r) {
+        // A line added outright stood nowhere before.
+        if (changes.changed.has(n)) touched = true;
+        else out.push(lines[n - 1] ?? "");
+        continue;
+      }
+      touched = true;
+      const al = alignmentOf(r);
+      if (!al) return null;
+      const j = al.oldOf[n - r.from];
+      if (j < 0) continue;
+      const loose = (k: number) => k >= 0 && k < r.old.length && !al.paired[k] && !startsOwn(r.old[k]);
+      // Removed lines that led into the first matched line of the rewrite.
+      if (al.oldOf.findIndex((x) => x >= 0) === n - r.from) {
+        let k = j;
+        while (loose(k - 1)) k--;
+        out.push(...r.old.slice(k, j));
+      }
+      out.push(r.old[j]);
+      // Removed lines that followed this one.
+      for (let k = j + 1; loose(k); k++) out.push(r.old[k]);
+    }
+    return touched ? out : null;
+  };
+
+  /** Mark the words of one piece of rendered text (`inline`), given the
+   *  source it was written as now and before. */
+  const mark = (inline: Token, nowText: string, oldText: string, item = false): void => {
+    const oldProse = asProse(oldText, item);
+    const was = [...oldProse.matchAll(WORD)];
+    const now = wordsOf(asProse(nowText, item));
+    // Nothing stood here before: the passage is new, which the bar says.
+    if (!was.length) return;
+    budget -= was.length * now.length;
+    if (budget < 0) return;
+    const diff = diffWords(was.map((m) => m[0].toLowerCase()), now.map((w) => w.toLowerCase()));
+    if (!diff) return;
+    // A passage that shares little with what it replaced is simply new,
+    // unless both are a few words (a number in a table cell, a one-word
+    // list item, a cell emptied): those are short enough to show whole,
+    // old then new.
+    if (!isEdit(diff, was.length, now.length) && Math.max(was.length, now.length) > SHORT) return;
+    if (!diff.inserted.includes(true) && !diff.removed.size) return;
+    const d = diff;
+
+    let next = 0; // the first new word not yet found in the rendered text
+    let flushed = 0; // removals before this word index are already shown
+    /** What was removed before new word `k`, as it read (each run of
+     *  removed words with what stood between them), shown once. */
+    const goneBefore = (k: number): string => {
+      const out: string[] = [];
+      for (; flushed <= k; flushed++) {
+        const old = d.removed.get(flushed) ?? [];
+        for (let a = 0; a < old.length; ) {
+          let b = a;
+          while (b + 1 < old.length && old[b + 1] === old[b] + 1) b++;
+          const slice = oldProse.slice(was[old[a]].index, was[old[b]].index + was[old[b]][0].length);
+          // Its Markdown marks are not part of what it said.
+          out.push(slice.replace(/[*`|[\]]/g, "").replace(/\s+/g, " ").trim());
+          a = b + 1;
+        }
+      }
+      return out.filter(Boolean).join(" … ");
+    };
+    /** The index of `word` among the new words, from `next` on. */
+    const find = (word: string): number => {
+      const w = word.toLowerCase();
+      for (let k = next; k < now.length; k++) if (now[k].toLowerCase() === w) return k;
+      return -1;
+    };
+
+    const out: Token[] = [];
+    for (const child of inline.children ?? []) {
+      if (child.type === "code_inline") {
+        let any = false;
+        const gone: string[] = [];
+        for (const word of wordsOf(child.content)) {
+          const k = find(word);
+          if (k < 0) continue;
+          const g = goneBefore(k);
+          if (g) gone.push(g);
+          any ||= d.inserted[k];
+          next = k + 1;
+        }
+        if (gone.length) out.push(del(gone.join(" … ")));
+        if (any) addClass(child, "md-ins");
+        out.push(child);
+        continue;
+      }
+      if (child.type !== "text") {
+        out.push(child);
+        continue;
+      }
+      let cursor = 0;
+      let open = false;
+      for (const m of child.content.matchAll(WORD)) {
+        const k = find(m[0]);
+        const gone = k < 0 ? "" : goneBefore(k);
+        const isNew = k >= 0 && d.inserted[k];
+        if (k >= 0) next = k + 1;
+        const between = child.content.slice(cursor, m.index);
+        // What lies between two new words is part of the insertion.
+        if (open && (!isNew || gone)) { out.push(raw("</ins>")); open = false; }
+        if (between) out.push(text(between));
+        // Tight against the word it replaced a part of ("1.2.3"), spaced otherwise.
+        if (gone) out.push(del(gone, cursor > 0 && !/\s$/.test(between) ? "" : " "));
+        if (isNew && !open) { out.push(raw('<ins class="md-ins">')); open = true; }
+        out.push(text(m[0]));
+        cursor = m.index + m[0].length;
+      }
+      if (open) out.push(raw("</ins>"));
+      if (cursor < child.content.length) out.push(text(child.content.slice(cursor)));
+    }
+    // Words gone from the end of the block.
+    const rest = goneBefore(now.length);
+    if (rest) out.push(raw(" "), del(rest, ""));
+    inline.children = out;
+  };
+
+  // A table row's cells, once it is known what the row replaced.
+  let cells: { now: string[]; old: string[]; at: number } | null = null;
+  // The line each open list item starts on: its first line opens with
+  // the item's mark, which is not one of its words.
+  const items: number[] = [];
+  for (const t of tokens) {
+    if (t.type === "list_item_open") items.push(t.map ? t.map[0] : -1);
+    else if (t.type === "list_item_close") items.pop();
+    if (t.type === "tr_open" && t.map) {
+      const n = t.map[0] + 1;
+      const old = before(n, n);
+      const [nowCells, oldCells] = [cellsOf(lines[n - 1] ?? ""), old?.length === 1 ? cellsOf(old[0]) : []];
+      cells = old && nowCells.length === oldCells.length ? { now: nowCells, old: oldCells, at: 0 } : null;
+      continue;
+    }
+    if (t.type === "tr_close") { cells = null; continue; }
+    if (t.type !== "inline" || !t.children) continue;
+    if (!t.map || cells) {
+      // A table cell: its text carries no line numbers; its row does.
+      if (cells && cells.at < cells.now.length) mark(t, cells.now[cells.at], cells.old[cells.at]);
+      if (cells) cells.at++;
+      continue;
+    }
+    const [first, last] = [t.map[0] + 1, t.map[1]];
+    const old = before(first, last);
+    if (old) mark(t, lines.slice(first - 1, last).join("\n"), old.join("\n"), items[items.length - 1] === t.map[0]);
+  }
+}
+
+/** Which old line each new line of a rewrite came from. */
+interface Alignment {
+  /** For each new line, the index of the old line it is an edit of, or -1. */
+  oldOf: number[];
+  /** For each old line, whether some new line is an edit of it. */
+  paired: boolean[];
+}
+
+/** Match the old lines of a rewrite to its new ones, in order, by how
+ *  many words they share: a line is an edit of the old line it has most
+ *  in common with, and lines with nothing in common are not forced
+ *  together because they happen to sit at the same position. Where a
+ *  stretch between two matches has as many old lines as new, those are
+ *  taken one for one (a number replaced by another shares no word with
+ *  it). Null when the rewrite is too large to line up. */
+export function alignLines(before: string[], after: string[]): Alignment | null {
+  const [n, m] = [before.length, after.length];
+  if (n * m > 2500) return null;
+  const words = (l: string) => wordsOf(asProse(l, true)).map((w) => w.toLowerCase());
+  const [a, b] = [before.map(words), after.map(words)];
+  const like = (i: number, j: number): number => {
+    const longer = Math.max(a[i].length, b[j].length);
+    if (!longer || a[i].length > 200 || b[j].length > 200) return 0;
+    const kept = diffWords(a[i], b[j])?.kept ?? 0;
+    return kept / longer >= 0.4 ? kept / longer : 0;
+  };
+  const sim = before.map((_, i) => after.map((_, j) => like(i, j)));
+  // best[i][j]: the most likeness to be had from before[i..] and after[j..].
+  const best = Array.from({ length: n + 1 }, () => new Float64Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      best[i][j] = Math.max(best[i + 1][j], best[i][j + 1], sim[i][j] ? sim[i][j] + best[i + 1][j + 1] : 0);
+    }
+  }
+  const oldOf = new Array<number>(m).fill(-1);
+  const paired = new Array<boolean>(n).fill(false);
+  const pair = (i: number, j: number) => { oldOf[j] = i; paired[i] = true; };
+  /** A stretch with no match in it: one for one when the sides are the
+   *  same length and each line has words to compare. */
+  const stretch = (i0: number, i1: number, j0: number, j1: number) => {
+    if (i1 - i0 !== j1 - j0) return;
+    for (let k = 0; k < i1 - i0; k++) if (!a[i0 + k].length || !b[j0 + k].length || startsOwn(before[i0 + k]) !== startsOwn(after[j0 + k])) return;
+    for (let k = 0; k < i1 - i0; k++) pair(i0 + k, j0 + k);
+  };
+  let [i, j, gi, gj] = [0, 0, 0, 0];
+  while (i < n && j < m) {
+    if (sim[i][j] && best[i][j] === sim[i][j] + best[i + 1][j + 1]) {
+      stretch(gi, i, gj, j);
+      pair(i, j);
+      i++; j++;
+      [gi, gj] = [i, j];
+    } else if (best[i + 1][j] >= best[i][j + 1]) i++;
+    else j++;
+  }
+  stretch(gi, n, gj, m);
+  return { oldOf, paired };
+}
+
+/** Whether a line starts something of its own (a list item, a table
+ *  row, a heading) or is the gap between two paragraphs, and so is not
+ *  the continuation of the line above it. */
+function startsOwn(line: string): boolean {
+  return ITEM.test(line) || /^\s*(?:$|#|\|)/.test(line);
+}
+
+/** How many words a passage may have, on each side, to be shown as
+ *  replaced whole when the two sides share nothing. */
+const SHORT = 4;
+
+/** The mark that opens a list item, at the start of a line. */
+const ITEM = /^\s*(?:[-*+]|\d+[.)])\s+/;
+
+/** `text` as the prose a reader sees: without the addresses of its links
+ *  (`[words](address)` keeps its words), without its images, whose alt
+ *  text is not rendered as text, and with Markdown's backslash escapes
+ *  undone (`snake\_case` is the word `snake_case`). For a list item,
+ *  also without the mark that opens it, so renumbering a list is not a
+ *  change of words. */
+function asProse(text: string, item = false): string {
+  const address = "\\((?:[^()]|\\([^()]*\\))*\\)";
+  return (item ? text.replace(ITEM, (m) => " ".repeat(m.length)) : text)
+    .replace(new RegExp(`!\\[[^\\]]*\\]${address}`, "g"), " ")
+    .replace(new RegExp(`\\]${address}`, "g"), "]")
+    .replace(/\\([\\`*_{}[\]()#+\-.!|>~])/g, "$1");
+}
+
+/** The cells of a table row as written, between its dividers. */
+function cellsOf(row: string): string[] {
+  const inner = row.trim().replace(/^\|/, "").replace(/\|$/, "");
+  return inner.split(/(?<!\\)\|/);
 }
 
 /** A marked table row carries its marks on its first cell as well
@@ -306,4 +618,84 @@ export function proseText(text: string): string {
   };
   walk(prose.parse(text, {}));
   return out.join("").replace(/\s+/g, " ").trim();
+}
+
+// --- Which words of a rewritten passage are new, and which went ---------
+//
+// A diff works in lines, so a paragraph with one word changed arrives as
+// the whole paragraph removed and the whole paragraph added. Comparing
+// the two word by word says what the edit actually was.
+
+/** The words of `text`: runs of letters and digits, with underscores inside. What
+ *  is between them (spaces, punctuation, Markdown's own marks) is not
+ *  compared, so re-wrapping a paragraph or making a word bold is not a
+ *  change of words. */
+export function wordsOf(text: string): string[] {
+  return text.match(WORD) ?? [];
+}
+
+// An underscore counts inside a word (`cover_url`), not around one: there
+// it is Markdown's emphasis, and `_not_` is the word "not".
+const WORD = /[\p{L}\p{N}]+(?:_+[\p{L}\p{N}]+)*/gu;
+
+export interface WordDiff {
+  /** For each new word, whether it is not in the old text. */
+  inserted: boolean[];
+  /** Old words that are gone, as indexes into the old words, by the
+   *  index of the new word they stood just before; `inserted.length`
+   *  for words gone from the end. */
+  removed: Map<number, number[]>;
+  /** How many words the two texts share, in order. */
+  kept: number;
+  /** The longest run of words, side by side in both texts, that they share. */
+  run: number;
+}
+
+/** Past this many words on either side the comparison is not made: it
+ *  is quadratic, and a passage that long was not lightly edited. */
+export const MAX_WORDS = 800;
+
+/** Compare `before` and `after` word by word (longest common
+ *  subsequence), or null when either is too long to. */
+export function diffWords(before: string[], after: string[]): WordDiff | null {
+  const n = before.length;
+  const m = after.length;
+  if (n > MAX_WORDS || m > MAX_WORDS) return null;
+  // lcs[i][j]: the longest common subsequence of before[i..] and after[j..].
+  const lcs: Uint16Array[] = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      lcs[i][j] = before[i] === after[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
+    }
+  }
+  const inserted = new Array<boolean>(m).fill(false);
+  const removed = new Map<number, number[]>();
+  const gone = (at: number, old: number) => removed.set(at, [...(removed.get(at) ?? []), old]);
+  let i = 0;
+  let j = 0;
+  let run = 0;
+  let longest = 0;
+  while (i < n && j < m) {
+    if (before[i] === after[j]) { i++; j++; longest = Math.max(longest, ++run); continue; }
+    run = 0;
+    // Removals first, so a replaced word reads "old new", as it is said.
+    if (lcs[i + 1][j] >= lcs[i][j + 1]) gone(j, i++);
+    else inserted[j++] = true;
+  }
+  while (i < n) gone(j, i++);
+  while (j < m) inserted[j++] = true;
+  return { inserted, removed, kept: lcs[0][0], run: longest };
+}
+
+/** Whether a rewrite is an edit of the old text and not a replacement
+ *  of it: enough of the words survive that marking the others says
+ *  something. Below this, the passage is simply new. */
+export function isEdit(diff: WordDiff, before: number, after: number): boolean {
+  const longer = Math.max(before, after);
+  if (diff.kept < 1) return false;
+  // Enough of it survives. Or most of the shorter side does, with at
+  // least three words of it side by side: a sentence added to or cut
+  // from a passage, however long the rest. (Side by side, because any
+  // two passages share a scattering of small words in order.)
+  return diff.kept / longer >= 0.4 || (diff.run >= 3 && diff.kept / Math.min(before, after) >= 0.6);
 }

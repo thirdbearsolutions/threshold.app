@@ -204,6 +204,10 @@ button.push-row { border-left: 4px solid var(--machine); }
 .md-doc .md-removed::after { content: "− " attr(data-removed) " removed"; position: absolute; left: -20px; top: -1.1em; font: 11px var(--mono); color: var(--coral); white-space: nowrap; }
 .md-doc li.md-removed::after { left: calc(-20px - 1.3em); }
 .md-doc .md-removed-after::after { top: auto; bottom: -1.3em; }
+/* Inside an edited block: the words that are new, and the words that
+   went. A small edit reads as a small edit. */
+.md-doc ins.md-ins, .md-doc code.md-ins { background: color-mix(in srgb, var(--green) 24%, transparent); text-decoration: none; border-radius: 2px; padding: 0 1px; }
+.md-doc del.md-del { color: var(--coral); background: color-mix(in srgb, var(--coral) 10%, transparent); text-decoration: line-through; border-radius: 2px; padding: 0 1px; }
 /* A table row draws its marks from its first cell. A row that draws
    them itself gets them laid out as a cell by WebKit, which pushes the
    row's own cells a column to the right. On the phone a table scrolls
