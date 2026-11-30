@@ -275,3 +275,56 @@ test("removed words are escaped, and re-wrapping a paragraph marks nothing", () 
   const wrap = file("@@ -1,2 +1,2 @@", [["-", "one two three four"], ["-", "five six"], ["+", "one two three"], ["+", "four five six"]]);
   assert.doesNotMatch(renderMarkdown("one two three\nfour five six\n", changesOf(wrap)), /md-ins|md-del/);
 });
+
+test("a wrapped paragraph with one line changed marks the words on that line, not the same words elsewhere", () => {
+  const f = file("@@ -1,2 +1,2 @@", [[" ", "The store is on the local disk and it is slow."], ["-", "We hold forty files and more."], ["+", "We hold sixty files and more."]]);
+  const html = renderMarkdown("The store is on the local disk and it is slow.\nWe hold sixty files and more.\n", changesOf(f));
+  assert.match(html, /The store is on the local disk and it is slow\.\nWe hold <del class="md-del">forty<\/del> <ins class="md-ins">sixty<\/ins> files and more\./);
+});
+
+test("a sentence added to a paragraph marks that sentence, and no word it shares with the lines above", () => {
+  const f = file("@@ -1,2 +1,3 @@", [[" ", "Covers live in the store, which is"], ["-", "fast enough for now."], ["+", "fast enough for now. Reads keep working"], ["+", "when the store is down."]]);
+  const html = renderMarkdown("Covers live in the store, which is\nfast enough for now. Reads keep working\nwhen the store is down.\n", changesOf(f));
+  assert.match(html, /Covers live in the store, which is\nfast enough for now\. <ins class="md-ins">Reads keep working<\/ins>\n<ins class="md-ins">when the store is down<\/ins>\./);
+});
+
+test("a word removed from the end of one list item stays in that item", () => {
+  const f = file("@@ -1,2 +1,2 @@", [["-", "- alpha beta gamma delta"], ["-", "- one two three four"], ["+", "- alpha beta gamma"], ["+", "- one two three five"]]);
+  const html = renderMarkdown("- alpha beta gamma\n- one two three five\n", changesOf(f));
+  assert.match(html, /<li class="md-changed">alpha beta gamma <del class="md-del">delta<\/del><\/li>/);
+  assert.match(html, /<li class="md-changed">one two three <del class="md-del">four<\/del> <ins class="md-ins">five<\/ins><\/li>/);
+});
+
+test("words removed from table cells are shown in the cells they were in, without the row's dividers", () => {
+  const f = file("@@ -1,3 +1,3 @@", [[" ", "| a | b | c |"], [" ", "| - | - | - |"], ["-", "| keep one two | three four here | five six |"], ["+", "| keep one | three here | five six |"]]);
+  const html = renderMarkdown("| a | b | c |\n| - | - | - |\n| keep one | three here | five six |\n", changesOf(f));
+  assert.match(html, /<td class="md-row-mark">keep one <del class="md-del">two<\/del><\/td>\s*<td>three <del class="md-del">four<\/del> here<\/td>\s*<td>five six<\/td>/);
+});
+
+test("a change to a link's address alone marks no words; a change to its text marks the text", () => {
+  const url = file("@@ -1 +1 @@", [["-", "See the [guide](https://example.com/docs/storage-v1) for the limits."], ["+", "See the [guide](https://example.com/docs/storage-v2) for the limits."]]);
+  const a = renderMarkdown("See the [guide](https://example.com/docs/storage-v2) for the limits.\n", changesOf(url));
+  assert.doesNotMatch(a, /md-ins|md-del/);
+  assert.match(a, /<p class="md-changed">/);
+  const words = file("@@ -1,2 +1,2 @@", [[" ", "When an upload fails, read the"], ["-", "[runbook](https://example.com/r) before retrying it."], ["+", "[upload runbook](https://example.com/r) before retrying it."]]);
+  const b = renderMarkdown("When an upload fails, read the\n[upload runbook](https://example.com/r) before retrying it.\n", changesOf(words));
+  assert.match(b, /When an upload fails, read the\n<a href="https:\/\/example\.com\/r"><ins class="md-ins">upload<\/ins> runbook<\/a>/);
+});
+
+test("a change of capital letter alone is not a change of words, and a block is marked changed once", () => {
+  const f = file("@@ -1,2 +1,2 @@", [["-", "we keep the covers and"], ["-", "we keep the thumbnails too."], ["+", "We keep the covers and"], ["+", "We keep the thumbnails too."]]);
+  const html = renderMarkdown("We keep the covers and\nWe keep the thumbnails too.\n", changesOf(f));
+  assert.doesNotMatch(html, /md-ins|md-del/);
+  assert.match(html, /<p class="md-changed">/);
+});
+
+test("a line removed from the middle of a paragraph is shown where it was", () => {
+  const f = file("@@ -1,3 +1,2 @@", [[" ", "First line stays here."], ["-", "This sentence goes away."], [" ", "Last line stays too."]]);
+  const html = renderMarkdown("First line stays here.\nLast line stays too.\n", changesOf(f));
+  assert.match(html, /First line stays here\.\n<del class="md-del">This sentence goes away<\/del> Last line stays too\./);
+});
+
+test("a part of a dotted number that changed sits tight against it", () => {
+  const f = file("@@ -1 +1 @@", [["-", "We ship version 1.2.3 of the tool today."], ["+", "We ship version 1.2.4 of the tool today."]]);
+  assert.match(renderMarkdown("We ship version 1.2.4 of the tool today.\n", changesOf(f)), /1\.2\.<del class="md-del">3<\/del><ins class="md-ins">4<\/ins> of/);
+});

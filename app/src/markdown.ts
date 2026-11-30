@@ -148,8 +148,9 @@ function covering(blocks: Block[], line: number): Block[] {
 }
 
 function addClass(t: Token, cls: string): void {
-  const now = t.attrGet("class");
-  t.attrSet("class", now ? `${now} ${cls}` : cls);
+  const now = (t.attrGet("class") ?? "").split(" ").filter(Boolean);
+  for (const c of cls.split(" ")) if (!now.includes(c)) now.push(c);
+  t.attrSet("class", now.join(" "));
 }
 
 function createRenderer(): MarkdownIt {
@@ -239,41 +240,69 @@ export function renderMarkdown(source: string, changes: Changes, notedLines: num
   }
 
   markRowCells(tokens);
-  markWords(tokens, source.split("\n"), changes.rewrites ?? []);
+  markWords(tokens, source.split("\n"), changes);
   return md.renderer.render(tokens, md.options, env);
 }
 
-/** Inside a passage that was edited, mark the words that are new
+/** Inside a block that was edited, mark the words that are new
  *  (`<ins class="md-ins">`) and show the ones that went
  *  (`<del class="md-del">`), so a small edit reads as a small edit and
  *  not as a whole new paragraph.
  *
- *  Only where the new text is recognisably the old one edited; a passage
+ *  A block at a time, not a diff hunk at a time. Git reports the lines
+ *  of a wrapped paragraph that changed, which is rarely the whole
+ *  paragraph, so the block's old text is put back together (its
+ *  unchanged lines, and what the changed ones replaced) and compared
+ *  with its new text as a whole. A table row is compared cell by cell.
+ *
+ *  Only where the new text is recognisably the old one edited; a block
  *  that shares little with what it replaced is left as simply changed.
- *  Words are matched to the rendered text in order, so a word that only
- *  appears in a link's address, or inside a code block, is not marked:
- *  the bar beside the block and the diff still say it changed. */
-function markWords(tokens: Token[], lines: string[], rewrites: Rewrite[]): void {
-  if (!tokens.length) return;
+ *  A link's address is not prose and is not compared. Nothing is marked
+ *  inside a code block. Wherever no words are marked, the bar beside
+ *  the block and the diff still say it changed. */
+function markWords(tokens: Token[], lines: string[], changes: Changes): void {
+  const rewrites = changes.rewrites ?? [];
+  if (!tokens.length || (!rewrites.length && !changes.removedText?.size)) return;
   const Tok = tokens[0].constructor as new (type: string, tag: string, nesting: number) => Token;
   const raw = (html: string) => Object.assign(new Tok("html_inline", "", 0), { content: html });
   const text = (content: string) => Object.assign(new Tok("text", "", 0), { content });
   const del = (gone: string, after = " ") => raw(`<del class="md-del">${md.utils.escapeHtml(gone)}</del>${after}`);
 
-  for (const r of rewrites) {
-    const now: { word: string; line: number }[] = [];
-    for (let n = r.from; n <= r.to; n++) for (const word of wordsOf(lines[n - 1] ?? "")) now.push({ word, line: n });
-    const oldText = r.old.join(" ");
-    const was = [...oldText.matchAll(WORD)];
-    const before = was.map((m) => m[0]);
-    const diff = diffWords(before, now.map((w) => w.word));
-    if (!diff || !isEdit(diff, before.length, now.length)) continue;
-    if (!diff.inserted.includes(true) && !diff.removed.size) continue;
+  /** What new-side lines `first`..`last` replaced, or null when the diff
+   *  did not touch them, or touched them in a way that cannot be laid
+   *  against these lines alone (a rewrite that runs past the block with
+   *  a different number of lines on each side). */
+  const before = (first: number, last: number): string[] | null => {
+    const out: string[] = [];
+    let touched = false;
+    for (let n = first; n <= last; n++) {
+      // Lines removed from inside the block. Ones removed just above it
+      // belonged to whatever stood there.
+      if (n > first && changes.removedText?.has(n)) { out.push(...changes.removedText.get(n)!); touched = true; }
+      const r = rewrites.find((x) => x.from <= n && n <= x.to);
+      if (!r) { out.push(lines[n - 1] ?? ""); continue; }
+      touched = true;
+      if (r.from >= first && r.to <= last) { if (n === r.from) out.push(...r.old); }
+      else if (r.old.length === r.to - r.from + 1) out.push(r.old[n - r.from]);
+      else return null;
+    }
+    return touched ? out : null;
+  };
+
+  /** Mark the words of one piece of rendered text (`inline`), given the
+   *  source it was written as now and before. */
+  const mark = (inline: Token, nowText: string, oldText: string): void => {
+    const oldProse = withoutAddresses(oldText);
+    const was = [...oldProse.matchAll(WORD)];
+    const now = wordsOf(withoutAddresses(nowText));
+    const diff = diffWords(was.map((m) => m[0].toLowerCase()), now.map((w) => w.toLowerCase()));
+    if (!diff || !isEdit(diff, was.length, now.length)) return;
+    if (!diff.inserted.includes(true) && !diff.removed.size) return;
 
     let next = 0; // the first new word not yet found in the rendered text
     let flushed = 0; // removals before this word index are already shown
-    /** What was removed before new word `k`, as it was written (each
-     *  run of removed words with what stood between them), shown once. */
+    /** What was removed before new word `k`, as it read (each run of
+     *  removed words with what stood between them), shown once. */
     const goneBefore = (k: number): string => {
       const out: string[] = [];
       for (; flushed <= k; flushed++) {
@@ -281,77 +310,104 @@ function markWords(tokens: Token[], lines: string[], rewrites: Rewrite[]): void 
         for (let a = 0; a < old.length; ) {
           let b = a;
           while (b + 1 < old.length && old[b + 1] === old[b] + 1) b++;
-          out.push(oldText.slice(was[old[a]].index, was[old[b]].index + was[old[b]][0].length));
+          const slice = oldProse.slice(was[old[a]].index, was[old[b]].index + was[old[b]][0].length);
+          // Its Markdown marks are not part of what it said.
+          out.push(slice.replace(/[*`|[\]]/g, "").replace(/\s+/g, " ").trim());
           a = b + 1;
         }
       }
-      return out.join(" … ");
+      return out.filter(Boolean).join(" … ");
     };
-    /** The index of `word` among the new words, from `next` on, within
-     *  the lines a token covers. */
-    const find = (word: string, last: number): number => {
-      for (let k = next; k < now.length && now[k].line <= last; k++) if (now[k].word === word) return k;
+    /** The index of `word` among the new words, from `next` on. */
+    const find = (word: string): number => {
+      const w = word.toLowerCase();
+      for (let k = next; k < now.length; k++) if (now[k].toLowerCase() === w) return k;
       return -1;
     };
 
-    let lastInline: Token | null = null;
-    // A table cell's text carries no line numbers of its own; its row does.
-    let row: [number, number] | null = null;
-    for (const t of tokens) {
-      if (t.type === "tr_open") row = t.map;
-      else if (t.type === "tr_close") row = null;
-      const map = t.map ?? row;
-      if (t.type !== "inline" || !map || !t.children) continue;
-      const [first, last] = [map[0] + 1, map[1]];
-      if (last < r.from || first > r.to) continue;
-      lastInline = t;
-      const out: Token[] = [];
-      for (const child of t.children) {
-        if (child.type === "code_inline") {
-          let any = false;
-          const gone: string[] = [];
-          for (const word of wordsOf(child.content)) {
-            const k = find(word, last);
-            if (k < 0) continue;
-            const g = goneBefore(k);
-            if (g) gone.push(g);
-            any ||= diff.inserted[k];
-            next = k + 1;
-          }
-          if (gone.length) out.push(del(gone.join(" … ")));
-          if (any) addClass(child, "md-ins");
-          out.push(child);
-          continue;
+    const out: Token[] = [];
+    for (const child of inline.children ?? []) {
+      if (child.type === "code_inline") {
+        let any = false;
+        const gone: string[] = [];
+        for (const word of wordsOf(child.content)) {
+          const k = find(word);
+          if (k < 0) continue;
+          const g = goneBefore(k);
+          if (g) gone.push(g);
+          any ||= diff.inserted[k];
+          next = k + 1;
         }
-        if (child.type !== "text") {
-          out.push(child);
-          continue;
-        }
-        let cursor = 0;
-        let open = false;
-        for (const m of child.content.matchAll(WORD)) {
-          const k = find(m[0], last);
-          const gone = k < 0 ? "" : goneBefore(k);
-          const isNew = k >= 0 && diff.inserted[k];
-          if (k >= 0) next = k + 1;
-          const between = child.content.slice(cursor, m.index);
-          // What lies between two new words is part of the insertion.
-          if (open && (!isNew || gone)) { out.push(raw("</ins>")); open = false; }
-          if (between) out.push(text(between));
-          if (gone) out.push(del(gone));
-          if (isNew && !open) { out.push(raw('<ins class="md-ins">')); open = true; }
-          out.push(text(m[0]));
-          cursor = m.index + m[0].length;
-        }
-        if (open) out.push(raw("</ins>"));
-        if (cursor < child.content.length) out.push(text(child.content.slice(cursor)));
+        if (gone.length) out.push(del(gone.join(" … ")));
+        if (any) addClass(child, "md-ins");
+        out.push(child);
+        continue;
       }
-      t.children = out;
+      if (child.type !== "text") {
+        out.push(child);
+        continue;
+      }
+      let cursor = 0;
+      let open = false;
+      for (const m of child.content.matchAll(WORD)) {
+        const k = find(m[0]);
+        const gone = k < 0 ? "" : goneBefore(k);
+        const isNew = k >= 0 && diff.inserted[k];
+        if (k >= 0) next = k + 1;
+        const between = child.content.slice(cursor, m.index);
+        // What lies between two new words is part of the insertion.
+        if (open && (!isNew || gone)) { out.push(raw("</ins>")); open = false; }
+        if (between) out.push(text(between));
+        // Tight against the word it replaced a part of ("1.2.3"), spaced otherwise.
+        if (gone) out.push(del(gone, cursor > 0 && !/\s$/.test(between) ? "" : " "));
+        if (isNew && !open) { out.push(raw('<ins class="md-ins">')); open = true; }
+        out.push(text(m[0]));
+        cursor = m.index + m[0].length;
+      }
+      if (open) out.push(raw("</ins>"));
+      if (cursor < child.content.length) out.push(text(child.content.slice(cursor)));
     }
-    // Words gone from the very end, or whose place was never found.
+    // Words gone from the end of the block.
     const rest = goneBefore(now.length);
-    if (rest && lastInline?.children) lastInline.children.push(raw(" "), del(rest, ""));
+    if (rest) out.push(raw(" "), del(rest, ""));
+    inline.children = out;
+  };
+
+  // A table row's cells, once it is known what the row replaced.
+  let cells: { now: string[]; old: string[]; at: number } | null = null;
+  for (const t of tokens) {
+    if (t.type === "tr_open" && t.map) {
+      const n = t.map[0] + 1;
+      const old = before(n, n);
+      const [nowCells, oldCells] = [cellsOf(lines[n - 1] ?? ""), old?.length === 1 ? cellsOf(old[0]) : []];
+      cells = old && nowCells.length === oldCells.length ? { now: nowCells, old: oldCells, at: 0 } : null;
+      continue;
+    }
+    if (t.type === "tr_close") { cells = null; continue; }
+    if (t.type !== "inline" || !t.children) continue;
+    if (!t.map || cells) {
+      // A table cell: its text carries no line numbers; its row does.
+      if (cells && cells.at < cells.now.length) mark(t, cells.now[cells.at], cells.old[cells.at]);
+      if (cells) cells.at++;
+      continue;
+    }
+    const [first, last] = [t.map[0] + 1, t.map[1]];
+    const old = before(first, last);
+    if (old) mark(t, lines.slice(first - 1, last).join("\n"), old.join("\n"));
   }
+}
+
+/** `text` without the addresses of its links and images: `[words](address)`
+ *  keeps its words. An address is not prose, and its parts are not words
+ *  a reader sees. */
+function withoutAddresses(text: string): string {
+  return text.replace(/\]\([^)]*\)/g, "]");
+}
+
+/** The cells of a table row as written, between its dividers. */
+function cellsOf(row: string): string[] {
+  const inner = row.trim().replace(/^\|/, "").replace(/\|$/, "");
+  return inner.split(/(?<!\\)\|/);
 }
 
 /** A marked table row carries its marks on its first cell as well
