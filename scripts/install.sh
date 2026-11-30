@@ -4,7 +4,9 @@
 #   scripts/install.sh [--check] [--allow-dirty] [--stage] [--finish] [threshold]
 #
 # Threshold is the only app; naming it is optional. --check builds nothing: it reports
-# whether each installed app was built from the newest commit touching it.
+# whether each installed app was built from the newest commit touching it,
+# and whether the threshold-review skill in ~/.claude/skills is this
+# checkout's (scripts/install-skill.sh). Installing also installs the skill.
 # --stage builds, but leaves a running app alone: the new build waits in
 # the staging directory until --finish installs it once the app has quit.
 #
@@ -34,7 +36,7 @@ for arg in "$@"; do
     --allow-dirty) allow_dirty=1 ;;
     --stage) stage=1 ;;
     --finish) finish=1 ;;
-    -h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) echo "unknown option: $arg" >&2; exit 2 ;;
     *)
       case " $ALL_APPS " in
@@ -51,7 +53,8 @@ app_dir() {
 
 # Everything an app's build reads from, relative to the repo root.
 app_sources() {
-  echo "app crates/$1-core Cargo.toml Cargo.lock"
+  # The skill is compiled into the app, which offers to install it.
+  echo "app crates/$1-core skills/threshold-review Cargo.toml Cargo.lock"
 }
 
 conf() { # conf <app> <key> -> value of a top-level string key in tauri.conf.json
@@ -103,6 +106,7 @@ report() { # report <app>: one line saying whether the installed app is current
 if [ "$check" = 1 ]; then
   status=0
   for app in $apps; do report "$app" || status=1; done
+  "$ROOT/scripts/install-skill.sh" --check || status=1
   exit "$status"
 fi
 
@@ -210,3 +214,13 @@ for app in $apps; do
   [ "$was_running" = 0 ] || open "$dest"
   report "$app"
 done
+
+# The agent's half ships with the app's: an agent running last month's
+# skill against this build is how a reviewer's note goes unanswered.
+# A staged build is the commit hook's, which never installs a skill
+# nobody asked for: it only refreshes an older copy.
+if [ "$stage" = 1 ]; then
+  "$ROOT/scripts/install-skill.sh" --if-unedited || true
+else
+  "$ROOT/scripts/install-skill.sh" || true
+fi

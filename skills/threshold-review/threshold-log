@@ -66,12 +66,12 @@ do_read() {
   n=$(lines)
   c=$(get_cursor)
   if [ "$n" -le "$c" ]; then
-    echo "threshold-log: nothing new past line $c (answer a line by its "seq" in in_reply_to)" >&2
+    echo "threshold-log: nothing new past line $c (answer a line by its \"seq\" in in_reply_to)" >&2
     return 0
   fi
   head -n "$n" "$log" | awk -v c="$c" -v re="$AGENT" 'NR>c && $0 !~ re {print NR": "$0}'
   set_cursor "$n"
-  echo "threshold-log: read through line $n (answer a line by its "seq" in in_reply_to)" >&2
+  echo "threshold-log: read through line $n (answer a line by its \"seq\" in in_reply_to)" >&2
 }
 
 # Check $1 is an event the agent may write: a JSON object with a string

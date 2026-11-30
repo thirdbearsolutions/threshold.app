@@ -312,4 +312,64 @@ mod tests {
             assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 2);
         }
     }
+
+    /// scripts/install-skill.sh, which the install scripts and the commit
+    /// hook run, against a scratch destination.
+    #[cfg(unix)]
+    #[test]
+    fn the_install_script_installs_reports_and_leaves_edits_and_links_alone() {
+        use std::process::Command;
+        let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/install-skill.sh");
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path().join("threshold-review");
+        let run = |arg: &str| {
+            let mut c = Command::new("bash");
+            c.arg(script).env("THRESHOLD_SKILL_DEST", &dest);
+            if !arg.is_empty() {
+                c.arg(arg);
+            }
+            let out = c.output().unwrap();
+            (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned())
+        };
+        assert_eq!(run("--check").0, Some(1));
+        assert!(run("--check").1.contains("not installed"));
+        assert_eq!(run("--if-unedited").0, Some(0));
+        assert!(!dest.exists(), "never installs what nobody asked for");
+        assert_eq!(run("").0, Some(0));
+        assert_eq!(run("--check"), (Some(0), "skill        current\n".into()));
+
+        std::fs::write(dest.join("SKILL.md"), "edited by hand").unwrap();
+        assert!(run("--check").1.contains("matches no version this checkout knows"));
+        assert_eq!(run("--if-unedited").0, Some(0));
+        assert_eq!(run("").0, Some(1), "an edited copy is left alone");
+        assert_eq!(std::fs::read_to_string(dest.join("SKILL.md")).unwrap(), "edited by hand");
+        assert_eq!(run("--force").0, Some(0));
+        assert_eq!(run("--check").0, Some(0));
+
+        std::fs::remove_dir_all(&dest).unwrap();
+        std::os::unix::fs::symlink(tmp.path(), &dest).unwrap();
+        assert!(run("--check").1.contains("linked to"));
+        assert_eq!(run("--force").0, Some(0));
+        assert!(dest.symlink_metadata().unwrap().file_type().is_symlink(), "a link is never replaced");
+
+        // A copy this script installed from a commit that is gone (amended,
+        // squashed) is still known to be unedited, by the record it wrote.
+        std::fs::remove_file(&dest).unwrap();
+        assert_eq!(run("").0, Some(0));
+        std::fs::write(dest.join("SKILL.md"), "from an amended commit").unwrap();
+        let blob = String::from_utf8(Command::new("git").args(["hash-object"]).arg(dest.join("SKILL.md")).output().unwrap().stdout).unwrap();
+        let marker = std::fs::read_to_string(dest.join(".threshold-installed")).unwrap();
+        let marker: String = marker.lines().map(|l| if l.starts_with("SKILL.md ") { format!("SKILL.md {}", blob.trim()) } else { l.to_string() }).collect::<Vec<_>>().join("\n");
+        std::fs::write(dest.join(".threshold-installed"), marker + "\n").unwrap();
+        assert!(run("--check").1.contains("an older version"));
+        std::fs::remove_dir_all(&dest).unwrap();
+        std::os::unix::fs::symlink(tmp.path(), &dest).unwrap();
+
+        // An edited script on its own is still an edit, not an empty folder.
+        std::fs::remove_file(&dest).unwrap();
+        std::fs::create_dir_all(&dest).unwrap();
+        std::fs::write(dest.join("threshold-log"), "edited").unwrap();
+        assert_eq!(run("").0, Some(1));
+        assert_eq!(std::fs::read_to_string(dest.join("threshold-log")).unwrap(), "edited");
+    }
 }

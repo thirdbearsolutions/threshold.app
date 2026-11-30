@@ -287,8 +287,11 @@ writing, `read`, answer that as well, and carry on. Never write the line
 with `echo >>` to get around it: that is exactly the note that would
 then sit unanswered.
 
-If the right answer is a code change, **make it** — amend the commit, then
-announce the new revision so the diff reloads under them. The `revised`
+If the right answer is a code change, **reply first**, saying what you
+are about to change, **then make it** — amend the commit, then announce
+the new revision so the diff reloads under them. The reviewer sees the
+answer straight away instead of a silent wait, and Threshold reports a
+note left unanswered when a revision lands after it (`note_skipped`). The `revised`
 event is what retires the pin, so send one even when the spec string is
 unchanged: `main...HEAD` still reads `main...HEAD` after an amend, and
 without the event Threshold goes on rendering the commit you replaced.
@@ -326,6 +329,9 @@ not be pinned; treat it as covering only what the log says was reviewed.
 
 ## Gotchas
 
+- **This skill can go stale.** `scripts/install.sh --check` in the
+  Threshold repo also says whether `~/.claude/skills/threshold-review` is
+  the repo's current skill; `scripts/install-skill.sh` updates it.
 - **The app must be installed.** If
   `/Applications/Threshold.app` is missing or out of date
   (`scripts/install.sh --check` in the Threshold repo), install it with
@@ -346,8 +352,10 @@ not be pinned; treat it as covering only what the log says was reviewed.
   `bundle_phantom_hunks`, watch for `review_unpinned` (the diff can move
   while it is read — hand over a two-commit range), `pin_failed` (git
   could not resolve the spec), `pin_unreachable` (the pinned commits are
-  gone, usually an amend without a `revised` event) and `diff_drifted`
-  (an unpinned diff changed mid-read).
+  gone, usually an amend without a `revised` event), `diff_drifted`
+  (an unpinned diff changed mid-read) and `note_skipped` (you sent a
+  revision or bundle past a reviewer note you never answered: its
+  `detail` names the note's `seq`; answer it).
 - **Empty diff, no review.** If the revision has no changes there is
   nothing to approve; check the diff is non-empty before you push, so the
   user is not handed an empty review. Threshold says so too, as

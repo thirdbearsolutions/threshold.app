@@ -2063,7 +2063,7 @@ function renderDiagnostic(d: SessionEvent): HTMLElement {
       {},
       h("span", { class: "diag-code", text: d.code ?? "" }),
       h("span", { class: "diag-message", text: d.message ?? "" }),
-      retired ? h("span", { class: "diag-retired", text: "fixed since" }) : "",
+      retired ? h("span", { class: "diag-retired", text: d.code === "note_skipped" ? "answered since" : "fixed since" }) : "",
     ),
     ...detail.slice(0, 20).map((line) => h("div", { class: "diag-detail", text: line })),
     detail.length > 20 ? h("div", { class: "diag-detail", text: `… and ${detail.length - 20} more` }) : "",

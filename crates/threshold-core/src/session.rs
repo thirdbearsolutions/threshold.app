@@ -290,6 +290,48 @@ pub fn thread(events: &[Event], root: u64) -> Vec<Event> {
     events.iter().filter(|e| ids.contains(&e.seq)).cloned().collect()
 }
 
+/// The reviewer's notes the agent has written past without answering.
+///
+/// A human note is skipped when nothing from the agent has joined its
+/// thread since, yet the agent has gone on to send a `revised` or a
+/// `bundle` after it. That is the shape of an agent that read the log by
+/// counting lines and never saw the note: it is busy with the review, so
+/// it is not away, and the note sits as "waiting for Claude…". Whatever
+/// skill the agent loaded, Threshold can see this in the log and say so.
+pub fn skipped_notes(events: &[Event]) -> Vec<&Event> {
+    let parent = |e: &Event| match &e.body {
+        Body::Note { in_reply_to, .. } | Body::Reply { in_reply_to, .. } => *in_reply_to,
+        _ => None,
+    };
+    let root_of = |mut seq: u64| {
+        while let Some(p) = events.iter().find(|e| e.seq == seq).and_then(parent) {
+            if p >= seq {
+                break;
+            }
+            seq = p;
+        }
+        seq
+    };
+    let last_rewrite = events
+        .iter()
+        .filter(|e| e.from == Author::Agent && matches!(e.body, Body::Revised { .. } | Body::Bundle { .. }))
+        .map(|e| e.seq)
+        .max();
+    let Some(last_rewrite) = last_rewrite else { return vec![] };
+    // Decided: nobody is waiting on an answer any more.
+    if events.iter().any(Event::is_verdict) {
+        return vec![];
+    }
+    events
+        .iter()
+        .filter(|e| e.from == Author::Human && matches!(e.body, Body::Note { .. }) && e.seq < last_rewrite)
+        .filter(|note| {
+            let root = root_of(note.seq);
+            !events.iter().any(|a| a.from == Author::Agent && a.seq > note.seq && parent(a).is_some_and(|p| root_of(p) == root))
+        })
+        .collect()
+}
+
 /// The state of one chapter, folded out of the log.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ChapterState {
@@ -456,11 +498,28 @@ pub fn diagnose(
         .map(|e| e.seq)
         .max()
         .unwrap_or(0);
-    let already = events.iter().any(|e| {
-        e.seq > since
-            && e.revision == revision
-            && matches!(&e.body, Body::Diagnostic { code: c, .. } if c == code)
-    });
+    // A skipped-note finding is about notes, not about the code or the
+    // narrative, so a revision does not make it stale: it is news only if
+    // it names a note no earlier finding has named.
+    if code == "note_skipped" {
+        let named: std::collections::HashSet<&String> = events
+            .iter()
+            .filter_map(|e| match &e.body {
+                Body::Diagnostic { code: c, detail: d, .. } if c == code => Some(d),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        if detail.iter().all(|d| named.contains(d)) {
+            return Ok(None);
+        }
+    }
+    let already = code != "note_skipped"
+        && events.iter().any(|e| {
+            e.seq > since
+                && e.revision == revision
+                && matches!(&e.body, Body::Diagnostic { code: c, .. } if c == code)
+        });
     if already {
         return Ok(None);
     }
@@ -1086,6 +1145,38 @@ mod tests {
         assert_eq!(thread(&read(&p), root.seq).len(), 2);
     }
 
+
+    #[test]
+    fn a_note_the_agent_wrote_past_is_skipped_until_it_is_answered() {
+        let ev = |seq: u64, from: Author, body: Body| Event { seq, at_ms: seq, from, revision: None, body };
+        let note = |text: &str, in_reply_to: Option<u64>| Body::Note {
+            text: text.into(), file: None, line: None, line_content: None, chapter: None, in_reply_to, flag: None,
+        };
+        let reply = |to: u64| Body::Reply { text: "ok".into(), in_reply_to: Some(to) };
+        let revised = || Body::Revised { to: "main...HEAD".into(), note: None };
+        let mut events = vec![
+            ev(14, Author::Human, note("first", None)),
+            ev(16, Author::Agent, reply(14)),
+            // Written while the agent was busy making the change.
+            ev(17, Author::Human, note("hoping for a better type", Some(16))),
+            ev(18, Author::Agent, revised()),
+        ];
+        assert_eq!(skipped_notes(&events).iter().map(|e| e.seq).collect::<Vec<_>>(), vec![17]);
+
+        // Answered anywhere in its thread, it is no longer skipped.
+        events.push(ev(19, Author::Agent, reply(14)));
+        assert!(skipped_notes(&events).is_empty());
+
+        // A note after the agent's last rewrite is just waiting, not skipped.
+        events.push(ev(20, Author::Human, note("another", None)));
+        assert!(skipped_notes(&events).is_empty());
+
+        // Written past again, then decided: nobody is waiting any more.
+        events.push(ev(21, Author::Agent, revised()));
+        assert_eq!(skipped_notes(&events).iter().map(|e| e.seq).collect::<Vec<_>>(), vec![20]);
+        events.push(ev(22, Author::Human, Body::Verdict { verdict: crate::log::Verdict::Approved, reason: None, digest: None }));
+        assert!(skipped_notes(&events).is_empty());
+    }
 
     #[test]
     fn a_flag_re_sent_with_each_revision_is_counted_once() {

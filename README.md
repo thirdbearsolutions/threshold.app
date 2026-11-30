@@ -182,7 +182,17 @@ shows **Update ready · Restart**. Click it and Threshold comes back on the
 new build, where you left it. Quitting Threshold installs the waiting build
 too.
 
-`scripts/install.sh --check` says what the installed app was built from.
+The skill keeps up the same way. `scripts/install.sh` installs it into
+`~/.claude/skills/threshold-review/` along with the app, as committed at
+HEAD. On `main`, the hook replaces the installed copy when it's one the
+installer put there and nobody has edited since, or an older version from
+main's history. An edited copy, one from another branch and a symlink are
+left alone, and `--check` says when a symlink points at a different
+version. `scripts/install-skill.sh` does the skill on its own; `--force`
+replaces any copy.
+
+`scripts/install.sh --check` says what the installed app was built from,
+and whether the installed skill is this checkout's.
 The log is `~/Library/Logs/threshold-auto-install.log`.
 
 ## Your phone
@@ -240,6 +250,12 @@ so when it isn't. `scripts/threshold-mobile-setup.sh --off` turns it off.
   and flags are the agent's reading of the diff. Threshold audits them
   against the real diff (coverage, quoted line text) and says so when
   they disagree, instead of trusting them.
+- **A note nobody answered is said out loud.** If the agent sends a
+  `revised` or a `bundle` after a reviewer's note and still hasn't
+  replied in that thread, Threshold writes a `note_skipped` diagnostic
+  naming the note, for the agent and on screen. It clears once the note
+  is answered. This works whatever version of the skill the agent
+  loaded.
 - **Threshold reports, and does not refuse.** A review that cannot be
   pinned, or whose bundle is incomplete, still opens. The problem is
   shown to the reviewer and sent to the agent as a diagnostic, so the
