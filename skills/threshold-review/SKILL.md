@@ -32,6 +32,23 @@ append-only JSONL file — the session log — that both you and Threshold
 append to and watch. A verdict is the terminal event, not the only thing
 the human can say.
 
+**Every write and read goes through `threshold-log`**, the script beside
+this file. Claude Code's copy is
+`~/.claude/skills/threshold-review/threshold-log`; if this skill was
+loaded from somewhere else, the script is in the same folder as this
+file. It does the three things that are easy to get wrong by hand:
+
+- `append` fills in `seq`, `at_ms` and `"from":"agent"`, so you write
+  only the rest of the event.
+- `read` prints every line from the reviewer or Threshold that you have
+  not seen, numbered, and remembers how far you have read (the
+  **cursor**, kept in `<log>.cursor`). Writing never moves it.
+- `append` **refuses**, exit 3, while a line you have not read is
+  waiting. A reviewer note that lands while you are busy can't be
+  stepped over by your next batch of writes: read it, deal with it, then
+  write. This can happen at any step, including your opening writes:
+  Threshold adds its own line a few seconds after the log goes quiet.
+
 **Commit to a branch first and hand over a two-commit range.** Threshold
 renders a review by running `git diff` at the moment the human looks at
 it, so a `revision` naming only one commit — `HEAD~3`, or nothing at all
@@ -44,8 +61,8 @@ reviewer however the branch moves afterwards.
 
 A review it cannot pin still opens, with a warning across the diff and a
 `review_unpinned` diagnostic in the log addressed to you. Fix it by
-committing and pushing a corrected `revision`, not by asking the human to
-read faster.
+committing and sending a `revised` event with a two-commit range, not by
+asking the human to read faster.
 
 ### 1. Write the brief and push it into the inbox
 
@@ -59,13 +76,13 @@ appears in their list:
 
 ```bash
 SESSION=~/.threshold/reviews/$(date +%Y-%m-%d-%H%M%S)-$(basename "$PWD").jsonl
-mkdir -p ~/.threshold/reviews
 echo "$SESSION"     # remember it; every later step needs this literal path
 
-cat > "$SESSION" <<JSON
-{"seq":1,"at_ms":$(date +%s000),"from":"agent","revision":"main...HEAD","kind":"brief","repo":"/absolute/path/to/repo","title":"Move book covers into storage","summary":"Covers move from a folder on the server into a storage service, and a one-off command moves the existing files. Pages show a placeholder when a cover is missing.","implications":["Irreversible: the command deletes each local cover once it is uploaded","Pages now depend on storage being reachable","I have not run the command against a full set of covers, which is worth a second look"]}
-JSON
+~/.claude/skills/threshold-review/threshold-log append "$SESSION" '{"revision":"main...HEAD","kind":"brief","repo":"/absolute/path/to/repo","title":"Move book covers into storage","summary":"Covers move from a folder on the server into a storage service, and a one-off command moves the existing files. Pages show a placeholder when a cover is missing.","implications":["Irreversible: the command deletes each local cover once it is uploaded","Pages now depend on storage being reachable","I have not run the command against a full set of covers, which is worth a second look"]}'
 ```
+
+The event is one line of JSON in single quotes. Leave out `seq`,
+`at_ms` and `from`; the script refuses an event that has them.
 
 `repo` is required and must be absolute. The log has to be
 self-describing: the user may open this review tomorrow, in an app you
@@ -105,11 +122,15 @@ path order git happens to emit. The reviewer toggles between your reading
 and the plain file view.
 
 ```bash
-echo '{"seq":'$(( $(wc -l < ~/.threshold/reviews/2026-09-10-143005-shop.jsonl) + 1 ))',"at_ms":'$(date +%s000)',"from":"agent","revision":"main...HEAD","kind":"bundle","chapters":[{"title":"The new column and its constraint","summary":"The actual idea. Everything else follows from this shape.","hunks":[{"file":"migrations/003.sql","header":"@@ -0,0 +1,40 @@"}]},{"title":"Mechanical: 22 call sites","summary":"Rename only. Skim or skip.","hunks":[{"file":"src/db.rs","header":"@@ -14,7 +14,7 @@"}]}]}' >> ~/.threshold/reviews/2026-09-10-143005-shop.jsonl
+~/.claude/skills/threshold-review/threshold-log append ~/.threshold/reviews/2026-09-10-143005-shop.jsonl '{"revision":"main...HEAD","kind":"bundle","chapters":[{"title":"The new column and its constraint","summary":"The actual idea. Everything else follows from this shape.","hunks":[{"file":"migrations/003.sql","header":"@@ -0,0 +1,40 @@"}]},{"title":"Mechanical: 22 call sites","summary":"Rename only. Skim or skip.","hunks":[{"file":"src/db.rs","header":"@@ -14,7 +14,7 @@"}]}]}'
 ```
 
 Get the hunk headers from `git diff <rev>` — the `@@ …` lines, verbatim,
-paired with the file each belongs to.
+paired with the file each belongs to. Verbatim means the whole line,
+including any text git prints after the second `@@` (often the enclosing
+function, as in `@@ -6,3 +6,8 @@ def load(path):`). Threshold compares
+the whole string, and a header missing that text names a hunk that does
+not exist.
 
 **Binary files are welcome, and images are shown.** If a picture explains
 the change better than prose (a rendered diagram, a screenshot, a
@@ -152,7 +173,7 @@ the reviewer has read anything — otherwise the only way to say it is
 prose they read before they have seen any code.
 
 ```bash
-echo '{"seq":'$(( $(wc -l < ~/.threshold/reviews/2026-09-10-143005-shop.jsonl) + 1 ))',"at_ms":'$(date +%s000)',"from":"agent","revision":"main...HEAD","kind":"note","file":"src/db.rs","line":142,"line_content":"    conn.execute(\"DROP TABLE ...\")?;","flag":"caution","text":"This is the irreversible one. Everything else in the change is additive."}' >> ~/.threshold/reviews/2026-09-10-143005-shop.jsonl
+~/.claude/skills/threshold-review/threshold-log append ~/.threshold/reviews/2026-09-10-143005-shop.jsonl '{"revision":"main...HEAD","kind":"note","file":"src/db.rs","line":142,"line_content":"    conn.execute(\"DROP TABLE ...\")?;","flag":"caution","text":"This is the irreversible one. Everything else in the change is additive."}'
 ```
 
 `file` and `line` are the new-file path and line number, and
@@ -184,71 +205,76 @@ thread.
 
 Threshold checks a review once its log has been still for a few seconds,
 without waiting for anyone to open it, and writes what it finds back
-into the log as `"from": "threshold"`. Give it a moment, then read those
-lines:
+into the log as `"from": "threshold"`. Give it a moment, then read:
 
 ```bash
-sleep 6; grep '"from": *"threshold"' ~/.threshold/reviews/2026-09-10-143005-shop.jsonl
+sleep 6; ~/.claude/skills/threshold-review/threshold-log read ~/.threshold/reviews/2026-09-10-143005-shop.jsonl
 ```
 
 A `pinned` line is the review settling onto its commits and needs
 nothing from you. A `diagnostic` does: fix it now, while the reviewer
 may not have started, rather than after they have read a narrative that
-leaves hunks out. Nothing at all means Threshold is not running.
+leaves hunks out. If `read` finds nothing new after a few seconds,
+Threshold is not running.
 
-Threshold's lines take `seq` numbers too, which is why every snippet
-here counts lines in the file rather than assuming the next number is
-yours.
+Threshold's lines take `seq` numbers too, which is why `append` counts
+the lines in the file rather than assuming the next number is yours. If
+the reviewer has already written something, `read` shows that too: deal
+with it as in step 3.
 
 ### 2. Wait for them to say something
 
-Keep a **cursor**: the last line of the log you have actually read. Not
-the length of the file when you start waiting — the reviewer can write
-while you are reading, replying or revising, and a wait that starts from
-"how long the file is now" swallows whatever landed in that gap. The
-thread is in the log, nothing wakes you for it, and it sits there as
-"waiting for Claude…" until the review ends.
-
-After your opening writes the cursor is the line count once 1d has read
-Threshold's lines. From then on it only moves when you read (step 3),
-never when you write.
-
 ```bash
-until awk -v c=9 'NR>c && !/"from": *"agent"/{f=1} END{exit !f}' ~/.threshold/reviews/2026-09-10-143005-shop.jsonl; do sleep 2; done
+~/.claude/skills/threshold-review/threshold-log wait ~/.threshold/reviews/2026-09-10-143005-shop.jsonl
 ```
 
-Backgrounded, with your own path and your cursor for `c`. It wakes on
-any line past the cursor that is not yours — usually the reviewer,
-sometimes Threshold reporting on a revision you pushed — including lines
-that arrived before the loop started, in which case it returns at once.
-Your own replies past the cursor do not wake it.
+Run it in the background, with your own path. It returns when there is a
+line past your cursor that is not yours (usually the reviewer, sometimes
+Threshold reporting on a revision you pushed), and prints it the way
+`read` does. A line that arrived before the wait started counts, so it
+returns at once. Your own writes never wake it.
+
+**Run one wait at a time.** `wait` counts lines as read as soon as it
+prints them, so its output is the only place they appear. When a
+background wait finishes, read its output; that is what arrived.
+
+**If the wait is killed**, by a time limit on background commands or
+anything else, nothing it had not printed is lost: the cursor is in a
+file, not in the command. Read whatever output it left, run `read` to
+see whether anything else arrived, deal with it, then start `wait`
+again. `wait <log> <seconds>` gives up by itself after that
+long, with exit code 124, if you would rather choose the limit.
 
 ### 3. Read what arrived, and respond in kind
 
-Read everything past the cursor, numbered:
+`wait` has already printed what arrived, numbered by line. At any other
+time, `read` prints whatever is unread:
 
 ```bash
-awk -v c=9 'NR>c{print NR": "$0}' ~/.threshold/reviews/2026-09-10-143005-shop.jsonl
+~/.claude/skills/threshold-review/threshold-log read ~/.threshold/reviews/2026-09-10-143005-shop.jsonl
 ```
 
-The last number printed is your new cursor. Take it from this output,
-not from a fresh `wc -l`: a line written after this read is one you have
-not seen, and it has to stay past the cursor so the next wait catches it.
-
-Deal with **every** line in what you read, not just the newest. A
-reviewer working through the diff often leaves several notes in one
-burst, and each is its own thread.
+Deal with **every** line it printed, not just the newest. A reviewer
+working through the diff often leaves several notes in one burst, and
+each is its own thread.
 
 - **`kind: "note"`** — a question or an annotation. `file`, `line` and
   `line_content` are set when it is attached to a line; `line_content` is
   how you find the code, since line numbers shift once you revise.
-- **`kind: "verdict"`** — the review is over.
+- **`kind: "verdict"`** — the review is over. `verdict` is `approved` or
+  `rejected`, `reason` is what they said, and `digest` is the SHA-256 of
+  the diff they read.
 
-Answer a note by appending a reply, quoting its `seq`:
+Each line carries its `seq`, the value `in_reply_to` takes. Answer a note by appending a reply, quoting its `seq`:
 
 ```bash
-echo '{"seq":'$(( $(wc -l < ~/.threshold/reviews/2026-09-10-143005-shop.jsonl) + 1 ))',"at_ms":'$(date +%s000)',"from":"agent","kind":"reply","in_reply_to":2,"text":"..."}' >> ~/.threshold/reviews/2026-09-10-143005-shop.jsonl
+~/.claude/skills/threshold-review/threshold-log append ~/.threshold/reviews/2026-09-10-143005-shop.jsonl '{"kind":"reply","in_reply_to":2,"text":"..."}'
 ```
+
+If `append` refuses because something new arrived while you were
+writing, `read`, answer that as well, and carry on. Never write the line
+with `echo >>` to get around it: that is exactly the note that would
+then sit unanswered.
 
 If the right answer is a code change, **make it** — amend the commit, then
 announce the new revision so the diff reloads under them. The `revised`
@@ -257,16 +283,14 @@ unchanged: `main...HEAD` still reads `main...HEAD` after an amend, and
 without the event Threshold goes on rendering the commit you replaced.
 
 ```bash
-echo '{"seq":'$(( $(wc -l < ~/.threshold/reviews/2026-09-10-143005-shop.jsonl) + 1 ))',"at_ms":'$(date +%s000)',"from":"agent","kind":"revised","to":"main...HEAD","note":"dropped the cascade"}' >> ~/.threshold/reviews/2026-09-10-143005-shop.jsonl
+~/.claude/skills/threshold-review/threshold-log append ~/.threshold/reviews/2026-09-10-143005-shop.jsonl '{"kind":"revised","to":"main...HEAD","note":"dropped the cascade"}'
 ```
 
-`seq` must be one greater than the highest already in the file, and the
-file is not only yours — hence counting its lines at the moment you
-write. Each line must be a single complete line of JSON — that is what
-makes concurrent appends safe, and what makes the line count equal the
-highest `seq`.
+Each event must be a single complete line of JSON. That is what makes
+concurrent appends safe, and what makes the line count equal the highest
+`seq`; `append` refuses anything with a line break in it.
 
-Then wait again from your cursor. Loop until a verdict arrives.
+Then wait again. Loop until a verdict arrives.
 
 ### 4. The verdict
 
@@ -284,7 +308,7 @@ whatever it now resolves to:
 git diff main...HEAD | shasum -a 256   # must equal the verdict's digest
 ```
 
-A mismatch means the code moved between the render they judged and now,
+(`sha256sum` on Linux.) A mismatch means the code moved between the render they judged and now,
 so the approval is not about what is in the tree. Re-push rather than
 proceed. A verdict with no `digest` at all came from a review that could
 not be pinned; treat it as covering only what the log says was reviewed.

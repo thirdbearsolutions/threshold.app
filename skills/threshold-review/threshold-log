@@ -1,0 +1,185 @@
+#!/bin/sh
+# threshold-log: the agent's side of a Threshold session log.
+#
+# Keeps the read cursor in a file beside the log (<log>.cursor), so an
+# agent never carries the number by hand. The cursor is the last line
+# the agent has been shown. It moves only when `read` prints, never when
+# the agent writes, so a reviewer line that lands while the agent is busy
+# stays unread until it has been seen.
+#
+#   threshold-log append <log> '<json object>'   add a line from the agent
+#   threshold-log read   <log>                  print unread lines, move the cursor
+#   threshold-log wait   <log> [seconds]        block until there is something to read, then read it
+#   threshold-log cursor <log>                  print the cursor
+#
+# `append` fills in "seq", "at_ms" and "from":"agent" itself, and refuses
+# (exit 3) while a line the agent has not read is waiting, so a batch of
+# writes cannot step over a reviewer's note. It checks the event is JSON
+# (with osascript on a Mac, node or python3 elsewhere) and has a "kind".
+# `wait` exits 124 if the optional time limit passes with nothing new;
+# run it again.
+#
+# Only POSIX sh, awk, wc, head, tail and date, plus osascript on a Mac:
+# it runs on a Mac with nothing installed.
+
+set -u
+
+usage() {
+  sed -n '2,/^$/p' "$0" | sed -e '/^$/d' -e 's/^# \{0,1\}//' >&2
+  exit 2
+}
+
+[ $# -ge 2 ] || usage
+cmd=$1
+log=$2
+cursor_file="$log.cursor"
+
+# Complete lines only: a line still being written has no newline yet, and
+# must not be counted, read or numbered past.
+lines() {
+  if [ -f "$log" ]; then wc -l < "$log" | tr -d ' '; else echo 0; fi
+}
+
+get_cursor() {
+  c=0
+  if [ -f "$cursor_file" ]; then c=$(tr -dc '0-9' < "$cursor_file"); fi
+  [ -n "$c" ] || c=0
+  echo "$c"
+}
+
+set_cursor() {
+  tmp="$cursor_file.$$"
+  echo "$1" > "$tmp" && mv "$tmp" "$cursor_file"
+}
+
+# An agent line starts the way every writer of the log starts one:
+# seq, at_ms, from. Matching only there, never anywhere in the line, keeps
+# a Threshold line that quotes an agent event from passing as the agent's.
+AGENT='^[{] *"seq": *[0-9]+, *"at_ms": *[0-9]+, *"from": *"agent"'
+
+# Lines past the cursor, up to $1, that the agent did not write.
+unread_count() {
+  head -n "$1" "$log" 2>/dev/null | awk -v c="$(get_cursor)" -v re="$AGENT" 'NR>c && $0 !~ re {n++} END{print n+0}'
+}
+
+do_read() {
+  n=$(lines)
+  c=$(get_cursor)
+  if [ "$n" -le "$c" ]; then
+    echo "threshold-log: nothing new past line $c (answer a line by its "seq" in in_reply_to)" >&2
+    return 0
+  fi
+  head -n "$n" "$log" | awk -v c="$c" -v re="$AGENT" 'NR>c && $0 !~ re {print NR": "$0}'
+  set_cursor "$n"
+  echo "threshold-log: read through line $n (answer a line by its "seq" in in_reply_to)" >&2
+}
+
+# Check $1 is an event the agent may write: a JSON object with a string
+# "kind" and none of seq, at_ms or from. Prints why not and fails. Uses
+# what the machine has; on a Mac that is osascript, never python3, whose
+# stub offers to install Xcode. With none of them, falls back to looking
+# for the words in the text.
+JS_CHECK='var v; try { v = JSON.parse(E) } catch (e) { r = "the event is not valid JSON" }
+if (!r && (v === null || typeof v !== "object" || Array.isArray(v))) r = "the event must be a JSON object, {...}";
+if (!r && typeof v.kind !== "string") r = "the event needs a \"kind\"";
+if (!r && ["seq", "at_ms", "from"].some(function (k) { return k in v })) r = "leave out seq, at_ms and from; they are filled in";'
+check_event() {
+  if [ "$(uname)" = Darwin ] && command -v osascript >/dev/null 2>&1; then
+    why=$(THRESHOLD_EVENT=$1 osascript -l JavaScript -e "ObjC.import('stdlib'); var E = \$.getenv('THRESHOLD_EVENT'), r = ''; $JS_CHECK r" 2>/dev/null) || why="the event could not be checked"
+  elif command -v node >/dev/null 2>&1; then
+    why=$(node -e "var E = process.argv[1], r = ''; $JS_CHECK process.stdout.write(r)" "$1" 2>/dev/null) || why="the event could not be checked"
+  elif command -v python3 >/dev/null 2>&1; then
+    why=$(python3 -c '
+import json, sys
+try:
+    v = json.loads(sys.argv[1])
+except ValueError:
+    print("the event is not valid JSON"); sys.exit()
+if not isinstance(v, dict): print("the event must be a JSON object, {...}")
+elif not isinstance(v.get("kind"), str): print("the event needs a \"kind\"")
+elif any(k in v for k in ("seq", "at_ms", "from")): print("leave out seq, at_ms and from; they are filled in")
+' "$1" 2>/dev/null) || why="the event could not be checked"
+  else
+    case "$1" in
+      *'"seq"'*|*'"at_ms"'*|*'"from"'*) why="leave out seq, at_ms and from; they are filled in" ;;
+      *'"kind"'*) why="" ;;
+      *) why="the event needs a \"kind\"" ;;
+    esac
+  fi
+  [ -z "$why" ] && return 0
+  echo "threshold-log: $why; nothing was written" >&2
+  return 1
+}
+
+# Whether the log ends mid-line: someone else's append is still landing.
+ends_mid_line() {
+  [ -s "$log" ] && [ "$(tail -c 1 "$log" | od -An -c | tr -d ' ')" != '\n' ]
+}
+
+case "$cmd" in
+  append)
+    [ $# -eq 3 ] || usage
+    # Spaces and a CR around a pasted line are not part of the event.
+    body=$(printf '%s' "$3" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+    case "$body" in
+      *'
+'*) echo "threshold-log: the event must be one line of JSON" >&2; exit 2 ;;
+    esac
+    case "$body" in
+      '{'*'}') ;;
+      *) echo "threshold-log: the event must be a JSON object, {...}" >&2; exit 2 ;;
+    esac
+    check_event "$body" || exit 2
+    mkdir -p "$(dirname "$log")"
+    # Another writer's line is still landing: give it a moment, never
+    # write onto the end of it.
+    tries=0
+    while ends_mid_line; do
+      tries=$((tries + 1))
+      if [ "$tries" -gt 10 ]; then
+        echo "threshold-log: the log's last line is unfinished; nothing was written. Try again." >&2
+        exit 4
+      fi
+      sleep 0.2
+    done
+    n=$(lines)
+    u=$(unread_count "$n")
+    if [ "$u" -gt 0 ]; then
+      echo "threshold-log: $u unread line(s) from the reviewer or Threshold. Nothing was written." >&2
+      echo "threshold-log: run: $0 read $log" >&2
+      exit 3
+    fi
+    rest=${body#\{}
+    rest=$(printf '%s' "$rest" | sed 's/^[[:space:]]*//')
+    sep=","
+    seq=$((n + 1))
+    printf '{"seq":%s,"at_ms":%s000,"from":"agent"%s%s\n' "$seq" "$(date +%s)" "$sep" "$rest" >> "$log"
+    echo "threshold-log: wrote seq $seq" >&2
+    ;;
+  read)
+    [ -f "$log" ] || { echo "threshold-log: no log at $log" >&2; exit 1; }
+    do_read
+    ;;
+  wait)
+    [ -f "$log" ] || { echo "threshold-log: no log at $log" >&2; exit 1; }
+    limit=${3:-0}
+    case "$limit" in
+      ''|*[!0-9]*) echo "threshold-log: the time limit is a whole number of seconds" >&2; exit 2 ;;
+    esac
+    start=$(date +%s)
+    while [ "$(unread_count "$(lines)")" -eq 0 ]; do
+      if [ "$limit" -gt 0 ] && [ $(( $(date +%s) - start )) -ge "$limit" ]; then
+        echo "threshold-log: nothing new after ${limit}s; wait again" >&2
+        exit 124
+      fi
+      sleep 2
+    done
+    do_read
+    ;;
+  cursor)
+    get_cursor
+    ;;
+  *)
+    usage
+    ;;
+esac

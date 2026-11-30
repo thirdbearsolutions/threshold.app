@@ -14,10 +14,28 @@ use serde::Serialize;
 pub(crate) enum SkillStatus {
     /// Nothing at the destination.
     Missing,
-    /// The destination's SKILL.md is the one this app ships.
+    /// Every file at the destination is the one this app ships.
     Installed,
-    /// Something else is there: an older or edited copy.
+    /// Something else is there: an older or edited copy, or one missing
+    /// a file this build ships.
     Different,
+}
+
+/// The skill as one build ships it: its instructions and the script they
+/// tell the agent to run.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Bundled<'a> {
+    pub skill: &'a str,
+    pub script: &'a str,
+}
+
+/// The script's file name, beside SKILL.md.
+pub(crate) const SCRIPT_NAME: &str = "threshold-log";
+
+impl Bundled<'_> {
+    fn files(&self) -> [(&'static str, &str); 2] {
+        [("SKILL.md", self.skill), (SCRIPT_NAME, self.script)]
+    }
 }
 
 /// Where Claude Code looks for this skill.
@@ -26,20 +44,49 @@ pub(crate) fn destination() -> PathBuf {
     home.join(".claude/skills/threshold-review")
 }
 
-pub(crate) fn status(bundled: &str, dest: &Path) -> SkillStatus {
+pub(crate) fn status(bundled: Bundled, dest: &Path) -> SkillStatus {
     // Read through a symlink: a link to a checkout of this skill is an
     // install like any other.
     match std::fs::read_to_string(dest.join("SKILL.md")) {
-        Ok(text) if text == bundled => SkillStatus::Installed,
+        Ok(_) if bundled.files().iter().all(|(name, text)| matches(&dest.join(name), text)) => SkillStatus::Installed,
         Ok(_) => SkillStatus::Different,
         Err(_) if dest.symlink_metadata().is_ok() => SkillStatus::Different,
         Err(_) => SkillStatus::Missing,
     }
 }
 
+/// The file holds `text`, and a script is one the agent can run.
+fn matches(path: &Path, text: &str) -> bool {
+    if std::fs::read_to_string(path).ok().as_deref() != Some(text) {
+        return false;
+    }
+    #[cfg(unix)]
+    if path.file_name().is_some_and(|n| n == SCRIPT_NAME) {
+        use std::os::unix::fs::PermissionsExt;
+        return std::fs::metadata(path).is_ok_and(|m| m.permissions().mode() & 0o111 != 0);
+    }
+    true
+}
+
+/// Write the bundled files into `dir`, the script executable.
+pub(crate) fn write_files(bundled: Bundled, dir: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
+    for (name, text) in bundled.files() {
+        let path = dir.join(name);
+        std::fs::write(&path, text).map_err(|e| format!("writing {}: {e}", path.display()))?;
+        #[cfg(unix)]
+        if name == SCRIPT_NAME {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+                .map_err(|e| format!("making {} executable: {e}", path.display()))?;
+        }
+    }
+    Ok(())
+}
+
 /// Copy the bundled skill to `dest`. Refuses to replace a different copy
 /// unless `replace` is set.
-pub(crate) fn install(bundled: &str, dest: &Path, replace: bool) -> Result<SkillStatus, String> {
+pub(crate) fn install(bundled: Bundled, dest: &Path, replace: bool) -> Result<SkillStatus, String> {
     match status(bundled, dest) {
         SkillStatus::Installed => return Ok(SkillStatus::Installed),
         SkillStatus::Different if !replace => return Err("a different copy of the skill is already installed".into()),
@@ -50,8 +97,7 @@ pub(crate) fn install(bundled: &str, dest: &Path, replace: bool) -> Result<Skill
     if dest.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink()) {
         std::fs::remove_file(dest).map_err(|e| format!("removing the old link at {}: {e}", dest.display()))?;
     }
-    std::fs::create_dir_all(dest).map_err(|e| format!("creating {}: {e}", dest.display()))?;
-    std::fs::write(dest.join("SKILL.md"), bundled).map_err(|e| format!("writing the skill: {e}"))?;
+    write_files(bundled, dest)?;
     Ok(status(bundled, dest))
 }
 
@@ -59,7 +105,7 @@ pub(crate) fn install(bundled: &str, dest: &Path, replace: bool) -> Result<Skill
 mod tests {
     use super::*;
 
-    const SKILL: &str = "---\nname: threshold-review\n---\nbody\n";
+    const SKILL: Bundled = Bundled { skill: "---\nname: threshold-review\n---\nbody\n", script: "#!/bin/sh\necho hi\n" };
 
     #[test]
     fn installs_into_an_empty_folder_and_then_reports_installed() {
@@ -88,7 +134,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let checkout = tmp.path().join("checkout");
         std::fs::create_dir_all(&checkout).unwrap();
-        std::fs::write(checkout.join("SKILL.md"), SKILL).unwrap();
+        write_files(SKILL, &checkout).unwrap();
         let dest = tmp.path().join("threshold-review");
         std::os::unix::fs::symlink(&checkout, &dest).unwrap();
         assert_eq!(status(SKILL, &dest), SkillStatus::Installed);
@@ -100,5 +146,170 @@ mod tests {
         assert_eq!(install(SKILL, &dest, true).unwrap(), SkillStatus::Installed);
         assert_eq!(std::fs::read_to_string(checkout.join("SKILL.md")).unwrap(), "older");
         assert!(!dest.symlink_metadata().unwrap().file_type().is_symlink());
+    }
+    #[test]
+    fn an_install_from_before_the_script_counts_as_different() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path().join("threshold-review");
+        std::fs::create_dir_all(&dest).unwrap();
+        std::fs::write(dest.join("SKILL.md"), SKILL.skill).unwrap();
+        assert_eq!(status(SKILL, &dest), SkillStatus::Different);
+        assert_eq!(install(SKILL, &dest, true).unwrap(), SkillStatus::Installed);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_script_that_cannot_run_counts_as_different() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path().join("threshold-review");
+        install(SKILL, &dest, false).unwrap();
+        std::fs::set_permissions(dest.join(SCRIPT_NAME), std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(status(SKILL, &dest), SkillStatus::Different);
+    }
+
+    /// The real script this build ships, run the way an agent runs it.
+    #[cfg(unix)]
+    mod script {
+        use std::path::Path;
+        use std::process::{Command, Output};
+
+        const SCRIPT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../skills/threshold-review/threshold-log");
+
+        fn run(args: &[&str]) -> Output {
+            Command::new("sh").arg(SCRIPT).args(args).output().unwrap()
+        }
+
+        fn append_line(log: &Path, line: &str) {
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new().append(true).open(log).unwrap();
+            writeln!(f, "{line}").unwrap();
+        }
+
+        fn lines(log: &Path) -> Vec<serde_json::Value> {
+            std::fs::read_to_string(log).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+        }
+
+        #[test]
+        fn append_fills_in_seq_time_and_author_and_creates_the_log() {
+            let tmp = tempfile::tempdir().unwrap();
+            let log = tmp.path().join("reviews/r.jsonl");
+            let l = log.to_str().unwrap();
+            assert!(run(&["append", l, r#"{"kind":"brief","title":"T"}"#]).status.success());
+            assert!(run(&["append", l, "{\"kind\":\"note\",\"text\":\"ok\"}  \r"]).status.success(), "trailing space and CR are trimmed");
+            let got = lines(&log);
+            assert_eq!(got[0]["seq"], 1);
+            assert_eq!(got[0]["from"], "agent");
+            assert_eq!(got[0]["kind"], "brief");
+            assert!(got[0]["at_ms"].as_u64().unwrap() > 1_600_000_000_000);
+            assert_eq!(got[1]["seq"], 2);
+        }
+
+        #[test]
+        fn a_reviewer_line_written_mid_batch_blocks_the_next_append_until_it_is_read() {
+            let tmp = tempfile::tempdir().unwrap();
+            let log = tmp.path().join("r.jsonl");
+            let l = log.to_str().unwrap();
+            run(&["append", l, r#"{"kind":"brief"}"#]);
+            run(&["append", l, r#"{"kind":"bundle"}"#]);
+            append_line(&log, r#"{"seq":3,"from":"human","kind":"note","text":"why?"}"#);
+
+            let refused = run(&["append", l, r#"{"kind":"revised"}"#]);
+            assert_eq!(refused.status.code(), Some(3));
+            assert_eq!(lines(&log).len(), 3, "nothing written while a note is unread");
+
+            let read = run(&["read", l]);
+            let out = String::from_utf8(read.stdout).unwrap();
+            assert_eq!(out, "3: {\"seq\":3,\"from\":\"human\",\"kind\":\"note\",\"text\":\"why?\"}\n", "only the reviewer's line, numbered");
+            assert!(run(&["append", l, r#"{"kind":"reply","in_reply_to":3}"#]).status.success());
+        }
+
+        #[test]
+        fn writing_never_moves_the_cursor_so_wait_still_finds_an_earlier_note() {
+            let tmp = tempfile::tempdir().unwrap();
+            let log = tmp.path().join("r.jsonl");
+            let l = log.to_str().unwrap();
+            run(&["append", l, r#"{"kind":"brief"}"#]);
+            run(&["read", l]);
+            assert_eq!(String::from_utf8(run(&["cursor", l]).stdout).unwrap().trim(), "1");
+            run(&["append", l, r#"{"kind":"note","text":"flag"}"#]);
+            append_line(&log, r#"{"seq":3,"from":"threshold","kind":"pinned"}"#);
+            assert_eq!(String::from_utf8(run(&["cursor", l]).stdout).unwrap().trim(), "1");
+
+            // There is an unread line already, so wait returns at once.
+            let waited = run(&["wait", l, "5"]);
+            assert!(waited.status.success());
+            assert!(String::from_utf8(waited.stdout).unwrap().starts_with("3: "));
+            assert_eq!(String::from_utf8(run(&["cursor", l]).stdout).unwrap().trim(), "3");
+
+            // Nothing left: the time limit passes and says so.
+            assert_eq!(run(&["wait", l, "1"]).status.code(), Some(124));
+        }
+
+        #[test]
+        fn a_line_still_being_written_is_not_read() {
+            let tmp = tempfile::tempdir().unwrap();
+            let log = tmp.path().join("r.jsonl");
+            let l = log.to_str().unwrap();
+            run(&["append", l, r#"{"kind":"brief"}"#]);
+            run(&["read", l]);
+            std::fs::OpenOptions::new().append(true).open(&log).map(|mut f| {
+                use std::io::Write;
+                write!(f, r#"{{"seq":2,"from":"human","#).unwrap();
+            }).unwrap();
+            assert_eq!(String::from_utf8(run(&["read", l]).stdout).unwrap(), "");
+            assert_eq!(String::from_utf8(run(&["cursor", l]).stdout).unwrap().trim(), "1");
+        }
+
+        #[test]
+        fn malformed_events_are_refused_before_anything_is_written() {
+            let tmp = tempfile::tempdir().unwrap();
+            let log = tmp.path().join("r.jsonl");
+            let l = log.to_str().unwrap();
+            for bad in [
+                "not json",
+                "{\"a\":1,\n\"b\":2}",
+                r#"{"seq":9,"kind":"note"}"#,
+                r#"{"from":"human","kind":"note"}"#,
+                "{}",
+                "{kind: note, text: oops}",
+                r#"{"kind":"note",}"#,
+                r#"{"text":"kind"}"#,
+            ] {
+                assert_eq!(run(&["append", l, bad]).status.code(), Some(2), "{bad}");
+            }
+            assert!(!log.exists());
+            assert_eq!(run(&["wait", l, "abc"]).status.code(), Some(1), "no log yet");
+            run(&["append", l, r#"{"kind":"brief"}"#]);
+            assert_eq!(run(&["wait", l, "abc"]).status.code(), Some(2), "a limit that is not a number");
+        }
+
+        #[test]
+        fn a_threshold_line_that_quotes_an_agent_event_is_still_unread() {
+            let tmp = tempfile::tempdir().unwrap();
+            let log = tmp.path().join("r.jsonl");
+            let l = log.to_str().unwrap();
+            run(&["append", l, r#"{"kind":"brief","text":"what \"from\":\"agent\" means"}"#]);
+            run(&["read", l]);
+            append_line(&log, r#"{"seq":2,"at_ms":1,"from":"threshold","kind":"diagnostic","detail":[{"from":"agent"}]}"#);
+            assert_eq!(run(&["append", l, r#"{"kind":"note","text":"from"}"#]).status.code(), Some(3));
+            assert!(String::from_utf8(run(&["read", l]).stdout).unwrap().starts_with("2: "));
+            assert!(run(&["append", l, r#"{"kind":"note","text":"from"}"#]).status.success(), "the word from in a value is fine");
+        }
+
+        #[test]
+        fn append_never_writes_onto_the_end_of_an_unfinished_line() {
+            let tmp = tempfile::tempdir().unwrap();
+            let log = tmp.path().join("r.jsonl");
+            let l = log.to_str().unwrap();
+            run(&["append", l, r#"{"kind":"brief"}"#]);
+            {
+                use std::io::Write;
+                let mut f = std::fs::OpenOptions::new().append(true).open(&log).unwrap();
+                write!(f, r#"{{"seq":2,"from":"human","kind":"note","text":"half"#).unwrap();
+            }
+            assert_eq!(run(&["append", l, r#"{"kind":"note","text":"x"}"#]).status.code(), Some(4));
+            assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 2);
+        }
     }
 }

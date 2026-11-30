@@ -50,9 +50,13 @@ the event was written against. The kinds:
 | `verdict` | human | `approved` or `rejected`, with a reason and the digest of the diff on screen. The last event. |
 
 The agent's side of all this, with every command it needs, is the
-[`threshold-review` skill](../skills/threshold-review/SKILL.md). Install
-it for Claude Code, or give its contents to any agent that can run shell
-commands.
+[`threshold-review` skill](skills/threshold-review/SKILL.md), with
+`threshold-log`, the script it runs to append to a log and read what is
+new. The script keeps the agent's read position in a `<log>.cursor` file
+beside the log and refuses to append while a line from the reviewer or
+Threshold is unread, so a note written while the agent is busy can't be
+skipped. Install it for Claude Code, or give both files to any agent that
+can run shell commands.
 
 ## Reading a review
 
@@ -115,8 +119,8 @@ skipped, the sample review is archived, and its verdict never goes into
 History.
 
 Until a real review has arrived, the main pane says how to get one.
-**Install for Claude Code** copies the skill this build ships into
-`~/.claude/skills/threshold-review/`. A matching copy is left alone, and
+**Install for Claude Code** copies the skill this build ships, and its
+script, into `~/.claude/skills/threshold-review/`. A matching copy is left alone, and
 a different one is only replaced when you say so.
 
 ## Pinning: the diff does not move while it is read
