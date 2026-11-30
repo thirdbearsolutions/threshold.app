@@ -80,7 +80,13 @@ export function resolutionOf(events: SessionEvent[], root: number): "human" | "a
   for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i];
     if (e.kind !== "resolved" || e.thread == null || rootOf(events, e.thread) !== root) continue;
-    return e.seq > lastSaid && (e.from === "human" || e.from === "agent") ? e.from : null;
+    if (e.seq <= lastSaid) return null;
+    if (e.from === "human") return "human";
+    // Claude's counts only as the answer to a conversation: the reviewer
+    // has spoken in the thread and Claude's is the last message in it.
+    // It cannot fold away its own flag, nor a note it has not answered.
+    const last = members[members.length - 1];
+    return e.from === "agent" && last.from === "agent" && members.some((m) => m.from === "human") ? "agent" : null;
   }
   return null;
 }
@@ -91,10 +97,12 @@ export function isConversation(events: SessionEvent[], root: SessionEvent): bool
   return !root.flag || threadOf(events, root.seq).length > 1;
 }
 
-/** The notes that opened a conversation nobody has settled, in order:
- *  what is still open on the review. */
+/** The notes that opened a conversation the reviewer has not settled,
+ *  in order: what is still open on the review. A thread Claude marked
+ *  resolved is still open until the reviewer agrees, so the count is
+ *  the reviewer's and Claude cannot empty it. */
 export function openThreads(events: SessionEvent[]): SessionEvent[] {
   return withoutRepeatedFlags(events).filter(
-    (e) => e.kind === "note" && e.in_reply_to == null && isConversation(events, e) && resolutionOf(events, e.seq) === null,
+    (e) => e.kind === "note" && e.in_reply_to == null && isConversation(events, e) && resolutionOf(events, e.seq) !== "human",
   );
 }

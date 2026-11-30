@@ -80,7 +80,8 @@ test("a thread is settled by whoever resolved it, until someone says more", () =
   events.push(ev(5, { kind: "resolved", thread: 3 }));
   assert.equal(rootOf(events, 3), 2);
   assert.equal(resolutionOf(events, 2), "agent");
-  assert.deepEqual(open(), [4]);
+  // Claude's claim does not take a thread off the reviewer's count.
+  assert.deepEqual(open(), [2, 4]);
 
   // The reviewer has more to say: live again.
   events.push(ev(6, { from: "human", in_reply_to: 3, text: "not quite" }));
@@ -103,4 +104,11 @@ test("a thread is settled by whoever resolved it, until someone says more", () =
   events.push(ev(12, { kind: "resolved", thread: 99 }));
   assert.deepEqual(open(), [4]);
   assert.equal(resolutionOf(events, 99), null);
+
+  // Claude cannot fold away a note it has not answered, nor its own flag.
+  events.push(ev(13, { kind: "resolved", thread: 4 }));
+  assert.equal(resolutionOf(events, 4), null);
+  events.push(ev(14, { flag: "context", text: "odd, but fine" }));
+  events.push(ev(15, { kind: "resolved", thread: 14 }));
+  assert.equal(resolutionOf(events, 14), null);
 });

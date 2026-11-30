@@ -330,18 +330,30 @@ fn root_of(events: &[Event], mut seq: u64) -> u64 {
 /// A thread is settled by its latest `resolved` event, and only while
 /// that event is the last word: a note or reply written after it reopens
 /// the thread, because someone had more to say.
+///
+/// The agent's resolution counts only as the answer to a conversation:
+/// the reviewer has spoken in the thread, and the agent's is the last
+/// message in it. It cannot fold away its own flag, nor a note it has
+/// not answered.
 pub fn resolution(events: &[Event], root: u64) -> Option<Author> {
-    let members: Vec<u64> = thread(events, root).iter().map(|e| e.seq).collect();
-    let last_said = members.iter().copied().max()?;
-    events
+    let members = thread(events, root);
+    let last = members.iter().max_by_key(|e| e.seq)?;
+    let by = events
         .iter()
         .rev()
         .find(|e| matches!(&e.body, Body::Resolved { thread } if root_of(events, *thread) == root))
-        .filter(|e| e.seq > last_said)
-        .map(|e| e.from)
+        .filter(|e| e.seq > last.seq)
+        .map(|e| e.from)?;
+    match by {
+        Author::Human => Some(by),
+        Author::Agent if last.from == Author::Agent && members.iter().any(|e| e.from == Author::Human) => Some(by),
+        _ => None,
+    }
 }
 
-/// The notes that opened a conversation nobody has settled, in order.
+/// The notes that opened a conversation the reviewer has not settled,
+/// in order. A thread the agent marked resolved is still open until the
+/// reviewer agrees: the count is theirs, and the agent cannot empty it.
 ///
 /// A conversation is a thread someone has spoken in: any note that is
 /// not one of Claude's flags, or a flag once it has an answer. A flag
@@ -353,7 +365,7 @@ pub fn open_threads(events: &[Event]) -> Vec<&Event> {
         .iter()
         .filter(|e| matches!(&e.body, Body::Note { in_reply_to: None, .. }) && !repeated.contains(&e.seq))
         .filter(|e| !matches!(&e.body, Body::Note { flag: Some(_), .. }) || thread(events, e.seq).len() > 1)
-        .filter(|e| resolution(events, e.seq).is_none())
+        .filter(|e| resolution(events, e.seq) != Some(Author::Human))
         .collect()
 }
 
@@ -1236,7 +1248,7 @@ mod tests {
         // The agent says it has dealt with one; it names a reply, not the root.
         events.push(ev(5, Author::Agent, Body::Resolved { thread: 3 }));
         assert_eq!(resolution(&events, 2), Some(Author::Agent));
-        assert_eq!(open(&events), vec![4]);
+        assert_eq!(open(&events), vec![2, 4], "the agent's claim does not take a thread off the reviewer's count");
 
         // The reviewer has more to say: the thread is live again.
         events.push(ev(6, Author::Human, note(Some(3), None)));
@@ -1258,6 +1270,13 @@ mod tests {
         // Resolving something that is not in the log settles nothing.
         events.push(ev(12, Author::Agent, Body::Resolved { thread: 99 }));
         assert_eq!(open(&events), vec![4]);
+
+        // The agent cannot fold away a note it has not answered, nor its own flag.
+        events.push(ev(13, Author::Agent, Body::Resolved { thread: 4 }));
+        assert_eq!(resolution(&events, 4), None);
+        events.push(ev(14, Author::Agent, note(None, Some(Flag::Context))));
+        events.push(ev(15, Author::Agent, Body::Resolved { thread: 14 }));
+        assert_eq!(resolution(&events, 14), None);
     }
 
     #[test]

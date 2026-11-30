@@ -663,13 +663,12 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .inline-note.settled.by-agent, .chat-card.settled.by-agent { border-style: dashed; border-color: var(--line); }
 .settled-mark { flex: 0 0 auto; font-family: var(--mono); font-size: var(--fs-xs); }
 .settled-mark.by-human { color: var(--success); }
-.settled-mark.by-agent { color: var(--agent); font-style: italic; }
+.settled-mark.by-agent { color: var(--muted); font-style: italic; }
 .settled-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .settled-count { flex: 0 0 auto; font-family: var(--mono); font-size: var(--fs-xs); color: var(--dim); max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .settled-note { display: flex; gap: 8px; align-items: baseline; margin-top: 8px; padding: 7px 10px; border-radius: var(--r-md); font-size: var(--fs-sm); color: var(--muted); border: 1px solid var(--line-soft); }
 .settled-note.by-agent { border-style: dashed; border-color: var(--line); }
 .btn.resolve { color: var(--success); white-space: nowrap; }
-.thread-count.open { color: var(--muted); }
 .toc-open { font-family: var(--mono); font-size: var(--fs-sm); color: var(--attention); margin: 0 8px 0 auto; white-space: nowrap; }
 .toc-progress, .toc-keys { white-space: nowrap; }
 .toc-open:hover, .open-threads:hover { text-decoration: underline; }

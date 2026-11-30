@@ -1029,7 +1029,7 @@ function renderThreadRow(t: ThreadCard, kind: Whose): HTMLElement {
       h("span", { class: "thread-line-age muted", text: ago(last.at_ms) }),
     ),
     h("span", { class: "thread-line-where muted", text: [t.project, where(t)].filter(Boolean).join(" · ") }),
-    h("span", { class: "thread-line-text" }, t.resolved ? h("span", { class: `resolved-mark by-${t.resolved}`, text: t.resolved === "human" ? "✓ resolved · " : "Claude: resolved? · " }) : "", h("b", { text: last.from === "agent" ? "Claude: " : "You: " }), plain(last.text)),
+    h("span", { class: "thread-line-text" }, t.resolved ? h("span", { class: `resolved-mark by-${t.resolved}`, text: t.resolved === "human" ? "✓ resolved · " : "marked resolved · " }) : "", h("b", { text: last.from === "agent" ? "Claude: " : "You: " }), plain(last.text)),
   );
   // Only what is waiting on you can be swiped away: that is what "seen"
   // means.

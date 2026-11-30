@@ -1264,7 +1264,7 @@ function settledNote(root: SessionEvent): HTMLElement | "" {
     "div",
     { class: `settled-note by-${by}` },
     settledMark(by),
-    h("span", { text: by === "human" ? "You resolved this thread. Saying more in it reopens it." : "Claude marked this thread resolved. Resolve it yourself if you agree, or reply to keep it open." }),
+    h("span", { text: by === "human" ? "You resolved this thread. Saying more in it reopens it." : "Claude marked this thread resolved. It stays on your count of open threads until you click Agree. Reply to keep it open." }),
   );
 }
 
@@ -2082,7 +2082,7 @@ function renderToc(): HTMLElement | string {
       "div",
       { class: "toc-head" },
       h("span", { class: "toc-progress", text: `${read} of ${chapters.length} read` }),
-      openCount() ? h("button", { class: "toc-open", text: `${openCount()} open`, title: `${openCount()} thread${openCount() === 1 ? "" : "s"} nobody has resolved. Opens the first.`, onClick: openFirstOpenThread }) : "",
+      openCount() ? h("button", { class: "toc-open", text: `${openCount()} open`, title: `${openCount()} thread${openCount() === 1 ? "" : "s"} you have not resolved. Opens the first.`, onClick: openFirstOpenThread }) : "",
       h("span", { class: "toc-keys", text: "[ ]" , title: "Step between chapters" }),
     ),
     h(
@@ -2262,8 +2262,8 @@ function anchorKind(note: SessionEvent): "line" | "chapter" | "global" {
 function waitingOnClaude(root: number): boolean {
   const t = threadOf(root);
   const last = t[t.length - 1];
-  // A settled thread is waiting on nobody.
-  return !!last && last.from === "human" && !settledBy(root);
+  // A thread the reviewer settled is waiting on nobody.
+  return !!last && last.from === "human" && settledBy(root) !== "human";
 }
 
 /** A thread is a conversation once someone has spoken in it. A flag
@@ -2284,7 +2284,8 @@ function isConversation(root: SessionEvent): boolean {
  *  every time Claude answered anything. What is new is marked instead. */
 /** How many conversations on this review nobody has settled. */
 function openCount(): number {
-  return openThreads(state.events).length;
+  // A decided review has nothing left to settle.
+  return state.decided ? 0 : openThreads(state.events).length;
 }
 
 /** Take the chat pane to the first thread that is still open. */
@@ -2402,7 +2403,6 @@ function renderChannel(): HTMLElement {
       h(
         "span",
         { class: "chat-head-meta" },
-        conversations.length ? h("span", { class: "thread-count open", text: `${openCount()} open`, title: "Threads nobody has resolved" }) : "",
         waiting.length ? h("span", { class: "thread-count waiting", text: `${waiting.length} waiting on Claude` }) : "",
         unreadRoots.length ? h("button", { class: "unread-badge button", text: `${unreadRoots.length} unread ↓`, title: "Open the first thread with new replies", onClick: nextUnread }) : "",
       ),
@@ -2477,7 +2477,7 @@ function renderActionBar(): HTMLElement {
     // Counted, not enforced: approving with a question left open is the
     // reviewer's call, and they should make it knowing the number.
     openCount()
-      ? h("button", { class: "open-threads", text: `${openCount()} thread${openCount() === 1 ? " is" : "s are"} still open`, title: "Threads nobody has resolved. Opens the first. You can approve with threads open.", onClick: openFirstOpenThread })
+      ? h("button", { class: "open-threads", text: `${openCount()} thread${openCount() === 1 ? " is" : "s are"} still open`, title: "Threads you have not resolved, including any Claude marked resolved. Opens the first. You can approve with threads open.", onClick: openFirstOpenThread })
       : "",
     h("input", { class: "field", placeholder: "Reason — required to reject", value: state.reason, onInput: (e) => { state.reason = (e.target as HTMLInputElement).value; } }),
     h(

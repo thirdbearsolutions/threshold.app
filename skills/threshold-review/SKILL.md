@@ -356,11 +356,16 @@ saying what you did, send the `revised` event, then resolve. Never
 resolve instead of replying, and don't resolve a question you only
 answered: whether an answer settles it is the reviewer's call. Yours
 shows to the reviewer as a claim ("claude says resolved") that they
-confirm or reopen by replying.
+confirm or reopen by replying, and the thread stays on their count of
+open threads until they confirm. It only takes effect when yours is
+the last message in a thread the reviewer has written in: you can't
+resolve a note you haven't answered, or one of your own flags.
 
 A `resolved` line from the reviewer (`"from":"human"`) means they are
-satisfied with that thread and nothing more is needed there. Anything
-either side writes in a resolved thread afterwards reopens it. Open
+satisfied with that thread and nothing more is needed there. Its
+`thread` may be the `seq` of any message in the thread, not only the
+first. Don't answer it: anything either side writes in a resolved
+thread afterwards reopens it, a "thanks" included. Open
 threads do not block a verdict: the reviewer may approve with a
 question still open, so read every thread's last word before acting on
 an approval.

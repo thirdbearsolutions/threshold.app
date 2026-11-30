@@ -84,7 +84,8 @@ diff:
   shows how many threads are still open, in the contents list and
   above Approve. The count informs and never blocks: you can approve
   with a question open. The agent can mark a thread resolved too, which
-  shows as its claim (dashed, "claude says resolved") until you agree.
+  shows as its claim (dashed, "claude says resolved") and stays on
+  your count until you agree.
   Saying more in a resolved thread reopens it.
 - **Markdown in the conversation.** The brief, chapter summaries, notes,
   flags and replies are rendered as Markdown, whoever wrote them: lists,

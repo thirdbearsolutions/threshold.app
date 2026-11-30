@@ -82,7 +82,8 @@ do_read() {
 JS_CHECK='var v; try { v = JSON.parse(E) } catch (e) { r = "the event is not valid JSON" }
 if (!r && (v === null || typeof v !== "object" || Array.isArray(v))) r = "the event must be a JSON object, {...}";
 if (!r && typeof v.kind !== "string") r = "the event needs a \"kind\"";
-if (!r && ["seq", "at_ms", "from"].some(function (k) { return k in v })) r = "leave out seq, at_ms and from; they are filled in";'
+if (!r && ["seq", "at_ms", "from"].some(function (k) { return k in v })) r = "leave out seq, at_ms and from; they are filled in";
+if (!r && v.kind === "resolved" && !(typeof v.thread === "number" && v.thread >= 1 && v.thread % 1 === 0)) r = "a resolved event needs \"thread\": the seq of a note in the thread, as a number";'
 check_event() {
   if [ "$(uname)" = Darwin ] && command -v osascript >/dev/null 2>&1; then
     why=$(THRESHOLD_EVENT=$1 osascript -l JavaScript -e "ObjC.import('stdlib'); var E = \$.getenv('THRESHOLD_EVENT'), r = ''; $JS_CHECK r" 2>/dev/null) || why="the event could not be checked"
@@ -98,6 +99,7 @@ except ValueError:
 if not isinstance(v, dict): print("the event must be a JSON object, {...}")
 elif not isinstance(v.get("kind"), str): print("the event needs a \"kind\"")
 elif any(k in v for k in ("seq", "at_ms", "from")): print("leave out seq, at_ms and from; they are filled in")
+elif v["kind"] == "resolved" and not (type(v.get("thread")) is int and v["thread"] >= 1): print("a resolved event needs \"thread\": the seq of a note in the thread, as a number")
 ' "$1" 2>/dev/null) || why="the event could not be checked"
   else
     case "$1" in
