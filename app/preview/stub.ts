@@ -51,6 +51,16 @@ const handlers: Record<string, (a: any) => unknown> = {
   }),
   line_anchors: () => notes.map((n) => ({ seq: n.seq, file: n.file, line: n.line, status: "current", in_diff: true })),
   list_decisions: () => [],
+  // Writes land in the fixture's own list, for as long as the page is open.
+  post_note: (a) => {
+    events.push({ seq: events.length + 1, at_ms: Date.now(), from: "human", revision: "main...HEAD", kind: "note", text: a.text, file: a.file ?? null, line: a.line ?? null, line_content: a.lineContent ?? null, chapter: a.chapter ?? null, in_reply_to: a.inReplyTo ?? null });
+    return events;
+  },
+  resolve_thread: (a) => {
+    if (typeof a.seen !== "number") throw "resolve_thread needs the last message seen";
+    events.push({ seq: events.length + 1, at_ms: Date.now(), from: "human", revision: "main...HEAD", kind: "resolved", thread: a.thread });
+    return events;
+  },
   file_image: () => { throw "The preview has no images."; },
   file_text: (a) => (a.file === DOC_PATH ? DOC.trimEnd().split("\n") : ""),
   // Nothing leaves the preview: what would have opened is listed on

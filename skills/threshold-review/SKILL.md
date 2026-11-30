@@ -313,6 +313,8 @@ each is its own thread.
 - **`kind: "note"`** — a question or an annotation. `file`, `line` and
   `line_content` are set when it is attached to a line; `line_content` is
   how you find the code, since line numbers shift once you revise.
+- **`kind: "resolved"`** — the reviewer has settled the thread that
+  `thread` names. Nothing to answer.
 - **`kind: "verdict"`** — the review is over. `verdict` is `approved` or
   `rejected`, `reason` is what they said, and `digest` is the SHA-256 of
   the diff they read.
@@ -340,6 +342,33 @@ without the event Threshold goes on rendering the commit you replaced.
 ```bash
 ~/.claude/skills/threshold-review/threshold-log append ~/.threshold/reviews/2026-09-10-143005-shop.jsonl '{"kind":"revised","to":"main...HEAD","note":"dropped the cascade"}'
 ```
+
+**Resolving a thread.** A thread that is settled can be folded away,
+by either side:
+
+```bash
+~/.claude/skills/threshold-review/threshold-log append ~/.threshold/reviews/2026-09-10-143005-shop.jsonl '{"kind":"resolved","thread":2}'
+```
+
+`thread` is the `seq` of the note that opened the thread, or of any
+message in it. Use it when you have done what the note asked: reply
+saying what you did, send the `revised` event, then resolve. Never
+resolve instead of replying, and don't resolve a question you only
+answered: whether an answer settles it is the reviewer's call. Yours
+shows to the reviewer as a claim ("claude says resolved") that they
+confirm or reopen by replying, and the thread stays on their count of
+open threads until they confirm. It only takes effect when yours is
+the last message in a thread the reviewer has written in: you can't
+resolve a note you haven't answered, or one of your own flags.
+
+A `resolved` line from the reviewer (`"from":"human"`) means they are
+satisfied with that thread and nothing more is needed there. Its
+`thread` may be the `seq` of any message in the thread, not only the
+first. Don't answer it: anything either side writes in a resolved
+thread afterwards reopens it, a "thanks" included. Open
+threads do not block a verdict: the reviewer may approve with a
+question still open, so read every thread's last word before acting on
+an approval.
 
 Each event must be a single complete line of JSON. That is what makes
 concurrent appends safe, and what makes the line count equal the highest

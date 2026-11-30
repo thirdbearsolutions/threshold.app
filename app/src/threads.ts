@@ -52,3 +52,55 @@ export function withoutRepeatedFlags(events: SessionEvent[]): SessionEvent[] {
   const hidden = repeatedFlags(events);
   return hidden.size ? events.filter((e) => !hidden.has(e.seq)) : events;
 }
+
+/** The note that opened the thread `e` belongs to. */
+export function rootOf(events: SessionEvent[], seq: number): number {
+  const bySeq = new Map(events.map((x) => [x.seq, x]));
+  let cur = seq;
+  for (let guard = 0; guard < 1000; guard++) {
+    const parent = bySeq.get(cur)?.in_reply_to;
+    // A parent always comes first; anything else is a malformed log.
+    if (parent == null || parent >= cur || !bySeq.has(parent)) break;
+    cur = parent;
+  }
+  return cur;
+}
+
+/** Who settled the thread rooted at `root`, if it is settled now.
+ *
+ *  A thread is settled by its latest `resolved` event, and only while
+ *  that is the last word in it: a note or reply written afterwards means
+ *  someone had more to say, and the thread is live again. The reviewer
+ *  resolving a thread accepts the answer. Claude resolving one is its
+ *  claim to have dealt with it, which is shown differently. */
+export function resolutionOf(events: SessionEvent[], root: number): "human" | "agent" | null {
+  const members = threadOf(events, root);
+  if (!members.length) return null;
+  const last = members[members.length - 1];
+  // Every resolution of this thread that still stands: written after
+  // the last thing said in it.
+  const standing = events.filter((e) => e.kind === "resolved" && e.seq > last.seq && e.thread != null && rootOf(events, e.thread) === root).map((e) => e.from);
+  // The reviewer's stands whatever Claude appends after it: only saying
+  // more reopens a thread.
+  if (standing.includes("human")) return "human";
+  // Claude's counts only as the answer to a conversation: the reviewer
+  // has spoken in the thread and Claude's is the last message in it.
+  // It cannot fold away its own flag, nor a note it has not answered.
+  return standing.includes("agent") && last.from === "agent" && members.some((m) => m.from === "human") ? "agent" : null;
+}
+
+/** A thread is a conversation once someone has spoken in it. A flag
+ *  nobody has answered is a pointer into the code, and is not one. */
+export function isConversation(events: SessionEvent[], root: SessionEvent): boolean {
+  return !root.flag || threadOf(events, root.seq).length > 1;
+}
+
+/** The notes that opened a conversation the reviewer has not settled,
+ *  in order: what is still open on the review. A thread Claude marked
+ *  resolved is still open until the reviewer agrees, so the count is
+ *  the reviewer's and Claude cannot empty it. */
+export function openThreads(events: SessionEvent[]): SessionEvent[] {
+  return withoutRepeatedFlags(events).filter(
+    (e) => e.kind === "note" && e.in_reply_to == null && isConversation(events, e) && resolutionOf(events, e.seq) !== "human",
+  );
+}

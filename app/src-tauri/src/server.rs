@@ -317,6 +317,20 @@ async fn mark(_: Bound, State(ctx): State<Ctx>, UrlPath(name): UrlPath<String>, 
 }
 
 #[derive(Deserialize)]
+struct ResolveRequest {
+    /// The note that opened the thread.
+    thread: u64,
+    /// The last message of it the phone had on screen.
+    seen: u64,
+}
+
+async fn resolve(_: Bound, State(ctx): State<Ctx>, UrlPath(name): UrlPath<String>, Json(req): Json<ResolveRequest>) -> ApiResult<Vec<Event>> {
+    let path = review_path(&ctx, &name)?;
+    let events = blocking(move || crate::append_resolved(&path, revision_of(&path), req.thread, req.seen).map_err(ApiError::BadRequest)).await?;
+    Ok(Json(events))
+}
+
+#[derive(Deserialize)]
 struct VerdictRequest {
     verdict: String,
     #[serde(default)]
@@ -379,6 +393,8 @@ struct ThreadCard {
     code: Option<String>,
     chapter: Option<String>,
     flag: Option<threshold_core::Flag>,
+    /// Who settled the thread, while nobody has said more since.
+    resolved: Option<threshold_core::Author>,
     messages: Vec<Message>,
 }
 
@@ -443,7 +459,7 @@ fn threads_in(inbox: &std::path::Path) -> Threads {
                     _ => None,
                 })
                 .collect();
-            out.threads.push(ThreadCard { review: name.clone(), title: r.title.clone(), project: project.clone(), root: root.seq, file, line, code, chapter, flag, messages });
+            out.threads.push(ThreadCard { review: name.clone(), title: r.title.clone(), project: project.clone(), root: root.seq, file, line, code, chapter, flag, resolved: threshold_core::resolution(&events, root.seq), messages });
         }
     }
     out
@@ -657,6 +673,7 @@ pub fn router(ctx: Ctx) -> Router {
         .route("/api/reviews/{name}/anchors", get(anchors))
         .route("/api/reviews/{name}/notes", post(note))
         .route("/api/reviews/{name}/marks", post(mark))
+        .route("/api/reviews/{name}/resolved", post(resolve))
         .route("/api/reviews/{name}/verdict", post(verdict))
         .route("/api/reviews/{name}/file", get(file_text))
         .route("/api/reviews/{name}/image", get(file_image))
@@ -896,8 +913,29 @@ mod tests {
         assert_eq!(asked["code"], "two");
         assert_eq!(asked["messages"][1]["from"], "agent");
         assert!(threads.iter().any(|t| t["messages"][0]["text"] == "heads up"), "a top-level message from Claude is a thread");
+        assert!(asked["resolved"].is_null());
         let fresh = body["fresh"].as_array().unwrap();
         assert_eq!(fresh.len(), 1);
+
+        // The phone settles the thread; a thread that is not there is refused.
+        let (status, _) = call(&w, "POST", "/api/reviews/r.jsonl/resolved", Some(serde_json::json!({ "thread": 999, "seen": 999 })), true, Some(&w.machine)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        // Nor one the phone has not read to the end of: Claude's reply came after what it saw.
+        let (status, body) = call(&w, "POST", "/api/reviews/r.jsonl/resolved", Some(serde_json::json!({ "thread": q.seq, "seen": q.seq })), true, Some(&w.machine)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(body["error"].as_str().unwrap().contains("More was said"));
+        let seen = q.seq + 1;
+        let (status, _) = call(&w, "POST", "/api/reviews/r.jsonl/resolved", Some(serde_json::json!({ "thread": q.seq, "seen": seen })), true, None).await;
+        assert_eq!(status, StatusCode::CONFLICT, "a write that names no machine is refused");
+        let (status, _) = call(&w, "POST", "/api/reviews/r.jsonl/resolved", Some(serde_json::json!({ "thread": q.seq, "seen": seen })), true, Some(&w.machine)).await;
+        assert_eq!(status, StatusCode::OK);
+        let (_, body) = call(&w, "GET", "/api/threads", None, true, None).await;
+        let asked = body["threads"].as_array().unwrap().iter().find(|t| t["root"] == q.seq).unwrap().clone();
+        assert_eq!(asked["resolved"], "human");
+        // Claude saying more reopens it.
+        threshold_core::append_event(&p, Author::Agent, None, Body::Reply { text: "one more thing".into(), in_reply_to: Some(q.seq) }).unwrap();
+        let (_, body) = call(&w, "GET", "/api/threads", None, true, None).await;
+        assert!(body["threads"].as_array().unwrap().iter().find(|t| t["root"] == q.seq).unwrap()["resolved"].is_null());
         assert_eq!((fresh[0]["title"].as_str(), fresh[0]["project"].as_str()), (Some("fresh one"), Some("proj")));
     }
 

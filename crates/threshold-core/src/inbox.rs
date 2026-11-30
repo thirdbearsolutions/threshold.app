@@ -50,6 +50,13 @@ pub struct ReviewSummary {
     pub archived: bool,
 }
 
+/// Whether an event is someone saying something in a review. Threshold's
+/// own lines are not, and neither is settling a thread: tidying up an
+/// archived review must not bring it back with nothing new to read.
+fn is_spoken(e: &session::Event) -> bool {
+    e.from != session::Author::Threshold && !matches!(e.body, session::Body::Resolved { .. })
+}
+
 /// The file beside the reviews that records which are archived. Not a
 /// `.jsonl`, so it is never mistaken for a review.
 const ARCHIVE_FILE: &str = "archive.json";
@@ -84,7 +91,7 @@ pub fn set_archived(dir: &Path, review: &Path, archived: bool) -> std::io::Resul
     };
     let mut archive = load_archive(dir);
     if archived {
-        let spoken = session::read(review).iter().filter(|e| e.from != session::Author::Threshold).count();
+        let spoken = session::read(review).iter().filter(|e| is_spoken(e)).count();
         archive.insert(name, spoken);
     } else {
         archive.remove(&name);
@@ -111,7 +118,7 @@ fn summarise(path: &Path, archive: &Archive) -> ReviewSummary {
         let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         (name, None)
     });
-    let spoken = events.iter().filter(|e| e.from != session::Author::Threshold).count();
+    let spoken = events.iter().filter(|e| is_spoken(e)).count();
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     ReviewSummary {
         path: path.to_path_buf(),
