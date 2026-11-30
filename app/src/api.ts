@@ -270,3 +270,7 @@ export const revealSkill = () => invoke<void>("reveal_skill");
 export const startSample = () => invoke<string>("start_sample");
 /** The tour's sample review, by its file name. */
 export const isSample = (path: string | null | undefined) => !!path && path.endsWith("-sample-tour.jsonl");
+
+/** Open a web or mail link with the system's default handler. Refused
+ *  for anything but http, https and mailto. */
+export const openExternal = (url: string) => invoke<void>("open_external", { url });

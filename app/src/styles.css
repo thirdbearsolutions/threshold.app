@@ -747,7 +747,12 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .md-doc p, .md-doc ul, .md-doc ol, .md-doc blockquote, .md-doc table, .md-doc pre { margin: 0 0 .9em; }
 .md-doc ul, .md-doc ol { padding-left: 1.5em; }
 .md-doc li { margin: .15em 0; }
-.md-doc a { color: var(--accent); text-decoration: underline; cursor: default; }
+.md-doc a { color: var(--muted); text-decoration: underline dotted; cursor: default; }
+/* A link that opens in the browser looks like one; a path or an anchor,
+   which goes nowhere, does not. */
+.md-doc a.ext { color: var(--accent); text-decoration: underline; cursor: pointer; }
+.md-doc a.ext:hover { text-decoration-thickness: 2px; }
+.md-doc a.ext::after { content: "\2197"; font-size: .75em; margin-left: 1px; vertical-align: .2em; text-decoration: none; display: inline-block; }
 .md-doc code { font-family: var(--mono); font-size: 0.85em; background: var(--code-line); padding: 1px 4px; border-radius: var(--r-sm); }
 .md-doc pre { background: var(--code-line); padding: 10px 12px; border-radius: var(--r-sm); overflow-x: auto; }
 .md-doc pre code { background: none; padding: 0; }

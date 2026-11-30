@@ -80,7 +80,10 @@ diff:
   follows its line through an amend when the line is still there.
 - **Markdown and images.** A changed Markdown file is rendered, with the
   changed blocks marked, and its relative images inline. Changed images
-  are shown, before and after.
+  are shown, before and after. A web or mail link in a rendered file
+  opens in your browser, however you activate it; a path into the repo
+  or an anchor does nothing. Threshold's own window never navigates
+  anywhere.
 - **The facts.** File and line counts, whether anything is deleted, and
   whether a test file is touched.
 - **Mark chapters** as you go, then **Approve** or **Reject**. A
@@ -294,10 +297,13 @@ its code through a real `git commit --amend`. The phone server is tested
 for pairing, token expiry and revocation, refusing an unpaired caller, a
 review name that escapes the inbox and a write meant for another machine,
 verdicts that name the diff that was read, and push encryption against
-the RFC 8291 test vector.
+the RFC 8291 test vector. Links are tested for which addresses are
+handed to the system (http, https and mailto, never `file:`, another
+app's scheme or anything git-option-shaped) and which pages the window
+may load (only Threshold's own).
 
-The UI's pure logic (the inbox, threads, drafts, Markdown rendering, the
-outline, and the scroll invariant: a region's position is a function of
+The UI's pure logic (the inbox, threads, drafts, Markdown rendering, what
+a link does, the outline, and the scroll invariant: a region's position is a function of
 its key, and rendering never changes it) is tested with `npm test`.
 
 ## Status

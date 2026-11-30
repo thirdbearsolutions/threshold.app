@@ -11,6 +11,7 @@
 //! session log, which the agent is already watching.
 
 mod icon;
+mod links;
 mod mobile;
 mod notify;
 mod push;
@@ -1599,6 +1600,9 @@ pub fn run() {
         )
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
+        // The window only ever shows Threshold's own pages; a link goes to
+        // the browser.
+        .plugin(links::guard())
         // The platform's own menu, spelled out rather than taken from
         // Menu::default and patched: finding its submenus by title didn't
         // reliably reach File and Help. Plus Settings… where a Mac expects
@@ -1680,6 +1684,18 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            // The window is described in tauri.conf.json and made here,
+            // rather than by Tauri from the config alone, because only a
+            // builder can be told what to do when a page asks for a new
+            // window. Nothing in Threshold opens one, so a request for
+            // one is a link: it goes to the browser.
+            let main = app.config().app.windows.first().cloned().ok_or("tauri.conf.json describes no window")?;
+            tauri::WebviewWindowBuilder::from_config(app.handle(), &main)?
+                .on_new_window(|url, _features| {
+                    links::forward(&url);
+                    tauri::webview::NewWindowResponse::Deny
+                })
+                .build()?;
             // The window starts hidden so it never shows before the
             // frontend has put its theme on, and the frontend shows it.
             // Should the frontend fail before it gets that far, show it
@@ -1753,7 +1769,8 @@ pub fn run() {
             install_skill,
             reveal_skill,
             start_sample,
-            restart_for_update
+            restart_for_update,
+            links::open_external
         ])
         .run(tauri::generate_context!())
         .expect("error while running Threshold");
