@@ -65,7 +65,11 @@ function dressLinks(root: ParentNode): void {
       a.target = "_blank";
       a.rel = "noopener noreferrer";
       a.classList.add("ext");
-    } else a.addEventListener("click", (e) => e.preventDefault());
+    } else {
+      // No address left to follow, by a tap or by a long press.
+      a.title = a.getAttribute("href") ?? "";
+      a.removeAttribute("href");
+    }
   }
 }
 

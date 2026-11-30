@@ -423,6 +423,9 @@ function composer(key: string, placeholder: string, rows: number, onSubmit: () =
   return h("textarea", {
     class: "field composer",
     placeholder,
+    // What is sent is shown as Markdown, to the reviewer and in the log
+    // the agent reads as written.
+    title: "Markdown renders once sent: `code` in backticks, a blank line between paragraphs.",
     rows: String(rows),
     "data-draft": key,
     onInput: (e) => drafts.input(key, (e.target as HTMLTextAreaElement).value),
@@ -1001,8 +1004,10 @@ function dressLinks(root: ParentNode): void {
     const href = a.getAttribute("href");
     a.title = linkTitle(href);
     if (linkAction(href).kind === "open") a.classList.add("ext");
-    // A link that goes nowhere is not a stop on the way through with Tab.
-    else a.tabIndex = -1;
+    // A link that goes nowhere has no address for the webview to follow
+    // by some route the handler does not see (its tooltip still says
+    // where it pointed), and is not a stop on the way through with Tab.
+    else a.removeAttribute("href");
   }
 }
 
@@ -2542,7 +2547,9 @@ async function startTour(): Promise<void> {
       before: () => toChapter(threadChapter()),
       target: () => {
         const asked = state.events.find((e) => e.kind === "note" && e.from === "human" && e.file)?.text ?? "";
-        return [...document.querySelectorAll(".inline-note")].find((n) => !!asked && n.textContent?.includes(asked)) ?? document.querySelector(".diff-line.annotatable");
+        // Compared as words: the note on screen is its Markdown rendered.
+        const words = (t: string) => t.replace(/\s+/g, "");
+        return [...document.querySelectorAll(".inline-note")].find((n) => !!asked && words(n.textContent ?? "").includes(words(proseText(asked)))) ?? document.querySelector(".diff-line.annotatable");
       },
     },
     {
