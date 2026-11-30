@@ -21,28 +21,35 @@ export function linkAction(href: string | null | undefined): LinkAction {
   const raw = (href ?? "").trim();
   if (!raw) return { kind: "inert", why: "This link has no address." };
   if (/^https?:\/\/[^/?#\s]/i.test(raw) || /^mailto:[^\s]/i.test(raw)) return { kind: "open", url: raw };
+  if (/^(https?|mailto):/i.test(raw)) return { kind: "inert", why: `${raw}: this link has no address.` };
   if (raw.startsWith("#")) return { kind: "inert", why: `${raw}: a link to a heading in this file. It doesn't go anywhere in Threshold.` };
   if (/^[a-z][a-z0-9+.-]*:/i.test(raw) || raw.startsWith("//")) return { kind: "inert", why: `${raw}: Threshold only opens http, https and mailto links.` };
-  return { kind: "inert", why: `${raw}: a path in the repository. It doesn't go anywhere in Threshold.` };
+  return { kind: "inert", why: `${raw}: a link to another file, not a web address. It doesn't go anywhere in Threshold.` };
 }
 
 /** The tooltip for a link: where it goes, or why it goes nowhere. */
 export function linkTitle(href: string | null | undefined): string {
   const act = linkAction(href);
-  return act.kind === "open" ? `${act.url}: opens in your browser` : act.why;
+  if (act.kind !== "open") return act.why;
+  return /^mailto:/i.test(act.url) ? `${act.url}: opens in your mail app` : `${act.url}: opens in your browser`;
 }
 
 /** The parts of a pointer event that decide whether it activates a link. */
 export interface Activation {
   type: string;
   button: number;
+  /** The click count: 2 for the second click of a double click. */
+  detail?: number;
 }
 
 /** Whether `e` on a link activates it. A click does, whatever keys are
  *  held and including the one the keyboard makes for Enter, and so does
  *  a middle click. A right click (an `auxclick` with another button)
- *  opens the context menu instead. */
+ *  opens nothing, and a double click opens
+ *  the link once. */
 export function activates(e: Activation): boolean {
+  // The second click of a double click has already opened the link once.
+  if ((e.detail ?? 1) > 1) return false;
   if (e.type === "click") return true;
   return e.type === "auxclick" && e.button === 1;
 }

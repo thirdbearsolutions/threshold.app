@@ -1291,6 +1291,8 @@ function renderMarkdownRun(run: FileRun): HTMLElement {
     const href = a.getAttribute("href");
     a.title = linkTitle(href);
     if (linkAction(href).kind === "open") a.classList.add("ext");
+    // A link that goes nowhere is not a stop on the way through with Tab.
+    else a.tabIndex = -1;
   }
   // Images the document keeps in the repo, from the review's commit.
   for (const span of tpl.content.querySelectorAll<HTMLElement>("[data-local-src]")) {
@@ -2902,6 +2904,9 @@ function onLinkEvent(e: MouseEvent): void {
 }
 document.addEventListener("click", onLinkEvent);
 document.addEventListener("auxclick", onLinkEvent);
+// The webview's own menu on a link offers to open it in the window, in a
+// new window, or to download it. None of those is wanted here.
+document.addEventListener("contextmenu", (e) => { if (e.target instanceof Element && e.target.closest("a[href]")) e.preventDefault(); });
 
 window.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && state.openThread != null) {

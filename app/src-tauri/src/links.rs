@@ -19,6 +19,9 @@ use tauri::{Runtime, Url};
 /// Longer than any real link, short enough to be an argument.
 const MAX_LEN: usize = 4096;
 
+/// The dev server's port (`devUrl` in tauri.conf.json).
+const DEV_PORT: u16 = 1500;
+
 /// The address to hand to the system for `raw`, or why not.
 ///
 /// Only `http`, `https` and `mailto`: the text comes from an agent's
@@ -33,7 +36,8 @@ pub fn external_url(raw: &str) -> Result<Url, String> {
     let url = Url::parse(raw.trim()).map_err(|_| "That link is not a full address.".to_string())?;
     match url.scheme() {
         "http" | "https" if url.host_str().is_some_and(|h| !h.is_empty()) => Ok(url),
-        "mailto" if !url.path().is_empty() => Ok(url),
+        // `mailto:?subject=…` is a real link: a message with no recipient yet.
+        "mailto" if !url.path().is_empty() || url.query().is_some_and(|q| !q.is_empty()) => Ok(url),
         "http" | "https" | "mailto" => Err("That link has no address.".into()),
         other => Err(format!("Threshold only opens http, https and mailto links, not {other}:")),
     }
@@ -78,13 +82,13 @@ pub fn open_external(url: String) -> Result<(), String> {
 /// (`tauri://localhost` on macOS and Linux, `http(s)://tauri.localhost`
 /// on Windows), the dev server in a debug build, or a blank page.
 pub fn is_own_page(url: &Url, dev: bool) -> bool {
-    match url.scheme() {
-        "tauri" | "about" => true,
-        "http" | "https" => match url.host_str() {
-            Some("tauri.localhost") => true,
-            Some("localhost") | Some("127.0.0.1") => dev,
-            _ => false,
-        },
+    match (url.scheme(), url.host_str()) {
+        ("tauri", Some("localhost")) => true,
+        ("about", _) => url.as_str() == "about:blank",
+        ("http" | "https", Some("tauri.localhost")) => url.port().is_none() && url.username().is_empty(),
+        // The dev server's own port, not whatever else runs on this
+        // machine: a write-up's link to a local preview is still a link.
+        ("http", Some("localhost")) => dev && url.port() == Some(DEV_PORT),
         _ => false,
     }
 }
@@ -113,6 +117,7 @@ mod tests {
             "https://github.com/example/repo/pull/214",
             "http://localhost:3000/preview?a=1&b=2#top",
             "mailto:someone@example.com?subject=The%20review",
+            "mailto:?subject=No%20recipient%20yet",
             "  https://example.com/padded  ",
         ] {
             assert!(external_url(ok).is_ok(), "{ok}");
@@ -162,7 +167,18 @@ mod tests {
         // The dev server, in a debug build only.
         assert!(is_own_page(&u("http://localhost:1500/"), true));
         assert!(!is_own_page(&u("http://localhost:1500/"), false));
-        for away in ["https://github.com/", "http://tauri.localhost.example.com/", "file:///etc/passwd", "mailto:a@example.com"] {
+        for away in [
+            "https://github.com/",
+            "http://tauri.localhost.example.com/",
+            "file:///etc/passwd",
+            "mailto:a@example.com",
+            "tauri://elsewhere.example/x",
+            "about:srcdoc",
+            "http://tauri.localhost:8080/",
+            "http://user@tauri.localhost/",
+            "http://localhost:3000/preview",
+            "http://127.0.0.1:1500/",
+        ] {
             assert!(!is_own_page(&u(away), true), "{away}");
         }
     }

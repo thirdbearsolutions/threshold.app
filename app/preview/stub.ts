@@ -51,6 +51,7 @@ const handlers: Record<string, (a: any) => unknown> = {
   }),
   line_anchors: () => notes.map((n) => ({ seq: n.seq, file: n.file, line: n.line, status: "current", in_diff: true })),
   list_decisions: () => [],
+  file_image: () => { throw "The preview has no images."; },
   file_text: (a) => (a.file === DOC_PATH ? DOC.trimEnd().split("\n") : ""),
   // Nothing leaves the preview: what would have opened is listed on
   // window.__opened, for whoever is driving it.

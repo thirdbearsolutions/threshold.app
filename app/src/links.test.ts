@@ -18,7 +18,11 @@ test("paths, anchors and other schemes never go anywhere", () => {
 test("a tooltip says where a link goes, or why it goes nowhere", () => {
   assert.match(linkTitle("https://example.com/a"), /^https:\/\/example\.com\/a: opens in your browser$/);
   assert.match(linkTitle("#usage"), /heading in this file/);
-  assert.match(linkTitle("../src/foo.ts"), /path in the repository/);
+  assert.match(linkTitle("../src/foo.ts"), /another file, not a web address/);
+  assert.match(linkTitle("?tab=2"), /not a web address/);
+  assert.match(linkTitle("mailto:a@example.com"), /opens in your mail app$/);
+  assert.match(linkTitle("mailto:"), /this link has no address/);
+  assert.match(linkTitle("https://"), /this link has no address/);
   assert.match(linkTitle("file:///etc/passwd"), /only opens http, https and mailto/);
 });
 
@@ -27,4 +31,8 @@ test("a click, a modified click, Enter and a middle click all activate a link; a
   assert.ok(activates({ type: "auxclick", button: 1 }));
   assert.ok(!activates({ type: "auxclick", button: 2 }));
   assert.ok(!activates({ type: "mousedown", button: 0 }));
+  // Keyboard activation has a click count of 0; a double click's second click, 2.
+  assert.ok(activates({ type: "click", button: 0, detail: 0 }));
+  assert.ok(!activates({ type: "click", button: 0, detail: 2 }));
+  assert.deepEqual(linkAction("mailto:?subject=hi"), { kind: "open", url: "mailto:?subject=hi" });
 });
