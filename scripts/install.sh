@@ -217,4 +217,10 @@ done
 
 # The agent's half ships with the app's: an agent running last month's
 # skill against this build is how a reviewer's note goes unanswered.
-"$ROOT/scripts/install-skill.sh" || true
+# A staged build is the commit hook's, which never installs a skill
+# nobody asked for: it only refreshes an older copy.
+if [ "$stage" = 1 ]; then
+  "$ROOT/scripts/install-skill.sh" --if-unedited || true
+else
+  "$ROOT/scripts/install-skill.sh" || true
+fi

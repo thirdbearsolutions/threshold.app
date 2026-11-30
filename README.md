@@ -185,8 +185,8 @@ too.
 The skill keeps up the same way. `scripts/install.sh` installs it into
 `~/.claude/skills/threshold-review/` along with the app, and the hook
 replaces the installed copy whenever it's an older version from this
-repo's history. A copy someone has edited is left alone, and so is a
-symlink to a checkout. `scripts/install-skill.sh` does the skill on its
+checkout's history. A copy someone has edited, one from another branch
+and a symlink to a checkout are left alone. `scripts/install-skill.sh` does the skill on its
 own; `--force` replaces an edited copy.
 
 `scripts/install.sh --check` says what the installed app was built from,

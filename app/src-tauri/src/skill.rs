@@ -339,7 +339,7 @@ mod tests {
         assert_eq!(run("--check"), (Some(0), "skill        current\n".into()));
 
         std::fs::write(dest.join("SKILL.md"), "edited by hand").unwrap();
-        assert!(run("--check").1.contains("differs from every version"));
+        assert!(run("--check").1.contains("matches no version this checkout knows"));
         assert_eq!(run("--if-unedited").0, Some(0));
         assert_eq!(run("").0, Some(1), "an edited copy is left alone");
         assert_eq!(std::fs::read_to_string(dest.join("SKILL.md")).unwrap(), "edited by hand");
@@ -351,5 +351,12 @@ mod tests {
         assert!(run("--check").1.contains("linked to"));
         assert_eq!(run("--force").0, Some(0));
         assert!(dest.symlink_metadata().unwrap().file_type().is_symlink(), "a link is never replaced");
+
+        // An edited script on its own is still an edit, not an empty folder.
+        std::fs::remove_file(&dest).unwrap();
+        std::fs::create_dir_all(&dest).unwrap();
+        std::fs::write(dest.join("threshold-log"), "edited").unwrap();
+        assert_eq!(run("").0, Some(1));
+        assert_eq!(std::fs::read_to_string(dest.join("threshold-log")).unwrap(), "edited");
     }
 }

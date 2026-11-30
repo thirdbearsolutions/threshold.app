@@ -57,7 +57,7 @@ build_pass() {
   local head
   # The skill, too, if the installed copy is one this repo shipped and
   # nobody has edited: a fix to it reaches agents with the next pull.
-  "$ROOT/scripts/install-skill.sh" --if-unedited | while read -r line; do log "$line"; done
+  "$ROOT/scripts/install-skill.sh" --if-unedited 2>&1 | while read -r line; do log "$line"; done
   head="$(git -C "$ROOT" rev-parse HEAD)"
   for app in $(stale); do
     # Already built from this commit and waiting for the app to quit:

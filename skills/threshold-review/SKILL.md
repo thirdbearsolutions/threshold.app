@@ -287,8 +287,11 @@ writing, `read`, answer that as well, and carry on. Never write the line
 with `echo >>` to get around it: that is exactly the note that would
 then sit unanswered.
 
-If the right answer is a code change, **make it** — amend the commit, then
-announce the new revision so the diff reloads under them. The `revised`
+If the right answer is a code change, **reply first**, saying what you
+are about to change, **then make it** — amend the commit, then announce
+the new revision so the diff reloads under them. The reviewer sees the
+answer straight away instead of a silent wait, and Threshold reports a
+note left unanswered when a revision lands after it (`note_skipped`). The `revised`
 event is what retires the pin, so send one even when the spec string is
 unchanged: `main...HEAD` still reads `main...HEAD` after an amend, and
 without the event Threshold goes on rendering the commit you replaced.

@@ -779,10 +779,11 @@ pub(crate) fn run_checks(path: &PathBuf, revision: Option<String>) {
             revision.clone(),
             "note_skipped",
             format!(
-                "{} from the reviewer {} no reply, and the agent has sent a revision or bundle since. Read the log from where you last read it and answer {}. If you are already on it, reply and this clears.",
+                "{} from the reviewer {} no reply, though a revision or bundle has been sent since. Reply to {} listed below (the seq goes in `in_reply_to`); this clears once {} answered.",
                 if n == 1 { "A note".to_string() } else { format!("{n} notes") },
                 if n == 1 { "has" } else { "have" },
-                if n == 1 { "it" } else { "each" },
+                if n == 1 { "the note" } else { "each note" },
+                if n == 1 { "it is" } else { "each is" },
             ),
             skipped.iter().map(|e| skipped_detail(e)).collect(),
         );
@@ -1972,6 +1973,19 @@ mod tests {
             _ => None,
         });
         assert_eq!(found, Some(vec![format!("seq {}: why this type?", asked.seq)]));
+
+        // Another note skipped at the same revision is news, not a repeat.
+        let second = threshold_core::append_event(&p, Author::Human, rev.clone(), note("and this?")).unwrap();
+        threshold_core::append_event(&p, Author::Agent, rev.clone(), Body::Reply { text: "because".into(), in_reply_to: Some(asked.seq) }).unwrap();
+        let chapters = vec![Chapter { title: "again".into(), summary: String::new(), hunks: vec![] }];
+        threshold_core::append_event(&p, Author::Agent, rev.clone(), Body::Bundle { chapters }).unwrap();
+        check_inbox(inbox.path(), &mut checked, Duration::ZERO);
+        let last = threshold_core::read_session(&p).into_iter().filter_map(|e| match e.body {
+            Body::Diagnostic { code, detail, .. } if code == "note_skipped" => Some(detail),
+            _ => None,
+        }).last();
+        assert_eq!(last, Some(vec![format!("seq {}: and this?", second.seq)]));
+        let asked = second;
 
         // Answered, there is nothing more to say about it.
         threshold_core::append_event(&p, Author::Agent, rev.clone(), Body::Reply { text: "because".into(), in_reply_to: Some(asked.seq) }).unwrap();

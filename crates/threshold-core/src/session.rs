@@ -318,6 +318,10 @@ pub fn skipped_notes(events: &[Event]) -> Vec<&Event> {
         .map(|e| e.seq)
         .max();
     let Some(last_rewrite) = last_rewrite else { return vec![] };
+    // Decided: nobody is waiting on an answer any more.
+    if events.iter().any(Event::is_verdict) {
+        return vec![];
+    }
     events
         .iter()
         .filter(|e| e.from == Author::Human && matches!(e.body, Body::Note { .. }) && e.seq < last_rewrite)
@@ -494,10 +498,13 @@ pub fn diagnose(
         .map(|e| e.seq)
         .max()
         .unwrap_or(0);
+    // A skipped-note finding names its notes, and a different note
+    // skipped later is news even at the same revision.
+    let names_notes = code == "note_skipped";
     let already = events.iter().any(|e| {
         e.seq > since
             && e.revision == revision
-            && matches!(&e.body, Body::Diagnostic { code: c, .. } if c == code)
+            && matches!(&e.body, Body::Diagnostic { code: c, detail: d, .. } if c == code && (!names_notes || *d == detail))
     });
     if already {
         return Ok(None);
@@ -1148,6 +1155,12 @@ mod tests {
 
         // A note after the agent's last rewrite is just waiting, not skipped.
         events.push(ev(20, Author::Human, note("another", None)));
+        assert!(skipped_notes(&events).is_empty());
+
+        // Written past again, then decided: nobody is waiting any more.
+        events.push(ev(21, Author::Agent, revised()));
+        assert_eq!(skipped_notes(&events).iter().map(|e| e.seq).collect::<Vec<_>>(), vec![20]);
+        events.push(ev(22, Author::Human, Body::Verdict { verdict: crate::log::Verdict::Approved, reason: None, digest: None }));
         assert!(skipped_notes(&events).is_empty());
     }
 

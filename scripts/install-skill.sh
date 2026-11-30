@@ -7,9 +7,10 @@
 # ~/.claude/skills/threshold-review/, or $THRESHOLD_SKILL_DEST.
 #
 # --check        say whether the installed skill is this checkout's; exit 1 if not.
-# --if-unedited  replace it only if it is an older version from this repo's
-#                history, never a copy someone edited. The commit hook uses this.
-# --force        replace a copy that matches no version in this repo.
+# --if-unedited  replace it only if it is an older version from this
+#                checkout's history, never a copy someone edited or one from
+#                another branch. The commit hook uses this.
+# --force        replace any copy with this checkout's.
 #
 # A symlink to a checkout is left alone: it is always that checkout's skill.
 
@@ -20,42 +21,51 @@ SRC="$ROOT/skills/threshold-review"
 DEST="${THRESHOLD_SKILL_DEST:-$HOME/.claude/skills/threshold-review}"
 FILES="SKILL.md threshold-log"
 
+[ $# -le 1 ] || { echo "one option at most" >&2; exit 2; }
 mode=install
 case "${1:-}" in
   "") ;;
   --check) mode=check ;;
   --if-unedited) mode=if-unedited ;;
   --force) mode=force ;;
-  -h|--help) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
   *) echo "unknown option: $1" >&2; exit 2 ;;
 esac
 
-# Whether $1 (a path in the repo) ever had the content of file $2.
+# Whether $2 (a path in the repo) ever had the content of file $3, in
+# the commits $1 selects: HEAD for this checkout's history, --all for
+# every branch it knows.
 in_history() {
   local blob
-  blob="$(git -C "$ROOT" hash-object "$2")"
-  git -C "$ROOT" rev-list HEAD -- "$1" | while read -r c; do
-    git -C "$ROOT" rev-parse -q --verify "$c:$1" 2>/dev/null || true
+  blob="$(git -C "$ROOT" hash-object "$3")"
+  git -C "$ROOT" rev-list "$1" -- "$2" | while read -r c; do
+    git -C "$ROOT" rev-parse -q --verify "$c:$2" 2>/dev/null || true
   done | grep -qx "$blob"
 }
 
-# missing | linked | current | older | edited
+# missing | notdir | linked | broken | current | older | other | edited
 state() {
-  if [ -L "$DEST" ]; then echo linked; return; fi
-  if [ ! -f "$DEST/SKILL.md" ]; then echo missing; return; fi
-  local f same=1
+  if [ -L "$DEST" ]; then
+    if [ -f "$DEST/SKILL.md" ]; then echo linked; else echo broken; fi
+    return
+  fi
+  if [ -e "$DEST" ] && [ ! -d "$DEST" ]; then echo notdir; return; fi
+  local f any=0 same=1
+  for f in $FILES; do [ -e "$DEST/$f" ] && any=1; done
+  if [ "$any" = 0 ]; then echo missing; return; fi
   for f in $FILES; do
     if ! cmp -s "$SRC/$f" "$DEST/$f" || { [ "$f" = threshold-log ] && [ ! -x "$DEST/$f" ]; }; then same=0; fi
   done
   if [ "$same" = 1 ]; then echo current; return; fi
-  # Older if every file there is one this repo once shipped. A script
-  # that is missing is older too: the skill had none at first.
+  # Older if every file there is one this checkout once shipped. A file
+  # that is missing is older too: the skill had no script at first.
+  local verdict=older
   for f in $FILES; do
-    if [ -f "$DEST/$f" ] && ! cmp -s "$SRC/$f" "$DEST/$f" && ! in_history "skills/threshold-review/$f" "$DEST/$f"; then
-      echo edited; return
-    fi
+    [ -f "$DEST/$f" ] && ! cmp -s "$SRC/$f" "$DEST/$f" || continue
+    in_history HEAD "skills/threshold-review/$f" "$DEST/$f" && continue
+    if in_history --all "skills/threshold-review/$f" "$DEST/$f"; then verdict=other; else echo edited; return; fi
   done
-  echo older
+  echo "$verdict"
 }
 
 copy() {
@@ -72,14 +82,19 @@ s="$(state)"
 case "$mode:$s" in
   check:current) printf '%-12s current\n' skill ;;
   check:linked) printf '%-12s linked to %s\n' skill "$(readlink "$DEST")" ;;
+  check:broken) printf '%-12s linked to %s, which has no SKILL.md\n' skill "$(readlink "$DEST")"; exit 1 ;;
+  check:notdir) printf '%-12s %s is not a folder\n' skill "$DEST"; exit 1 ;;
   check:missing) printf '%-12s not installed (scripts/install-skill.sh)\n' skill; exit 1 ;;
   check:older) printf '%-12s an older version (scripts/install-skill.sh)\n' skill; exit 1 ;;
-  check:edited) printf '%-12s differs from every version in this repo (scripts/install-skill.sh --force replaces it)\n' skill; exit 1 ;;
-  *:current|*:linked) ;;
+  check:other) printf '%-12s a version from another branch, not this checkout'"'"'s (scripts/install-skill.sh --force replaces it)\n' skill; exit 1 ;;
+  check:edited) printf '%-12s matches no version this checkout knows: edited, or from a newer checkout (scripts/install-skill.sh --force replaces it)\n' skill; exit 1 ;;
+  *:current) ;;
+  *:linked|*:broken) case "$mode" in check|if-unedited) ;; *) echo "skill: $DEST is a symlink; left alone" >&2 ;; esac ;;
+  *:notdir) echo "skill: $DEST is not a folder; left alone" >&2; exit 1 ;;
   if-unedited:older) copy; echo "skill: updated $DEST" ;;
   if-unedited:*) ;;
-  install:edited)
-    echo "skill: $DEST differs from every version in this repo; left alone (--force replaces it)" >&2
+  install:edited|install:other)
+    echo "skill: $DEST is not a version from this checkout's history (edited, newer, or from another branch); left alone (--force replaces it)" >&2
     exit 1 ;;
   *) copy; echo "skill: installed to $DEST" ;;
 esac
