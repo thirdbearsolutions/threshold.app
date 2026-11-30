@@ -1684,6 +1684,18 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            // The window is described in tauri.conf.json and made here,
+            // rather than by Tauri from the config alone, because only a
+            // builder can be told what to do when a page asks for a new
+            // window. Nothing in Threshold opens one, so a request for
+            // one is a link: it goes to the browser.
+            let main = app.config().app.windows.first().cloned().ok_or("tauri.conf.json describes no window")?;
+            tauri::WebviewWindowBuilder::from_config(app.handle(), &main)?
+                .on_new_window(|url, _features| {
+                    links::forward(&url);
+                    tauri::webview::NewWindowResponse::Deny
+                })
+                .build()?;
             // The window starts hidden so it never shows before the
             // frontend has put its theme on, and the frontend shows it.
             // Should the frontend fail before it gets that far, show it

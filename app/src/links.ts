@@ -38,18 +38,27 @@ export function linkTitle(href: string | null | undefined): string {
 export interface Activation {
   type: string;
   button: number;
-  /** The click count: 2 for the second click of a double click. */
-  detail?: number;
 }
 
 /** Whether `e` on a link activates it. A click does, whatever keys are
  *  held and including the one the keyboard makes for Enter, and so does
  *  a middle click. A right click (an `auxclick` with another button)
- *  opens nothing, and a double click opens
- *  the link once. */
+ *  opens nothing. */
 export function activates(e: Activation): boolean {
-  // The second click of a double click has already opened the link once.
-  if ((e.detail ?? 1) > 1) return false;
   if (e.type === "click") return true;
   return e.type === "auxclick" && e.button === 1;
+}
+
+/** Opens a link once for a double click: the same address again within
+ *  half a second is the second click of one, not a second request. A
+ *  different link, or the same one a moment later, opens as usual. */
+export class OpenOnce {
+  private url = "";
+  private at = -Infinity;
+  allow(url: string, now: number): boolean {
+    const again = url === this.url && now - this.at < 500;
+    this.url = url;
+    this.at = now;
+    return !again;
+  }
 }

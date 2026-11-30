@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { activates, linkAction, linkTitle } from "./links.ts";
+import { activates, linkAction, linkTitle, OpenOnce } from "./links.ts";
 
 test("web and mail links open in the browser", () => {
   for (const url of ["https://github.com/example/repo/pull/214", "http://localhost:3000/preview?a=1&b=2#top", "HTTPS://EXAMPLE.COM", "mailto:someone@example.com"]) {
@@ -31,8 +31,14 @@ test("a click, a modified click, Enter and a middle click all activate a link; a
   assert.ok(activates({ type: "auxclick", button: 1 }));
   assert.ok(!activates({ type: "auxclick", button: 2 }));
   assert.ok(!activates({ type: "mousedown", button: 0 }));
-  // Keyboard activation has a click count of 0; a double click's second click, 2.
-  assert.ok(activates({ type: "click", button: 0, detail: 0 }));
-  assert.ok(!activates({ type: "click", button: 0, detail: 2 }));
   assert.deepEqual(linkAction("mailto:?subject=hi"), { kind: "open", url: "mailto:?subject=hi" });
+});
+
+test("a double click opens a link once; another link, or the same one later, still opens", () => {
+  const once = new OpenOnce();
+  assert.ok(once.allow("https://a.example", 1000));
+  assert.ok(!once.allow("https://a.example", 1200));
+  assert.ok(once.allow("https://b.example", 1300));
+  assert.ok(once.allow("https://a.example", 1400));
+  assert.ok(once.allow("https://a.example", 2500));
 });

@@ -14,7 +14,7 @@ import { fileRun, pathOf, runsOf, type FileRun, type HunkEntry } from "./outline
 import { ScrollMemory } from "./scroll";
 import { changesOf, isMarkdown, renderMarkdown, resolveRepoPath } from "./markdown";
 import { foldUnchanged } from "./mdfold";
-import { activates, linkAction, linkTitle } from "./links";
+import { activates, linkAction, linkTitle, OpenOnce } from "./links";
 import { formatTime, h } from "./util";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { initTheme, isDark } from "./theme";
@@ -2893,20 +2893,18 @@ document.addEventListener(
  *  Threshold itself with the link's page. A web or mail link goes to the
  *  system browser instead. The native side refuses the navigation too
  *  (src-tauri/src/links.rs), for whatever gets past this. */
+const opened = new OpenOnce();
 function onLinkEvent(e: MouseEvent): void {
   const a = e.target instanceof Element ? e.target.closest("a[href]") : null;
   if (!a) return;
   e.preventDefault();
   if (!activates(e)) return;
   const act = linkAction(a.getAttribute("href"));
-  if (act.kind !== "open") return;
+  if (act.kind !== "open" || !opened.allow(act.url, performance.now())) return;
   void openExternal(act.url).catch((err) => { state.error = String(err); render(); });
 }
 document.addEventListener("click", onLinkEvent);
 document.addEventListener("auxclick", onLinkEvent);
-// The webview's own menu on a link offers to open it in the window, in a
-// new window, or to download it. None of those is wanted here.
-document.addEventListener("contextmenu", (e) => { if (e.target instanceof Element && e.target.closest("a[href]")) e.preventDefault(); });
 
 window.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && state.openThread != null) {
