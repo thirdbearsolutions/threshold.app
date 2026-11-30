@@ -180,7 +180,24 @@ export function renderMarkdown(source: string, changes: Changes, notedLines: num
     }
   }
 
+  markRowCells(tokens);
   return md.renderer.render(tokens, md.options, env);
+}
+
+/** A marked table row carries its marks on its first cell as well
+ *  (`md-row-mark`, with the row's `data-removed`), which is where they
+ *  are drawn. A row cannot draw them itself: anything a row generates
+ *  that is not a cell is laid out as one by WebKit, which pushes the
+ *  row's real cells a column to the right. */
+function markRowCells(tokens: Token[]): void {
+  tokens.forEach((row, i) => {
+    if (row.type !== "tr_open" || !/\bmd-(changed|removed)\b/.test(row.attrGet("class") ?? "")) return;
+    const cell = tokens.slice(i + 1).find((t) => t.type === "td_open" || t.type === "th_open" || t.type === "tr_close");
+    if (!cell || cell.type === "tr_close") return;
+    addClass(cell, "md-row-mark");
+    const removed = row.attrGet("data-removed");
+    if (removed) cell.attrSet("data-removed", removed);
+  });
 }
 
 // Code blocks carry their attributes onto the <pre>, which the default

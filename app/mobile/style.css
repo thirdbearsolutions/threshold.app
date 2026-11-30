@@ -204,6 +204,20 @@ button.push-row { border-left: 4px solid var(--machine); }
 .md-doc .md-removed::after { content: "− " attr(data-removed) " removed"; position: absolute; left: -20px; top: -1.1em; font: 11px var(--mono); color: var(--coral); white-space: nowrap; }
 .md-doc li.md-removed::after { left: calc(-20px - 1.3em); }
 .md-doc .md-removed-after::after { top: auto; bottom: -1.3em; }
+/* A table row draws its marks from its first cell. A row that draws
+   them itself gets them laid out as a cell by WebKit, which pushes the
+   row's own cells a column to the right. */
+.md-doc tr.md-changed::before, .md-doc tr.md-removed::after { content: none; }
+.md-doc .md-row-mark { position: relative; }
+.md-doc tr.md-changed > .md-row-mark::before { content: ""; position: absolute; left: -16px; top: 2px; bottom: 2px; width: 3px; border-radius: 2px; background: var(--green); }
+.md-doc tr.md-removed > .md-row-mark::after { content: "−" attr(data-removed); position: absolute; left: -20px; top: -.7em; font: 11px var(--mono); font-weight: normal; color: var(--coral); white-space: nowrap; }
+.md-doc tr.md-removed-after > .md-row-mark::after { top: auto; bottom: -.7em; }
+/* Rows removed from a table: a red rule where they were, and the count
+   in the margin. */
+.md-doc tr.md-removed > td, .md-doc tr.md-removed > th { box-shadow: inset 0 2px 0 var(--coral); }
+.md-doc tr.md-removed-after > td, .md-doc tr.md-removed-after > th { box-shadow: inset 0 -2px 0 var(--coral); }
+/* An edited row is also tinted, since the bar sits outside the table. */
+.md-doc tr.md-changed > td, .md-doc tr.md-changed > th { background: color-mix(in srgb, var(--green) 9%, transparent); }
 .md-image { color: var(--muted); font-style: italic; }
 .md-note-btn { float: right; margin-left: 8px; font-size: 13px; color: var(--amber); border: 1px solid var(--line); border-radius: 10px; padding: 1px 8px; }
 .md-fold { display: block; width: 100%; margin: 4px 0 14px; padding: 8px 10px; font: 13px var(--mono); color: var(--muted); border: 1px dashed var(--line); border-radius: 8px; text-align: left; }

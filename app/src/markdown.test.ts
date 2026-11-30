@@ -116,3 +116,23 @@ test("an image path resolves against the document's directory and cannot leave t
   assert.equal(resolveRepoPath("docs/README.md", "/assets/logo.png"), "assets/logo.png");
   assert.equal(resolveRepoPath("README.md", "../../etc/passwd"), null);
 });
+
+const TABLE = "| field | default |\n| --- | --- |\n| one | 1 |\n| two | 2 |\n| three | 3 |\n";
+
+test("an edited table row is marked on its first cell, and gains no cell", () => {
+  const html = renderMarkdown(TABLE, { changed: new Set([4]), removedBefore: new Map() });
+  assert.match(html, /<tr class="md-changed">\s*<td class="md-row-mark">two<\/td>\s*<td>2<\/td>\s*<\/tr>/);
+  assert.equal((html.match(/md-row-mark/g) ?? []).length, 1);
+  // Every row still has exactly two cells.
+  for (const row of html.match(/<tr[\s\S]*?<\/tr>/g) ?? []) assert.equal((row.match(/<t[dh][ >]/g) ?? []).length, 2, row);
+});
+
+test("a row removed from a table is counted on the first cell of the row after it", () => {
+  const html = renderMarkdown(TABLE, { changed: new Set(), removedBefore: new Map([[5, 2]]) });
+  assert.match(html, /<tr class="md-removed" data-removed="2">\s*<td class="md-row-mark" data-removed="2">three<\/td>/);
+});
+
+test("an edited header row is marked on its first header cell", () => {
+  const html = renderMarkdown(TABLE, { changed: new Set([1]), removedBefore: new Map() });
+  assert.match(html, /<tr class="md-changed">\s*<th class="md-row-mark">field<\/th>/);
+});
