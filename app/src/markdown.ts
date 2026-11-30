@@ -138,6 +138,10 @@ function addClass(t: Token, cls: string): void {
 
 function createRenderer(): MarkdownIt {
   const md = new MarkdownIt({ html: false, linkify: true, typographer: false });
+  // Only an address written with its scheme becomes a link. Guessing
+  // from a bare name turns `main.rs`, `run.sh` and `README.md` into web
+  // links, since each ends in some country's domain.
+  md.linkify.set({ fuzzyLink: false });
   md.renderer.rules.image = (tokens, idx) => {
     const t = tokens[idx];
     const src = t.attrGet("src") ?? "";
@@ -248,4 +252,45 @@ for (const kind of ["fence", "code_block"] as const) {
     t.attrs = saved;
     return `<div${attrs}>${inner}</div>`;
   };
+}
+
+// --- Prose from the log ------------------------------------------------
+//
+// What either side writes in a review (a note, a reply, the brief, a
+// chapter's summary) is Markdown too, and is rendered by the same rules
+// as a file: raw HTML escaped, images as their alt text, links never
+// navigating the app. One difference: a line break in a message is a
+// line break, as it is in a comment on GitHub, since people write
+// messages line by line.
+
+const prose = createRenderer();
+prose.set({ breaks: true });
+
+/** A message, rendered: paragraphs, lists, code, quotes, tables, links. */
+export function renderProse(text: string): string {
+  return prose.render(text);
+}
+
+/** A one-line piece of prose (an implication, a title), rendered without
+ *  a paragraph around it. Block syntax in it stays as written. */
+export function renderProseInline(text: string): string {
+  return prose.renderInline(text);
+}
+
+/** A message as one line of plain words, for a preview that is clipped:
+ *  the text without the Markdown around it. */
+export function proseText(text: string): string {
+  const out: string[] = [];
+  const walk = (tokens: Token[]) => {
+    for (const t of tokens) {
+      if (t.type === "inline" && t.children) walk(t.children);
+      else if (t.type === "text" || t.type === "code_inline" || t.type === "fence" || t.type === "code_block") out.push(t.content);
+      else if (t.type === "image") out.push(t.content);
+      // A space where a line or a block ended, not where bold or a link
+      // did: "**Yes**." is "Yes.", not "Yes .".
+      else if (t.type === "softbreak" || t.type === "hardbreak" || (t.block && t.nesting === -1)) out.push(" ");
+    }
+  };
+  walk(prose.parse(text, {}));
+  return out.join("").replace(/\s+/g, " ").trim();
 }

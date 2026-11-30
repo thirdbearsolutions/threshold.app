@@ -12,7 +12,8 @@ import type { Chapter, DiffFile, LineAnchor, Mark } from "../src/api";
 import { describeHunk, pathOf, runsOf, fileRun, type FileRun } from "../src/outline";
 import { spanOf } from "../src/context";
 import { h } from "../src/util";
-import { changesOf, isMarkdown, renderMarkdown, resolveRepoPath } from "../src/markdown";
+import { changesOf, isMarkdown, proseText, renderMarkdown, renderProse, renderProseInline, resolveRepoPath } from "../src/markdown";
+import { linkAction } from "../src/links";
 import { foldUnchanged } from "../src/mdfold";
 import { repeatedFlags, threadOf } from "../src/threads";
 import { currentDiagnostics } from "../src/diagnostics";
@@ -54,23 +55,33 @@ function setMdMode(review: string, path: string, mode: "rendered" | "diff"): voi
   render();
 }
 
-/** A message as Claude wrote it: Markdown, rendered. Raw HTML is escaped
- *  and links do not navigate, as for Markdown files. */
-function messageBody(text: string): HTMLElement {
-  const tpl = document.createElement("template");
-  tpl.innerHTML = renderMarkdown(text, { changed: new Set(), removedBefore: new Map() });
-  for (const a of tpl.content.querySelectorAll("a")) a.addEventListener("click", (e) => e.preventDefault());
-  const div = h("div", { class: "msg-md" });
-  div.append(tpl.content);
-  return div;
+/** Links in rendered Markdown, on the phone: a web or mail link opens
+ *  outside the app, in the browser or the mail app. Anything else (a
+ *  path in the repo, an anchor) would take this page somewhere it has
+ *  nothing to show, so it does nothing. */
+function dressLinks(root: ParentNode): void {
+  for (const a of root.querySelectorAll("a")) {
+    if (linkAction(a.getAttribute("href")).kind === "open") {
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      a.classList.add("ext");
+    } else a.addEventListener("click", (e) => e.preventDefault());
+  }
+}
+
+/** What someone wrote in the review, with its Markdown rendered: a
+ *  message, the brief, a chapter's summary. Raw HTML is escaped, as for
+ *  Markdown files. `inline` is for a one-line piece. */
+function messageBody(text: string, tag: "div" | "p" | "li" = "div", cls = "", inline = false): HTMLElement {
+  const el = h(tag, { class: `msg-md ${cls}`.trim() });
+  // markdown-it with HTML off: every tag here is one it wrote.
+  el.innerHTML = inline ? renderProseInline(text) : renderProse(text);
+  dressLinks(el);
+  return el;
 }
 
 /** A message on one line: its words, without the Markdown around them. */
-function plain(text: string): string {
-  const tpl = document.createElement("template");
-  tpl.innerHTML = renderMarkdown(text, { changed: new Set(), removedBefore: new Map() });
-  return (tpl.content.textContent ?? "").replace(/\s+/g, " ").trim();
-}
+const plain = proseText;
 
 /** One swipeable page of a review. */
 type Page =
@@ -531,7 +542,7 @@ function renderMarkdownRun(r: Review, run: FileRun): HTMLElement {
   const tpl = document.createElement("template");
   // markdown-it with HTML off: every tag here is one it wrote.
   tpl.innerHTML = renderMarkdown(text.join("\n"), changesOf(run.file, run.hunks.map((e) => e.index)), noted);
-  for (const a of tpl.content.querySelectorAll("a")) a.addEventListener("click", (e) => e.preventDefault());
+  dressLinks(tpl.content);
   for (const span of tpl.content.querySelectorAll<HTMLElement>("[data-local-src]")) {
     const at = resolveRepoPath(run.path, span.dataset.localSrc!);
     if (!at || !isImage(at)) continue;
@@ -588,8 +599,8 @@ function renderPage(r: Review, p: Page, i: number): HTMLElement {
     const brief = r.events.find((e) => e.kind === "brief");
     body.push(
       h("h1", { class: "brief-title", text: brief?.title ?? r.name }),
-      h("p", { class: "brief-summary", text: brief?.summary ?? "" }),
-      brief?.implications?.length ? h("ul", { class: "brief-impl" }, ...brief.implications.map((x) => h("li", { text: x }))) : "",
+      messageBody(brief?.summary ?? "", "div", "brief-summary"),
+      brief?.implications?.length ? h("ul", { class: "brief-impl" }, ...brief.implications.map((x) => messageBody(x, "li", "", true))) : "",
       h("div", { class: "meta muted", text: [r.revision, r.diff ? `${r.diff.summary.files_changed} files, +${r.diff.summary.lines_added} −${r.diff.summary.lines_removed}` : ""].filter(Boolean).join(" · ") }),
       r.diff && !r.diff.pin ? h("div", { class: "warn", text: "Not pinned: this diff includes files on disk and can change while you read it." }) : "",
       r.diffError ? h("div", { class: "warn", text: r.diffError }) : "",
@@ -601,7 +612,7 @@ function renderPage(r: Review, p: Page, i: number): HTMLElement {
     body.push(
       h("div", { class: "chapter-no muted", text: `Chapter ${p.index + 1} of ${r.pages.filter((x) => x.kind === "chapter").length}` }),
       h("h2", { class: `chapter-title${m ? ` marked-${m}` : ""}`, text: p.chapter.title }),
-      p.chapter.summary ? h("p", { class: "chapter-summary", text: p.chapter.summary }) : "",
+      p.chapter.summary ? messageBody(p.chapter.summary, "div", "chapter-summary") : "",
       ...renderRuns(r, p.runs),
       h(
         "div",
@@ -1086,7 +1097,7 @@ function renderFresh(f: FreshReview): HTMLElement {
       h("span", { class: "card-title", text: f.title }),
       h("span", { class: "card-meta muted", text: [f.project, "new review", f.flags ? `${f.flags} flagged` : "", ago(f.at_ms)].filter(Boolean).join(" · ") }),
     ),
-    f.summary ? h("p", { class: "card-summary", text: f.summary }) : "",
+    f.summary ? h("p", { class: "card-summary", text: plain(f.summary) }) : "",
     h("div", { class: "card-actions" }, h("button", { class: "send", text: "Read ›", onClick: () => void go("threads", f.review) })),
   );
 }

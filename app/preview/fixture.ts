@@ -188,6 +188,20 @@ export const events: any[] = [
   { seq: 9, at_ms: at(), from: "human", revision: rev, kind: "note", text: "What happens to a cover uploaded while the command runs?" },
 ];
 
+// ?prose rewrites the conversation the way agents and reviewers really
+// write it: Markdown in the brief, a chapter summary, a flag, a note and
+// a reply, to see each surface render it.
+if (typeof location !== "undefined" && new URLSearchParams(location.search).has("prose")) {
+  const brief = events[0];
+  brief.summary = "Book covers move from a folder on the server into a **storage service**. Pages show a placeholder when a cover is missing, and a one-off command (`stacks.commands.move_covers`) moves the existing files.\n\nPreview: https://stacks-preview.example.com/books";
+  brief.implications = ["**Irreversible:** `os.remove(path)` runs once each cover is uploaded", "Pages now depend on storage being reachable ([runbook](https://example.com/storage-runbook))", "I have *not* run the command against a full set of covers"];
+  chapters[0].summary = "The idea: a cover is a **key** in storage (`covers/<isbn>.jpg`), not a file on this server.\n\n- `cover_key` names it\n- `cover_url` asks storage for its address";
+  events[3].text = "This is the **irreversible** one. Each local cover is deleted once it is uploaded:\n\n```py\nstorage.put(f\"covers/{name}\", path)\nos.remove(path)  # no undo\n```";
+  events[6].text = "Doesn't this ask storage about *every* book on every page?\n\nI'd expect something like:\n\n```py\ncover = covers.cover_url(book) or PLACEHOLDER\n```";
+  events[7].text = "**Once per book card, yes.** Two things keep it cheap:\n\n1. A page shows twenty cards at most.\n2. `storage.exists` is a cached lookup, see [the storage docs](https://example.com/storage#exists) or `../stacks/storage.py`.\n\n| call | cost |\n| --- | --- |\n| `exists` (cached) | ~0.1 ms |\n| `exists` (cold) | ~4 ms |\n\n> So a cold page costs about 80 ms, once.\n\nA long line that must scroll, not wrap:\n\n```sh\npython -m stacks.commands.move_covers --source /var/stacks/covers --bucket stacks-covers --concurrency 8 --dry-run --verbose\n```\n\n<b>Raw HTML</b> stays as text.";
+  events[8].text = "What happens to a cover uploaded *while* the command runs?\nSecond line, written on its own line.";
+}
+
 export const reviews = [
   { path: REVIEW, title: "Move book covers into storage", repo: REPO, revision: rev, decided: false, last_at_ms: t, events: 9, spoken: 8, archived: false },
   { path: "2026-10-28-091200-stacks.jsonl", title: "Rename Member.email_address to email", repo: REPO, revision: rev, decided: false, last_at_ms: t - 3_600_000, events: 4, spoken: 3, archived: false },
