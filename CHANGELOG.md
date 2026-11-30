@@ -6,6 +6,7 @@ What changed in Threshold, newest first, for anyone deciding whether to update.
 
 ### Added
 
+- Notes, replies, flags, the brief and chapter summaries now show their Markdown rendered: bold, lists, code blocks, tables and links, instead of asterisks and backticks. This applies to what you write as well as what the agent writes, on the desktop and the phone. Links open in your browser.
 - If your agent sends a new version of the change without replying to one of your comments, Threshold now puts a warning in the review's chat naming that comment. The agent sees it too. The warning greys out once the agent replies. This works even when the agent's instructions are out of date.
 - If you build Threshold from its source, installing it now also installs the agent's review instructions (the `threshold-review` skill) for Claude Code and keeps them up to date as you pull. `scripts/install.sh --check` tells you when your copy is old. A copy you edited yourself is left alone.
 

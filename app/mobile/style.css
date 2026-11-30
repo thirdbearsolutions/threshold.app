@@ -262,7 +262,11 @@ button.push-row { border-left: 4px solid var(--machine); }
 .msg-md pre { background: rgba(127, 127, 127, .15); padding: 8px; border-radius: 6px; overflow-x: auto; }
 .msg-md pre code { background: none; padding: 0; }
 .msg-md h1, .msg-md h2, .msg-md h3 { font-size: 1em; margin: .4em 0 .3em; }
-.msg-md a { color: inherit; text-decoration: underline; }
+.msg-md a { color: inherit; text-decoration: underline dotted; }
+.msg-md a.ext { text-decoration: underline; }
+.msg-md table { border-collapse: collapse; display: block; overflow-x: auto; max-width: 100%; margin: 0 0 .6em; }
+.msg-md th, .msg-md td { border: 1px solid var(--line); padding: 3px 8px; }
+.md-doc a.ext { text-decoration: underline; }
 .msg-md blockquote { border-left: 3px solid currentColor; opacity: .8; padding-left: 8px; }
 
 /* Swipe a waiting thread aside to mark it seen. The row slides over a

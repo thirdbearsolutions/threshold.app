@@ -4,7 +4,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { changesOf, isMarkdown, renderMarkdown, resolveRepoPath } from "./markdown.ts";
+import { changesOf, isMarkdown, proseText, renderMarkdown, renderProse, renderProseInline, resolveRepoPath } from "./markdown.ts";
 import type { DiffFile } from "./api.ts";
 
 function file(header: string, lines: [" " | "+" | "-", string][]): DiffFile {
@@ -115,4 +115,41 @@ test("an image path resolves against the document's directory and cannot leave t
   assert.equal(resolveRepoPath("docs/design/README.md", "../img/a%20b.png"), "docs/img/a b.png");
   assert.equal(resolveRepoPath("docs/README.md", "/assets/logo.png"), "assets/logo.png");
   assert.equal(resolveRepoPath("README.md", "../../etc/passwd"), null);
+});
+
+test("a message renders emphasis, lists, inline code, fenced code, quotes, tables and links", () => {
+  const html = renderProse("**Short answer:** yes.\n\n- one `a.ts`\n- two\n\n```css\n.a { color: red; }\n```\n\n> quoted\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\nSee https://example.com/x and [the PR](https://example.com/pr/1).");
+  assert.match(html, /<strong>Short answer:<\/strong> yes\./);
+  assert.match(html, /<li>one <code>a\.ts<\/code><\/li>/);
+  assert.match(html, /<pre><code class="language-css">\.a \{ color: red; \}\n<\/code><\/pre>/);
+  assert.match(html, /<blockquote>\s*<p>quoted<\/p>/);
+  assert.match(html, /<table>[\s\S]*<td>1<\/td>/);
+  assert.match(html, /<a href="https:\/\/example\.com\/x">https:\/\/example\.com\/x<\/a>/);
+  assert.match(html, /<a href="https:\/\/example\.com\/pr\/1">the PR<\/a>/);
+});
+
+test("raw HTML in a message is escaped, and a script link is not a link", () => {
+  const html = renderProse("<img src=x onerror=alert(1)> <b>bold</b>\n\n[x](javascript:alert(1))");
+  assert.doesNotMatch(html, /<img|<b>|<script/);
+  assert.match(html, /&lt;img src=x onerror=alert\(1\)&gt;/);
+  assert.doesNotMatch(html, /href="javascript:/);
+});
+
+test("a line break in a message is kept, as a hand-wrapped message expects", () => {
+  assert.match(renderProse("first line\nsecond line"), /first line<br>\s*second line/);
+  // A Markdown file keeps Markdown's own rule.
+  assert.doesNotMatch(renderMarkdown("first line\nsecond line", none), /<br>/);
+});
+
+test("plain text reads as it did before", () => {
+  assert.equal(renderProse("Doesn't this ask storage about every book?").trim(), "<p>Doesn't this ask storage about every book?</p>");
+});
+
+test("a one-line piece renders inline, with no paragraph around it", () => {
+  assert.equal(renderProseInline("Irreversible: `os.remove` runs **once**"), "Irreversible: <code>os.remove</code> runs <strong>once</strong>");
+});
+
+test("a clipped preview is the words without the Markdown", () => {
+  assert.equal(proseText("**Yes.** Once per `book card`:\n\n- twenty at most\n- [cached](https://example.com)\n\n```py\nx = 1\n```"), "Yes. Once per book card: twenty at most cached x = 1");
+  assert.equal(proseText("plain words"), "plain words");
 });
