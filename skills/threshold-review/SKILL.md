@@ -46,7 +46,8 @@ file. It does the three things that are easy to get wrong by hand:
 - `append` **refuses**, exit 3, while a line you have not read is
   waiting. A reviewer note that lands while you are busy can't be
   stepped over by your next batch of writes: read it, deal with it, then
-  write.
+  write. This can happen at any step, including your opening writes:
+  Threshold adds its own line a few seconds after the log goes quiet.
 
 **Commit to a branch first and hand over a two-commit range.** Threshold
 renders a review by running `git diff` at the moment the human looks at
@@ -233,10 +234,15 @@ Threshold reporting on a revision you pushed), and prints it the way
 `read` does. A line that arrived before the wait started counts, so it
 returns at once. Your own writes never wake it.
 
+**Run one wait at a time.** `wait` counts lines as read as soon as it
+prints them, so its output is the only place they appear. When a
+background wait finishes, read its output; that is what arrived.
+
 **If the wait is killed**, by a time limit on background commands or
-anything else, nothing is lost: the cursor is in a file, not in the
-command. Run `read` to see whether anything arrived, deal with it, then
-start `wait` again. `wait <log> <seconds>` gives up by itself after that
+anything else, nothing it had not printed is lost: the cursor is in a
+file, not in the command. Read whatever output it left, run `read` to
+see whether anything else arrived, deal with it, then start `wait`
+again. `wait <log> <seconds>` gives up by itself after that
 long, with exit code 124, if you would rather choose the limit.
 
 ### 3. Read what arrived, and respond in kind
@@ -259,8 +265,7 @@ each is its own thread.
   `rejected`, `reason` is what they said, and `digest` is the SHA-256 of
   the diff they read.
 
-The number before each line is its line number, which is also its `seq`:
-the value `in_reply_to` takes. Answer a note by appending a reply, quoting its `seq`:
+Each line carries its `seq`, the value `in_reply_to` takes. Answer a note by appending a reply, quoting its `seq`:
 
 ```bash
 ~/.claude/skills/threshold-review/threshold-log append ~/.threshold/reviews/2026-09-10-143005-shop.jsonl '{"kind":"reply","in_reply_to":2,"text":"..."}'

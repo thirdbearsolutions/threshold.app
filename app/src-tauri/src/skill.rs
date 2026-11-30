@@ -274,6 +274,7 @@ mod tests {
                 "{}",
                 "{kind: note, text: oops}",
                 r#"{"kind":"note",}"#,
+                r#"{"text":"kind"}"#,
             ] {
                 assert_eq!(run(&["append", l, bad]).status.code(), Some(2), "{bad}");
             }
@@ -281,6 +282,19 @@ mod tests {
             assert_eq!(run(&["wait", l, "abc"]).status.code(), Some(1), "no log yet");
             run(&["append", l, r#"{"kind":"brief"}"#]);
             assert_eq!(run(&["wait", l, "abc"]).status.code(), Some(2), "a limit that is not a number");
+        }
+
+        #[test]
+        fn a_threshold_line_that_quotes_an_agent_event_is_still_unread() {
+            let tmp = tempfile::tempdir().unwrap();
+            let log = tmp.path().join("r.jsonl");
+            let l = log.to_str().unwrap();
+            run(&["append", l, r#"{"kind":"brief","text":"what \"from\":\"agent\" means"}"#]);
+            run(&["read", l]);
+            append_line(&log, r#"{"seq":2,"at_ms":1,"from":"threshold","kind":"diagnostic","detail":[{"from":"agent"}]}"#);
+            assert_eq!(run(&["append", l, r#"{"kind":"note","text":"from"}"#]).status.code(), Some(3));
+            assert!(String::from_utf8(run(&["read", l]).stdout).unwrap().starts_with("2: "));
+            assert!(run(&["append", l, r#"{"kind":"note","text":"from"}"#]).status.success(), "the word from in a value is fine");
         }
 
         #[test]
