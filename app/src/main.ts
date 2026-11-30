@@ -1306,7 +1306,7 @@ function renderMarkdownRun(run: FileRun): HTMLElement {
     // In a table row the button goes inside a cell, since a row's child
     // that is not a cell would be laid out as one: the first cell, which
     // is in view however wide the table is.
-    const into = el instanceof HTMLTableRowElement ? el.firstElementChild ?? el : el;
+    const into = el.querySelector(":scope > .md-note-host") ?? el;
     into.prepend(h("button", { class: "md-note-btn", "data-line": el.dataset.noteLine!, title: "Show the note in the diff", text: "Note ›" }));
   }
   const runKey = `${contextKey(run.path)}|${run.hunks.map((e) => e.index).join(",")}`;

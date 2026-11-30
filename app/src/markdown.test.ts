@@ -136,3 +136,43 @@ test("an edited header row is marked on its first header cell", () => {
   const html = renderMarkdown(TABLE, { changed: new Set([1]), removedBefore: new Map() });
   assert.match(html, /<tr class="md-changed">\s*<th class="md-row-mark">field<\/th>/);
 });
+
+const AFTER = "| f | d |\n| --- | --- |\n| one | 1 |\n| two | 2 |\n\n## Next\n";
+
+test("rows taken off the end of a table are marked on the table, not on what follows it", () => {
+  const f = file("@@ -3,5 +3,4 @@", [[" ", "| one | 1 |"], [" ", "| two | 2 |"], ["-", "| three | 3 |"], [" ", ""], [" ", "## Next"]]);
+  const html = renderMarkdown(AFTER, changesOf(f));
+  assert.match(html, /<tr class="md-removed md-removed-after" data-removed="1">\s*<td class="md-row-mark" data-removed="1">two<\/td>/);
+  assert.match(html, /<h2>Next<\/h2>/);
+});
+
+test("a paragraph removed after a table is still counted on the block that follows", () => {
+  const f = file("@@ -3,6 +3,4 @@", [[" ", "| one | 1 |"], [" ", "| two | 2 |"], ["-", ""], ["-", "A paragraph."], [" ", ""], [" ", "## Next"]]);
+  const html = renderMarkdown(AFTER, changesOf(f));
+  assert.doesNotMatch(html, /<tr class/);
+  assert.match(html, /<h2 class="md-removed" data-removed="2">Next<\/h2>/);
+});
+
+test("lines removed above a table are not shown as rows removed from it", () => {
+  const f = file("@@ -1,5 +1,3 @@", [["-", "Gone."], ["-", ""], [" ", "| f | d |"], [" ", "| --- | --- |"], [" ", "| one | 1 |"]]);
+  const html = renderMarkdown(AFTER, changesOf(f));
+  assert.match(html, /<tr class="md-removed md-removed-text" data-removed="2">\s*<th class="md-row-mark" data-removed="2">f<\/th>/);
+});
+
+test("rows removed from the middle of a table are counted in rows", () => {
+  const f = file("@@ -3,4 +3,2 @@", [[" ", "| one | 1 |"], ["-", "| gone | 0 |"], ["-", "| gone too | 0 |"], [" ", "| two | 2 |"]]);
+  const html = renderMarkdown(AFTER, changesOf(f));
+  assert.match(html, /<tr class="md-removed" data-removed="2">\s*<td class="md-row-mark" data-removed="2">two<\/td>/);
+});
+
+test("a change to the line that aligns a table's columns marks its header row", () => {
+  const html = renderMarkdown("| f | d |\n| :---: | --- |\n| one | 1 |\n", { changed: new Set([2]), removedBefore: new Map() }, [2]);
+  assert.match(html, /<tr class="md-changed md-noted" data-note-line="2">\s*<th style="text-align:center" class="md-note-host md-row-mark">f<\/th>/);
+});
+
+test("a noted row names the cell its note button goes in, and a noted paragraph names none", () => {
+  const html = renderMarkdown(TABLE + "\nAfter.\n", none, [4, 7]);
+  assert.match(html, /<tr class="md-noted" data-note-line="4">\s*<td class="md-note-host">two<\/td>/);
+  assert.equal((html.match(/md-note-host/g) ?? []).length, 1);
+  assert.match(html, /<p class="md-noted" data-note-line="7">After\.<\/p>/);
+});

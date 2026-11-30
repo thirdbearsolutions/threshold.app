@@ -48,35 +48,43 @@ export interface Changes {
   /** Removed lines, by the new-side line they sat just before. A removal
    *  at the end of the file is keyed one past its last line. */
   removedBefore: Map<number, number>;
+  /** The text of those removed lines, under the same keys. Says whether
+   *  what went was rows of a table or something else beside one. */
+  removedText?: Map<number, string[]>;
 }
 
 /** The changes made by `hunks` of `file`, or all of them. */
 export function changesOf(file: DiffFile, hunks?: number[]): Changes {
   const changed = new Set<number>();
   const removedBefore = new Map<number, number>();
+  const removedText = new Map<number, string[]>();
+  const gone = (n: number, lines: string[]) => {
+    removedBefore.set(n, (removedBefore.get(n) ?? 0) + lines.length);
+    removedText.set(n, [...(removedText.get(n) ?? []), ...lines]);
+  };
   const which = hunks ?? file.hunks.map((_, i) => i);
   for (const i of which) {
     const hunk = file.hunks[i];
     if (!hunk) continue;
     const m = /\+(\d+)/.exec(hunk.header);
     let n = m ? Number(m[1]) : 1;
-    let removed = 0;
+    let removed: string[] = [];
     for (const line of hunk.lines) {
       if (line.kind === "removed") {
-        removed++;
+        removed.push(line.content);
         continue;
       }
       // Removed lines followed by added ones are those lines rewritten,
       // which the added lines already mark. Only removed lines followed
       // by unchanged ones are gone without replacement.
-      if (removed && line.kind === "context") removedBefore.set(n, (removedBefore.get(n) ?? 0) + removed);
-      removed = 0;
+      if (removed.length && line.kind === "context") gone(n, removed);
+      removed = [];
       if (line.kind === "added") changed.add(n);
       n++;
     }
-    if (removed) removedBefore.set(n, (removedBefore.get(n) ?? 0) + removed);
+    if (removed.length) gone(n, removed);
   }
-  return { changed, removedBefore };
+  return { changed, removedBefore, removedText };
 }
 
 /** Block tokens that stand for something a reader sees as one unit. */
@@ -102,6 +110,13 @@ function blocksOf(tokens: Token[]): Block[] {
     if (!BLOCKS.has(t.type) || !t.map || (t.type === "paragraph_open" && t.hidden)) continue;
     out.push({ token: t, from: t.map[0] + 1, to: t.map[1], container: CONTAINERS.has(t.type) });
   }
+  // A table's header row also stands for the line under it (`| --- |`),
+  // which sets the columns' alignment and renders as nothing of its own.
+  tokens.forEach((t, i) => {
+    if (t.type !== "thead_open") return;
+    const head = out.find((b) => b.token === tokens[i + 1]);
+    if (head) head.to += 1;
+  });
   return out;
 }
 
@@ -165,11 +180,21 @@ export function renderMarkdown(source: string, changes: Changes, notedLines: num
     // item in a tight list).
     const byStart = (a: Block, b: Block) => a.from - b.from || Number(a.container) - Number(b.container);
     const next = blocks.filter((b) => b.from >= n).sort(byStart)[0];
-    const target = next ?? blocks.filter((b) => !b.container).sort((a, b) => b.to - a.to)[0];
+    // Whether what went was rows of a table: every line of it has a
+    // cell divider. (Not known for changes built without the text.)
+    const text = changes.removedText?.get(n)?.filter((l) => l.trim() !== "");
+    const rows = !text || (text.length > 0 && text.every((l) => l.includes("|")));
+    const isRow = (b: Block | undefined) => b?.token.type === "tr_open";
+    // Rows taken off the end of a table belong to the table, on its last
+    // row, not to whatever block happens to follow it.
+    const tableEnd = rows && text && !(isRow(next) && next!.from === n) ? blocks.find((b) => isRow(b) && b.to === n - 1) : undefined;
+    const target = tableEnd ?? next ?? blocks.filter((b) => !b.container).sort((a, b) => b.to - a.to)[0];
     if (!target) continue;
-    addClass(target.token, next ? "md-removed" : "md-removed md-removed-after");
+    addClass(target.token, tableEnd || !next ? "md-removed md-removed-after" : "md-removed");
+    // Lines removed just above a table are not rows removed from it.
+    if (isRow(target) && !rows) addClass(target.token, "md-removed-text");
     const before = Number(target.token.attrGet("data-removed") ?? 0);
-    target.token.attrSet("data-removed", String(before + count));
+    target.token.attrSet("data-removed", String(before + (isRow(target) && rows && text ? text.length : count)));
   }
 
   for (const n of [...notedLines].sort((a, b) => a - b)) {
@@ -186,14 +211,17 @@ export function renderMarkdown(source: string, changes: Changes, notedLines: num
 
 /** A marked table row carries its marks on its first cell as well
  *  (`md-row-mark`, with the row's `data-removed`), which is where they
- *  are drawn. A row cannot draw them itself: anything a row generates
+ *  are drawn. A noted row names its first cell as where the note's
+ *  button goes (`md-note-host`), for the same reason. A row cannot draw them itself: anything a row generates
  *  that is not a cell is laid out as one by WebKit, which pushes the
  *  row's real cells a column to the right. */
 function markRowCells(tokens: Token[]): void {
   tokens.forEach((row, i) => {
-    if (row.type !== "tr_open" || !/\bmd-(changed|removed)\b/.test(row.attrGet("class") ?? "")) return;
+    if (row.type !== "tr_open" || !/\bmd-(changed|removed|noted)\b/.test(row.attrGet("class") ?? "")) return;
     const cell = tokens.slice(i + 1).find((t) => t.type === "td_open" || t.type === "th_open" || t.type === "tr_close");
     if (!cell || cell.type === "tr_close") return;
+    if (row.attrGet("data-note-line")) addClass(cell, "md-note-host");
+    if (!/\bmd-(changed|removed)\b/.test(row.attrGet("class") ?? "")) return;
     addClass(cell, "md-row-mark");
     const removed = row.attrGet("data-removed");
     if (removed) cell.attrSet("data-removed", removed);

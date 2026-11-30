@@ -786,6 +786,10 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
    in the margin. */
 .md-doc tr.md-removed > td, .md-doc tr.md-removed > th { box-shadow: inset 0 2px 0 var(--danger); }
 .md-doc tr.md-removed-after > td, .md-doc tr.md-removed-after > th { box-shadow: inset 0 -2px 0 var(--danger); }
+/* Lines removed just above a table are not rows removed from it: no
+   rule across the table, and the count says what it counts, above. */
+.md-doc tr.md-removed-text > td, .md-doc tr.md-removed-text > th { box-shadow: none; }
+.md-doc tr.md-removed-text > .md-row-mark::after { content: "− " attr(data-removed) " removed"; left: -30px; top: -1.25em; }
 /* An edited row is also tinted, since the bar sits outside the table. */
 .md-doc tr.md-changed > td, .md-doc tr.md-changed > th { background: color-mix(in srgb, var(--success) 9%, transparent); }
 .md-note-btn { white-space: nowrap; float: right; margin-left: 8px; font: var(--fs-xs) var(--sans); color: var(--accent); border: 1px solid var(--line); border-radius: var(--r-xl); padding: 0 8px; background: var(--bg-2); }
