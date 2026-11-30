@@ -328,3 +328,37 @@ test("a part of a dotted number that changed sits tight against it", () => {
   const f = file("@@ -1 +1 @@", [["-", "We ship version 1.2.3 of the tool today."], ["+", "We ship version 1.2.4 of the tool today."]]);
   assert.match(renderMarkdown("We ship version 1.2.4 of the tool today.\n", changesOf(f)), /1\.2\.<del class="md-del">3<\/del><ins class="md-ins">4<\/ins> of/);
 });
+
+test("underscore emphasis added to a word marks nothing, and does not misplace a later mark", () => {
+  const a = file("@@ -1 +1 @@", [["-", "The tests for it are not optional, and that is final."], ["+", "The tests for it are _not_ optional, and that is final."]]);
+  assert.doesNotMatch(renderMarkdown("The tests for it are _not_ optional, and that is final.\n", changesOf(a)), /md-ins|md-del/);
+  const b = file("@@ -1 +1 @@", [["-", "It is _not_ fine to skip the slow tests, and not the fast ones either."], ["+", "It is _not_ fine to skip the heavy tests, and not the fast ones either."]]);
+  assert.match(renderMarkdown("It is _not_ fine to skip the heavy tests, and not the fast ones either.\n", changesOf(b)), /skip the <del class="md-del">slow<\/del> <ins class="md-ins">heavy<\/ins> tests/);
+});
+
+test("a list item removed beside an edited one is not shown as words cut from it", () => {
+  const f = file("@@ -1,3 +1,2 @@", [[" ", "- Replay overwritten changes."], ["-", "- Send the whole queue."], ["-", "- Detect conflicts at read time, always."], ["+", "- Detect conflicts at write time, always."]]);
+  const html = renderMarkdown("- Replay overwritten changes.\n- Detect conflicts at write time, always.\n", changesOf(f));
+  assert.doesNotMatch(html, /Send the whole queue/);
+  assert.match(html, /<li class="md-changed">Detect conflicts at write time, always\.<\/li>/);
+});
+
+test("renumbering a list item is not a change of words", () => {
+  const f = file("@@ -1,3 +1,4 @@", [[" ", "1. Write the change."], ["-", "2. Notify the other clients that are"], ["-", "   connected to the account."], ["+", "2. Update the counter."], ["+", "3. Notify the other clients that are"], ["+", "   connected to the account."]]);
+  const html = renderMarkdown("1. Write the change.\n2. Update the counter.\n3. Notify the other clients that are\n   connected to the account.\n", changesOf(f));
+  assert.doesNotMatch(html, /<del/);
+});
+
+test("a short cell or item replaced outright shows old then new; an emptied cell shows what it held", () => {
+  const f = file("@@ -1,5 +1,5 @@", [
+    [" ", "| key | value |"], [" ", "| --- | --- |"],
+    ["-", "| timeout | 30 |"], ["+", "| timeout | 45 |"],
+    ["-", "| retention | Then moved away |"], ["+", "| retention | |"],
+    [" ", ""],
+    ["-", "- green"], ["+", "- yellow"],
+  ]);
+  const html = renderMarkdown("| key | value |\n| --- | --- |\n| timeout | 45 |\n| retention | |\n\n- yellow\n", changesOf(f));
+  assert.match(html, /<td class="md-row-mark">timeout<\/td>\s*<td><del class="md-del">30<\/del> <ins class="md-ins">45<\/ins><\/td>/);
+  assert.match(html, /<td class="md-row-mark">retention<\/td>\s*<td> ?<del class="md-del">Then moved away<\/del><\/td>/);
+  assert.match(html, /<li class="md-changed"><del class="md-del">green<\/del> <ins class="md-ins">yellow<\/ins><\/li>/);
+});

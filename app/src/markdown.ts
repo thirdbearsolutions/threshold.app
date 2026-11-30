@@ -282,7 +282,13 @@ function markWords(tokens: Token[], lines: string[], changes: Changes): void {
       const r = rewrites.find((x) => x.from <= n && n <= x.to);
       if (!r) { out.push(lines[n - 1] ?? ""); continue; }
       touched = true;
-      if (r.from >= first && r.to <= last) { if (n === r.from) out.push(...r.old); }
+      if (r.from >= first && r.to <= last) {
+        // More or fewer list items, paragraphs or rows on one side than
+        // the other: something was added or removed whole beside this
+        // block, and its words are not this block's to show.
+        if (starts(r.old) !== starts(lines.slice(r.from - 1, r.to))) return null;
+        if (n === r.from) out.push(...r.old);
+      }
       else if (r.old.length === r.to - r.from + 1) out.push(r.old[n - r.from]);
       else return null;
     }
@@ -292,12 +298,20 @@ function markWords(tokens: Token[], lines: string[], changes: Changes): void {
   /** Mark the words of one piece of rendered text (`inline`), given the
    *  source it was written as now and before. */
   const mark = (inline: Token, nowText: string, oldText: string): void => {
-    const oldProse = withoutAddresses(oldText);
+    const oldProse = asProse(oldText);
     const was = [...oldProse.matchAll(WORD)];
-    const now = wordsOf(withoutAddresses(nowText));
-    const diff = diffWords(was.map((m) => m[0].toLowerCase()), now.map((w) => w.toLowerCase()));
-    if (!diff || !isEdit(diff, was.length, now.length)) return;
+    const now = wordsOf(asProse(nowText));
+    let diff = diffWords(was.map((m) => m[0].toLowerCase()), now.map((w) => w.toLowerCase()));
+    if (!diff) return;
+    if (!isEdit(diff, was.length, now.length)) {
+      // A few words replaced by a few others (a number in a table cell,
+      // a one-word list item, a cell emptied): short enough to show
+      // whole, old then new. Anything longer is simply a new passage.
+      if (Math.max(was.length, now.length) > SHORT || was.length + now.length === 0) return;
+      diff = { inserted: now.map(() => true), removed: new Map(was.length ? [[0, was.map((_, i) => i)]] : []), kept: 0 };
+    }
     if (!diff.inserted.includes(true) && !diff.removed.size) return;
+    const d = diff;
 
     let next = 0; // the first new word not yet found in the rendered text
     let flushed = 0; // removals before this word index are already shown
@@ -306,7 +320,7 @@ function markWords(tokens: Token[], lines: string[], changes: Changes): void {
     const goneBefore = (k: number): string => {
       const out: string[] = [];
       for (; flushed <= k; flushed++) {
-        const old = diff.removed.get(flushed) ?? [];
+        const old = d.removed.get(flushed) ?? [];
         for (let a = 0; a < old.length; ) {
           let b = a;
           while (b + 1 < old.length && old[b + 1] === old[b] + 1) b++;
@@ -335,7 +349,7 @@ function markWords(tokens: Token[], lines: string[], changes: Changes): void {
           if (k < 0) continue;
           const g = goneBefore(k);
           if (g) gone.push(g);
-          any ||= diff.inserted[k];
+          any ||= d.inserted[k];
           next = k + 1;
         }
         if (gone.length) out.push(del(gone.join(" … ")));
@@ -352,7 +366,7 @@ function markWords(tokens: Token[], lines: string[], changes: Changes): void {
       for (const m of child.content.matchAll(WORD)) {
         const k = find(m[0]);
         const gone = k < 0 ? "" : goneBefore(k);
-        const isNew = k >= 0 && diff.inserted[k];
+        const isNew = k >= 0 && d.inserted[k];
         if (k >= 0) next = k + 1;
         const between = child.content.slice(cursor, m.index);
         // What lies between two new words is part of the insertion.
@@ -397,11 +411,29 @@ function markWords(tokens: Token[], lines: string[], changes: Changes): void {
   }
 }
 
-/** `text` without the addresses of its links and images: `[words](address)`
- *  keeps its words. An address is not prose, and its parts are not words
- *  a reader sees. */
-function withoutAddresses(text: string): string {
-  return text.replace(/\]\([^)]*\)/g, "]");
+/** How many words a passage may have, on each side, to be shown as
+ *  replaced whole when the two sides share nothing. */
+const SHORT = 4;
+
+/** The mark that opens a list item, at the start of a line. */
+const ITEM = /^\s*(?:[-*+]|\d+[.)])\s+/;
+
+/** How many of `lines` start something of their own: a list item, a
+ *  table row, a heading, or the gap between two paragraphs. */
+function starts(lines: string[]): number {
+  return lines.filter((l) => ITEM.test(l) || /^\s*(?:$|#|\|)/.test(l)).length;
+}
+
+/** `text` as the prose a reader sees: without the addresses of its links
+ *  and images (`[words](address)` keeps its words), and without the
+ *  marks that open its list items, so renumbering a list is not a
+ *  change of words. */
+function asProse(text: string): string {
+  return text
+    .split("\n")
+    .map((l) => l.replace(ITEM, (m) => " ".repeat(m.length)))
+    .join("\n")
+    .replace(/\]\([^)]*\)/g, "]");
 }
 
 /** The cells of a table row as written, between its dividers. */
@@ -498,7 +530,7 @@ export function proseText(text: string): string {
 // the whole paragraph removed and the whole paragraph added. Comparing
 // the two word by word says what the edit actually was.
 
-/** The words of `text`: runs of letters, digits and underscores. What
+/** The words of `text`: runs of letters and digits, with underscores inside. What
  *  is between them (spaces, punctuation, Markdown's own marks) is not
  *  compared, so re-wrapping a paragraph or making a word bold is not a
  *  change of words. */
@@ -506,7 +538,9 @@ export function wordsOf(text: string): string[] {
   return text.match(WORD) ?? [];
 }
 
-const WORD = /[\p{L}\p{N}_]+/gu;
+// An underscore counts inside a word (`cover_url`), not around one: there
+// it is Markdown's emphasis, and `_not_` is the word "not".
+const WORD = /[\p{L}\p{N}]+(?:_+[\p{L}\p{N}]+)*/gu;
 
 export interface WordDiff {
   /** For each new word, whether it is not in the old text. */

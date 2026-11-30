@@ -2,8 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { diffWords, isEdit, MAX_WORDS, wordsOf } from "./markdown.ts";
 
-test("words are letters, digits and underscores; marks and spacing are not compared", () => {
+test("words are letters and digits, with underscores inside; marks and spacing are not compared", () => {
   assert.deepEqual(wordsOf("The **quick** `cover_url` fox,\n  re-wrapped (2x)."), ["The", "quick", "cover_url", "fox", "re", "wrapped", "2x"]);
+  // Underscores around a word are emphasis, not part of it.
+  assert.deepEqual(wordsOf("is _not_ a __dunder__ or snake_case_name"), ["is", "not", "a", "dunder", "or", "snake_case_name"]);
   assert.deepEqual(wordsOf("naïve café 東京"), ["naïve", "café", "東京"]);
   assert.deepEqual(wordsOf("- | --- |"), []);
 });
