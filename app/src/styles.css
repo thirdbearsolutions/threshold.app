@@ -654,6 +654,27 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .unread-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--agent); margin-right: 6px; vertical-align: middle; }
 .inline-note.unread { border-left-color: var(--agent); }
 
+/* A settled thread, as one line: beside its code and in the channel.
+   Resolved by the reviewer is a quiet tick. Claude's own claim to have
+   settled it is dashed and worded as a claim, until the reviewer agrees. */
+.inline-note.settled, .chat-card.settled { display: flex; gap: 8px; align-items: baseline; padding: 5px 13px; font-size: var(--fs-sm); color: var(--muted); border-left-color: var(--line); background: transparent; }
+.chat-card.settled { width: 100%; text-align: left; padding: 5px 10px; border: 1px solid var(--line-soft); border-left-width: 2px; }
+.inline-note.settled:hover, .chat-card.settled:hover { background: var(--bg-3); color: var(--text); }
+.inline-note.settled.by-agent, .chat-card.settled.by-agent { border-style: dashed; border-color: var(--line); }
+.settled-mark { flex: 0 0 auto; font-family: var(--mono); font-size: var(--fs-xs); }
+.settled-mark.by-human { color: var(--success); }
+.settled-mark.by-agent { color: var(--agent); font-style: italic; }
+.settled-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.settled-count { flex: 0 0 auto; font-family: var(--mono); font-size: var(--fs-xs); color: var(--dim); max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.settled-note { display: flex; gap: 8px; align-items: baseline; margin-top: 8px; padding: 7px 10px; border-radius: var(--r-md); font-size: var(--fs-sm); color: var(--muted); border: 1px solid var(--line-soft); }
+.settled-note.by-agent { border-style: dashed; border-color: var(--line); }
+.btn.resolve { color: var(--success); white-space: nowrap; }
+.thread-count.open { color: var(--muted); }
+.toc-open { font-family: var(--mono); font-size: var(--fs-sm); color: var(--attention); margin: 0 8px 0 auto; white-space: nowrap; }
+.toc-progress, .toc-keys { white-space: nowrap; }
+.toc-open:hover, .open-threads:hover { text-decoration: underline; }
+.open-threads { display: block; width: 100%; text-align: left; font-size: var(--fs-sm); color: var(--attention); padding: 0 0 6px; }
+
 .chat-pointers { margin: 0 0 8px; padding: 8px 10px; border-radius: var(--r-lg); border: 1px dashed var(--line); }
 .chat-pointers summary { cursor: pointer; font-family: var(--mono); font-size: var(--fs-xs); color: var(--muted); }
 .pointer-row { display: flex; gap: 8px; align-items: baseline; margin-top: 7px; }

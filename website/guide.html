@@ -120,6 +120,10 @@ cp skills/threshold-review/SKILL.md skills/threshold-review/threshold-log ~/.cla
     <p>Comment on a line, on a chapter, or on the review as a whole. The agent is watching the same log, and replies in a thread under your note.</p>
     <p>Notes and replies are Markdown, yours and the agent's: <code>**bold**</code>, lists, <code>`code`</code>, fenced code blocks, tables and links all render once sent, in the thread and on the note beside the line. So do the brief and each chapter's summary. A line break you type is kept. Links open in your browser, and raw HTML is shown as text.</p>
     <p>If your question finds something, the agent fixes it, commits, and posts a <b>revision</b>. The diff on screen moves to the new commits, and a fresh narrative follows. Notes left on older code say so instead of quietly re-attaching to whatever line now sits there. A note follows its line through an amend when the line is still there.</p>
+    <h3>Resolving a thread</h3>
+    <p>When a thread has given you what you needed, open it and click <b>Resolve</b>. It folds to a single line beside its code and in the conversation, so answered questions stop crowding the diff. Click the line to read the exchange again. Saying anything more in it reopens it.</p>
+    <p>The agent can mark a thread resolved too, usually after revising in response. That shows differently, dashed and labelled <em>claude says resolved</em>, because it's the agent's claim and not your agreement. Click <b>Agree</b> if it is settled, or reply if it isn't.</p>
+    <p>The contents list and the space above Approve both show how many threads are still open. That number is there to inform you. You can approve with a question left open.</p>
     <p>As you go, <b>mark chapters</b> you've been through. A mark records progress, not approval.</p>
 
     <h2 id="verdict"><span class="n">07</span>The verdict</h2>
@@ -189,6 +193,7 @@ and tell me what you couldn't work out from the code.</code></pre>
       <tr><td><code>revised</code></td><td>agent</td><td>The code changed; the diff under review moves.</td></tr>
       <tr><td><code>pinned</code></td><td>threshold</td><td>The review's revision resolved to two commits.</td></tr>
       <tr><td><code>diagnostic</code></td><td>threshold</td><td>A problem with what the agent sent.</td></tr>
+      <tr><td><code>resolved</code></td><td>either</td><td>A thread is settled, until someone says more in it.</td></tr>
       <tr><td><code>chaptermark</code></td><td>human</td><td>The reviewer has been through a chapter. Progress, not approval.</td></tr>
       <tr><td><code>verdict</code></td><td>human</td><td><code>approved</code> or <code>rejected</code>, with a reason and the digest of the diff on screen.</td></tr>
     </table>

@@ -46,6 +46,7 @@ the event was written against. The kinds:
 | `revised` | agent | The code changed; the diff under review moves. |
 | `pinned` | threshold | The review's revision resolved to two commits. |
 | `diagnostic` | threshold | A problem with what the agent sent. |
+| `resolved` | either | A thread is settled. It stays settled until someone says more in it. |
 | `chaptermark` | human | The reviewer has been through a chapter. Progress, not approval. |
 | `verdict` | human | `approved` or `rejected`, with a reason and the digest of the diff on screen. The last event. |
 
@@ -78,6 +79,13 @@ diff:
   review as a whole. The agent replies in a thread, and notes made
   against older code say so rather than silently re-anchoring. A note
   follows its line through an amend when the line is still there.
+- **Resolving a thread.** When a thread is settled, resolve it: it folds
+  to one line beside its code and in the conversation, and the review
+  shows how many threads are still open, in the contents list and
+  above Approve. The count informs and never blocks: you can approve
+  with a question open. The agent can mark a thread resolved too, which
+  shows as its claim (dashed, "claude says resolved") until you agree.
+  Saying more in a resolved thread reopens it.
 - **Markdown in the conversation.** The brief, chapter summaries, notes,
   flags and replies are rendered as Markdown, whoever wrote them: lists,
   code blocks, tables, links. Raw HTML is shown as text. A clipped
@@ -307,7 +315,7 @@ handed to the system (http, https and mailto, never `file:`, another
 app's scheme or anything git-option-shaped) and which pages the window
 may load (only Threshold's own).
 
-The UI's pure logic (the inbox, threads, drafts, Markdown rendering for
+The UI's pure logic (the inbox, threads and when one is settled, drafts, Markdown rendering for
 files and for messages, what a link does, the outline, and the scroll invariant: a region's position is a function of
 its key, and rendering never changes it) is tested with `npm test`.
 
