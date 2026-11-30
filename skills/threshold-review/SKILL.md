@@ -141,6 +141,13 @@ side. A Markdown file's relative images (`![overview](overview.png)`)
 render inline, so a design doc and its figures read together. Other
 binaries are listed but not shown.
 
+**Links in a Markdown file open in the reviewer's browser.** A committed
+write-up is the place for the preview URL, the pull request and the
+ticket: write them as full `https://` (or `mailto:`) links. A relative
+link (`../src/foo.ts`) or an anchor (`#usage`) renders but does nothing
+when clicked, so name a file by its path in the text rather than
+linking to it.
+
 A binary file has no `@@` lines. Its one hunk is the line git prints for
 it instead, verbatim:
 

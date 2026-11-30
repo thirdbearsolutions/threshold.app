@@ -78,6 +78,41 @@ index 845d6d4..7ee131f 100644
 +    assert views.book_card(book_without_cover)["cover"] == "/static/no-cover.svg"
 `;
 
+// ?docs adds a Markdown file to the change, to see one rendered: links
+// of every kind, a table and a code block.
+export const DOC_PATH = "docs/covers.md";
+export const DOC = `# Covers in storage
+
+Book covers now live in a storage bucket. The [preview deployment](https://stacks-preview.example.com/books) shows
+the placeholder on a book with no cover, and the change is [pull request 214](https://github.com/example/stacks/pull/214).
+
+Questions go to <mailto:covers@example.com>, or see https://example.com/storage-runbook for the runbook.
+
+## Where things are
+
+- The key for a cover: [stacks/covers.py](../stacks/covers.py)
+- The one-off command: see [Moving the files](#moving-the-files)
+
+| setting | value |
+| --- | --- |
+| \`COVERS_BUCKET\` | \`stacks-covers\` |
+
+## Moving the files
+
+\`\`\`sh
+python -m stacks.commands.move_covers
+\`\`\`
+`;
+const DOC_DIFF = `diff --git a/${DOC_PATH} b/${DOC_PATH}
+new file mode 100644
+index 0000000..5d1c2aa
+--- /dev/null
++++ b/${DOC_PATH}
+@@ -0,0 +1,${DOC.trimEnd().split("\n").length} @@
+${DOC.trimEnd().split("\n").map((l) => "+" + l).join("\n")}
+`;
+const withDocs = typeof location !== "undefined" && new URLSearchParams(location.search).has("docs");
+
 type Line = { kind: "context" | "added" | "removed"; content: string };
 type File = { old_path: string | null; new_path: string | null; status: string; hunks: { header: string; lines: Line[] }[]; additions: number; deletions: number };
 
@@ -105,7 +140,7 @@ export function parse(diff: string): File[] {
 
 export const REPO = "/Users/you/code/stacks";
 export const REVIEW = "2026-10-28-101500-stacks.jsonl";
-export const files = parse(DIFF);
+export const files = parse(withDocs ? DIFF + DOC_DIFF : DIFF);
 const path = (f: File) => f.new_path ?? f.old_path ?? "";
 const hunk = (file: string, i = 0) => ({ file, header: files.find((f) => path(f) === file)!.hunks[i].header });
 
@@ -113,6 +148,7 @@ export const chapters = [
   { title: "Covers come from storage", summary: "The idea: a cover is a key in storage, not a file on this server.", hunks: [hunk("stacks/covers.py"), hunk("stacks/settings.py")] },
   { title: "Pages cope with a missing cover", summary: "A placeholder instead of a broken image, and a test for it.", hunks: [hunk("stacks/views.py"), hunk("tests/test_covers.py")] },
   { title: "Moving the files", summary: "A one-off command, and the irreversible part.", hunks: [hunk("stacks/commands/move_covers.py")] },
+  ...(withDocs ? [{ title: "The write-up", summary: "Where the preview and the pull request are.", hunks: [hunk(DOC_PATH)] }] : []),
 ];
 
 const rev = "main...HEAD";

@@ -2,7 +2,7 @@
 // browser (npm run dev:preview), against preview/fixture.ts. For design work:
 // nothing is written anywhere, and every command answers from the fixture.
 
-import { chapters, events, files, REPO, REVIEW, reviews } from "./fixture";
+import { chapters, DOC, DOC_PATH, events, files, REPO, REVIEW, reviews } from "./fixture";
 
 const path = (f: { new_path: string | null; old_path: string | null }) => f.new_path ?? f.old_path ?? "";
 const allHunks = files.flatMap((f) => f.hunks.map((h) => ({ file: path(f), header: h.header })));
@@ -51,7 +51,14 @@ const handlers: Record<string, (a: any) => unknown> = {
   }),
   line_anchors: () => notes.map((n) => ({ seq: n.seq, file: n.file, line: n.line, status: "current", in_diff: true })),
   list_decisions: () => [],
-  file_text: () => "",
+  file_text: (a) => (a.file === DOC_PATH ? DOC.trimEnd().split("\n") : ""),
+  // Nothing leaves the preview: what would have opened is listed on
+  // window.__opened, for whoever is driving it.
+  open_external: (a) => {
+    if (!/^(https?:\/\/|mailto:)/i.test(a.url)) throw `Threshold only opens http, https and mailto links, not ${a.url}`;
+    ((window as any).__opened ??= []).push(a.url);
+    return null;
+  },
   update_ready: () => null,
   phone_status: () => ({ enabled: false, machine: null, url: null, devices: [] }),
   native_notifications: () => false,

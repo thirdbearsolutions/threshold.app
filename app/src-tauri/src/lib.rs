@@ -11,6 +11,7 @@
 //! session log, which the agent is already watching.
 
 mod icon;
+mod links;
 mod mobile;
 mod notify;
 mod push;
@@ -1599,6 +1600,9 @@ pub fn run() {
         )
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
+        // The window only ever shows Threshold's own pages; a link goes to
+        // the browser.
+        .plugin(links::guard())
         // The platform's own menu, spelled out rather than taken from
         // Menu::default and patched: finding its submenus by title didn't
         // reliably reach File and Help. Plus Settings… where a Mac expects
@@ -1753,7 +1757,8 @@ pub fn run() {
             install_skill,
             reveal_skill,
             start_sample,
-            restart_for_update
+            restart_for_update,
+            links::open_external
         ])
         .run(tauri::generate_context!())
         .expect("error while running Threshold");

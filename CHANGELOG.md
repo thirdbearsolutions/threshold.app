@@ -11,5 +11,6 @@ What changed in Threshold, newest first, for anyone deciding whether to update.
 
 ### Fixed
 
+- Links in a rendered Markdown file now open in your browser instead of replacing the review inside Threshold's window. This holds for a click, a ⌘-click, a middle click and Enter. Links to a file in the repo or to a heading do nothing.
 - When your agent pins the same remark to the same line after every revision, you now see it once instead of a growing stack. Copies you already replied to stay as their own threads.
 - Your agent no longer misses a comment you leave while it is busy with an earlier one: it now checks for new comments before writing anything. To get it, reinstall the agent's instructions as chapter 3 of the user guide describes, or run `scripts/install.sh` again if you build from source.

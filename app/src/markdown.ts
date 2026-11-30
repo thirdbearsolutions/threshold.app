@@ -10,8 +10,10 @@
 // at once, and the raw diff is one click away for that.
 //
 // Raw HTML in the source is escaped, never rendered: the file comes from
-// the agent's branch. Images are shown as their alt text; links do not
-// navigate, since a click would take the app itself off the review.
+// the agent's branch. Images are shown as their alt text. A link never
+// navigates the app, since that would take it off the review: the view
+// hands a web or mail link to the system browser, and leaves every other
+// kind where it is (links.ts).
 //
 // Free of the DOM so it is tested on its own.
 

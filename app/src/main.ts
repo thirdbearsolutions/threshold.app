@@ -3,7 +3,7 @@
 // repo's working tree, staged or revision diff directly. No framework.
 
 import type { BundlePayload, Pairing, PhoneStatus, UiPlace, Update, Chapter, ChapterState, Decision, DiffFile, DiffSize, HunkRef, LineAnchor, Mark, NotificationTarget, Pin, Place, ReviewSummary, DiffFacts, SessionEvent, Verdict } from "./api";
-import { activeReview, chapterStates, decide, hasSession, loadPlace, savePlace, initialRepo, initialRevision, lineAnchors, listDecisions, listReviews, fileText, loadBundle, loadDiff, markChapter, nativeNotifications, notify, openReview, phonePairing, phoneRevoke, phoneStatus, pickRepoFolder, postNote, reviewRepo, reviewSizes, sessionEvents, setArchived, fileImage, updateReady, restartForUpdate, skillStatus, installSkill, revealSkill, startSample, isSample, type SkillStatus } from "./api";
+import { activeReview, chapterStates, decide, hasSession, loadPlace, savePlace, initialRepo, initialRevision, lineAnchors, listDecisions, listReviews, fileText, loadBundle, loadDiff, markChapter, nativeNotifications, notify, openReview, phonePairing, phoneRevoke, phoneStatus, pickRepoFolder, postNote, reviewRepo, reviewSizes, sessionEvents, setArchived, fileImage, updateReady, restartForUpdate, skillStatus, installSkill, revealSkill, startSample, isSample, openExternal, type SkillStatus } from "./api";
 import { listen } from "@tauri-apps/api/event";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { gapsAround, layout, open as openGap, sizeOf, spanOf, STEP, type Gap, type Opened } from "./context";
@@ -14,6 +14,7 @@ import { fileRun, pathOf, runsOf, type FileRun, type HunkEntry } from "./outline
 import { ScrollMemory } from "./scroll";
 import { changesOf, isMarkdown, renderMarkdown, resolveRepoPath } from "./markdown";
 import { foldUnchanged } from "./mdfold";
+import { activates, linkAction, linkTitle } from "./links";
 import { formatTime, h } from "./util";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { initTheme, isDark } from "./theme";
@@ -1273,8 +1274,6 @@ function renderMarkdownRun(run: FileRun): HTMLElement {
     class: "md-doc",
     onClick: (e) => {
       const target = e.target as HTMLElement;
-      // A link would navigate the app itself away from the review.
-      if (target.closest("a")) e.preventDefault();
       const noteBtn = target.closest<HTMLElement>(".md-note-btn");
       if (noteBtn) {
         const line = Number(noteBtn.dataset.line);
@@ -1286,7 +1285,13 @@ function renderMarkdownRun(run: FileRun): HTMLElement {
   // markdown-it with HTML disabled: every tag here is one it wrote.
   const tpl = document.createElement("template");
   tpl.innerHTML = html;
-  for (const a of tpl.content.querySelectorAll("a")) a.title = a.getAttribute("href") ?? "";
+  // Links are followed by the handler on the document (onLinkEvent): a
+  // web or mail link opens in the browser, anything else stays put.
+  for (const a of tpl.content.querySelectorAll("a")) {
+    const href = a.getAttribute("href");
+    a.title = linkTitle(href);
+    if (linkAction(href).kind === "open") a.classList.add("ext");
+  }
   // Images the document keeps in the repo, from the review's commit.
   for (const span of tpl.content.querySelectorAll<HTMLElement>("[data-local-src]")) {
     const at = resolveRepoPath(run.path, span.dataset.localSrc!);
@@ -2880,6 +2885,24 @@ document.addEventListener(
 
 // Chapter navigation from the keyboard: a review is a sequential read,
 // and reaching for the mouse between every chapter is friction.
+/** Every link in the app, however it is activated: a click, a click
+ *  with a key held, Enter (which arrives as a click) or a middle click.
+ *  None of them may navigate the window, since that would replace
+ *  Threshold itself with the link's page. A web or mail link goes to the
+ *  system browser instead. The native side refuses the navigation too
+ *  (src-tauri/src/links.rs), for whatever gets past this. */
+function onLinkEvent(e: MouseEvent): void {
+  const a = e.target instanceof Element ? e.target.closest("a[href]") : null;
+  if (!a) return;
+  e.preventDefault();
+  if (!activates(e)) return;
+  const act = linkAction(a.getAttribute("href"));
+  if (act.kind !== "open") return;
+  void openExternal(act.url).catch((err) => { state.error = String(err); render(); });
+}
+document.addEventListener("click", onLinkEvent);
+document.addEventListener("auxclick", onLinkEvent);
+
 window.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && state.openThread != null) {
     e.preventDefault();
