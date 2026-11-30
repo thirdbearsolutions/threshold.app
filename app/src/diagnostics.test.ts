@@ -48,6 +48,9 @@ test("a skipped-note finding is retired once each note it names is answered", ()
     skipped,
   ];
   assert.equal(isRetired(events, skipped), false);
+  // Another revision without a reply does not answer it.
+  events.push(ev(19.5, { kind: "revised" }));
+  assert.equal(isRetired(events, skipped), false);
   // Claude answers the thread's root rather than the note itself: still an answer.
   events.push(ev(20, { kind: "reply", in_reply_to: 14 }));
   assert.equal(isRetired(events, skipped), true);

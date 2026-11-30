@@ -1985,6 +1985,11 @@ mod tests {
             _ => None,
         }).last();
         assert_eq!(last, Some(vec![format!("seq {}: and this?", second.seq)]));
+        // Checked again with nothing new: no repeat, before or after a revision.
+        let count = || codes(&p).iter().filter(|c| *c == "note_skipped").count();
+        let n = count();
+        threshold_core::diagnose(&p, rev.clone(), "note_skipped", "m".into(), vec![format!("seq {}: and this?", second.seq)]).unwrap();
+        assert_eq!(count(), n);
         let asked = second;
 
         // Answered, there is nothing more to say about it.

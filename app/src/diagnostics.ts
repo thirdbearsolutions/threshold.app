@@ -13,7 +13,8 @@ import type { SessionEvent } from "./api";
  *  history, and showing it as current tells the reviewer a fixed bundle
  *  is still broken. */
 export function isRetired(events: SessionEvent[], d: SessionEvent): boolean {
-  if (d.code === "note_skipped" && skippedNotesAnswered(events, d)) return true;
+  // About notes, not code: only an answer retires it, never a revision.
+  if (d.code === "note_skipped") return skippedNotesAnswered(events, d);
   const bundleFinding = (d.code ?? "").startsWith("bundle_");
   return events.some(
     (e) => e.seq > d.seq && e.from === "agent" && (e.kind === "revised" || (bundleFinding && e.kind === "bundle")),

@@ -498,14 +498,28 @@ pub fn diagnose(
         .map(|e| e.seq)
         .max()
         .unwrap_or(0);
-    // A skipped-note finding names its notes, and a different note
-    // skipped later is news even at the same revision.
-    let names_notes = code == "note_skipped";
-    let already = events.iter().any(|e| {
-        e.seq > since
-            && e.revision == revision
-            && matches!(&e.body, Body::Diagnostic { code: c, detail: d, .. } if c == code && (!names_notes || *d == detail))
-    });
+    // A skipped-note finding is about notes, not about the code or the
+    // narrative, so a revision does not make it stale: it is news only if
+    // it names a note no earlier finding has named.
+    if code == "note_skipped" {
+        let named: std::collections::HashSet<&String> = events
+            .iter()
+            .filter_map(|e| match &e.body {
+                Body::Diagnostic { code: c, detail: d, .. } if c == code => Some(d),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        if detail.iter().all(|d| named.contains(d)) {
+            return Ok(None);
+        }
+    }
+    let already = code != "note_skipped"
+        && events.iter().any(|e| {
+            e.seq > since
+                && e.revision == revision
+                && matches!(&e.body, Body::Diagnostic { code: c, .. } if c == code)
+        });
     if already {
         return Ok(None);
     }

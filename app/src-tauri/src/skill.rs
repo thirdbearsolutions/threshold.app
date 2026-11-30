@@ -352,6 +352,19 @@ mod tests {
         assert_eq!(run("--force").0, Some(0));
         assert!(dest.symlink_metadata().unwrap().file_type().is_symlink(), "a link is never replaced");
 
+        // A copy this script installed from a commit that is gone (amended,
+        // squashed) is still known to be unedited, by the record it wrote.
+        std::fs::remove_file(&dest).unwrap();
+        assert_eq!(run("").0, Some(0));
+        std::fs::write(dest.join("SKILL.md"), "from an amended commit").unwrap();
+        let blob = String::from_utf8(Command::new("git").args(["hash-object"]).arg(dest.join("SKILL.md")).output().unwrap().stdout).unwrap();
+        let marker = std::fs::read_to_string(dest.join(".threshold-installed")).unwrap();
+        let marker: String = marker.lines().map(|l| if l.starts_with("SKILL.md ") { format!("SKILL.md {}", blob.trim()) } else { l.to_string() }).collect::<Vec<_>>().join("\n");
+        std::fs::write(dest.join(".threshold-installed"), marker + "\n").unwrap();
+        assert!(run("--check").1.contains("an older version"));
+        std::fs::remove_dir_all(&dest).unwrap();
+        std::os::unix::fs::symlink(tmp.path(), &dest).unwrap();
+
         // An edited script on its own is still an edit, not an empty folder.
         std::fs::remove_file(&dest).unwrap();
         std::fs::create_dir_all(&dest).unwrap();
