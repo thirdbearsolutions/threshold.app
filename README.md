@@ -71,7 +71,9 @@ diff:
 - **Flags.** The agent marks the lines that matter as `attention` (the
   load-bearing line), `caution` (the risky one) or `context` (looks odd,
   is not). A flag whose quoted text no longer matches its line is
-  dropped rather than pointed at code the agent never looked at.
+  dropped rather than pointed at code the agent never looked at. Flags
+  follow their line through a revision when git can, and one the agent
+  sends again word for word is shown once.
 - **Notes and threads.** Comment on any line, on a chapter, or on the
   review as a whole. The agent replies in a thread, and notes made
   against older code say so rather than silently re-anchoring. A note

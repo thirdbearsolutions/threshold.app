@@ -163,7 +163,7 @@ Chapters may overlap when a hunk genuinely serves two purposes.
 
 A bundle is tied to its revision. **After a `revised` event, send a new
 one**, or the reviewer is reading a narrative about code that has
-changed.
+changed. Flags mostly carry over (see 1c).
 
 ### 1c. Mark the lines that actually matter
 
@@ -196,6 +196,17 @@ Three kinds, and no more:
 the reviewer asking, and unlike the other two it does not cry wolf. Use
 `caution` sparingly — flag five things as risky and none of them reads as
 risky.
+
+**Flags carry across revisions when git can follow the line.** After a
+`revised` event, Threshold carries each flag to where git's diff says its
+line went. A line that moved elsewhere or was rewritten can't be
+followed, and its flag shows as made on older code. So after a revision,
+flag again any line you still want marked, with the same words. A flag
+sent again word for word (same file, `line_content`, kind and text)
+shows once, so re-sending is harmless. Any other wording is a second
+flag beside the first, and so is the same words on two identical lines
+of one file: word those apart. A flag can't be withdrawn; if one is now
+wrong, say so in a reply to it.
 
 A flag is a pointer, not a question, so nothing is waiting on you after
 you write one. The reviewer can reply to it, and it becomes an ordinary

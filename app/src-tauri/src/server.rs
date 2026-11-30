@@ -414,7 +414,8 @@ fn threads_in(inbox: &std::path::Path) -> Threads {
         let project = r.repo.as_deref().and_then(|p| std::path::Path::new(p).file_name()).map(|n| n.to_string_lossy().into_owned());
         let events = threshold_core::read_session(&r.path);
         let spoken_by_human = events.iter().any(|e| e.from == threshold_core::Author::Human);
-        let flags = events.iter().filter(|e| matches!(&e.body, Body::Note { flag: Some(_), in_reply_to: None, .. })).count();
+        // Each flag once: one re-sent with every revision is still one flag.
+        let flags = threshold_core::flagged(&events).iter().filter(|e| matches!(&e.body, Body::Note { in_reply_to: None, .. })).count();
         if !spoken_by_human {
             let summary = events.iter().find_map(|e| match &e.body {
                 Body::Brief { summary, .. } => Some(summary.clone()),
