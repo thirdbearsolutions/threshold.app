@@ -6,15 +6,15 @@ What changed in Threshold, newest first, for anyone deciding whether to update.
 
 ### Added
 
-- You can now resolve a thread once it's settled. It folds to one line beside its code, and the review shows how many threads are still open, including next to Approve. Your agent can mark a thread resolved too; that appears as its claim until you agree. Replying in a resolved thread reopens it.
+- You can now resolve a thread once it's settled. It folds to one line beside its code, and the review shows how many threads are still open, including next to Approve. Your agent can mark a thread resolved too: it folds with a dashed "claude says resolved" label and still counts as open until you click Agree. Replying in a resolved thread reopens it.
 - Notes, replies, flags, the brief and chapter summaries now show their Markdown rendered: bold, lists, code blocks, tables and links, instead of asterisks and backticks. This applies to what you write as well as what the agent writes, on the desktop and the phone. Links open in your browser.
-- If your agent sends a new version of the change without replying to one of your comments, Threshold now puts a warning in the review's chat naming that comment. The agent sees it too. The warning greys out once the agent replies. This works even when the agent's instructions are out of date.
-- If you build Threshold from its source, installing it now also installs the agent's review instructions (the `threshold-review` skill) for Claude Code and keeps them up to date as you pull. `scripts/install.sh --check` tells you when your copy is old. A copy you edited yourself is left alone.
+- If your agent sends a new version of the change without replying to one of your comments, Threshold now puts a warning in the review's chat naming that comment. The agent sees it too. The warning greys out once the agent replies. Threshold makes this check itself, so it doesn't depend on how the agent was set up.
+- If you build Threshold from source, `scripts/install.sh` now also installs the agent's review instructions (the `threshold-review` skill) for Claude Code. After that, each `git pull` on main updates the installed instructions, unless you have edited them. `scripts/install.sh --check` says when the installed instructions are out of date.
 
 ### Fixed
 
-- Links in a rendered Markdown file now open in your browser instead of replacing the review inside Threshold's window. This holds for a click, a ⌘-click, a middle click and Enter. Links to a file in the repo or to a heading do nothing.
+- Links in a rendered Markdown file now open in your browser instead of replacing the review inside Threshold's window. This holds for a click, a ⌘-click, a middle click and Enter. A link to another file in the repo or to a heading has nowhere to go inside Threshold, so clicking it does nothing, on purpose.
 - A small edit to a paragraph in a Markdown file no longer looks like a whole new paragraph. The words that were added are highlighted and the words that were removed are struck through, in paragraphs, list items and table cells.
-- An edited row in a Markdown table now stays lined up with the rest of its table. Before, its cells slid one column to the right. The row is tinted, and a red rule shows where rows were removed.
+- An edited row in a Markdown table now stays lined up with the rest of its table. Before, its cells slid one column to the right. The row is tinted, and a red line shows where rows were removed.
 - When your agent pins the same remark to the same line after every revision, you now see it once instead of a growing stack. Copies you already replied to stay as their own threads.
-- Your agent no longer misses a comment you leave while it is busy with an earlier one: it now checks for new comments before writing anything. To get it, reinstall the agent's instructions as chapter 3 of the user guide describes, or run `scripts/install.sh` again if you build from source.
+- Your agent no longer misses a comment you leave while it is busy with an earlier one: it now checks for new comments every time, before it writes a reply or a revision. To get this, reinstall the agent's instructions as chapter 3 of the user guide describes. If you build from source, run `scripts/install.sh` once.
