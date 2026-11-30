@@ -2369,7 +2369,7 @@ function renderGettingStarted(): HTMLElement {
         ? h(
             "div",
             {},
-            h("p", { class: "gs-warn", text: "A different copy is already in ~/.claude/skills/threshold-review." }),
+            h("p", { class: "gs-warn", text: "A different copy is already in ~/.claude/skills/threshold-review, usually an older version." }),
             h("button", { class: "btn small", text: state.skillBusy ? "Replacing…" : "Replace it with this version", disabled: state.skillBusy, onClick: () => void install(true) }),
           )
         : h("button", { class: "btn small", text: state.skillBusy ? "Installing…" : "Install for Claude Code", disabled: state.skillBusy, onClick: () => void install(false) });
@@ -2390,7 +2390,7 @@ function renderGettingStarted(): HTMLElement {
           h("b", { text: "Give your agent the skill" }),
           h("span", { class: "gs-m", text: "Claude Code picks it up from ~/.claude/skills." }),
           skill,
-          h("span", { class: "gs-alt" }, "Another agent, or rather do it yourself? ", h("button", { class: "link", text: "Show the skill file", onClick: () => void revealSkill().catch((e) => { state.error = String(e); render(); }) })),
+          h("span", { class: "gs-alt" }, "Another agent, or rather do it yourself? ", h("button", { class: "link", text: "Show the skill files", onClick: () => void revealSkill().catch((e) => { state.error = String(e); render(); }) })),
         ),
         h("li", {}, h("b", { text: "Ask for a review" }), h("span", { class: "gs-m", text: "Say “review this in Threshold” after a change, or ask it to walk you through a colleague's PR." })),
         h("li", {}, h("b", { text: "Leave Threshold open" }), h("span", { class: "gs-m", text: "Reviews show up in the list on the left, with a notification." })),

@@ -196,7 +196,7 @@ mod tests {
             let log = tmp.path().join("reviews/r.jsonl");
             let l = log.to_str().unwrap();
             assert!(run(&["append", l, r#"{"kind":"brief","title":"T"}"#]).status.success());
-            assert!(run(&["append", l, "{}"]).status.success());
+            assert!(run(&["append", l, "{\"kind\":\"note\",\"text\":\"ok\"}  \r"]).status.success(), "trailing space and CR are trimmed");
             let got = lines(&log);
             assert_eq!(got[0]["seq"], 1);
             assert_eq!(got[0]["from"], "agent");
@@ -266,10 +266,36 @@ mod tests {
             let tmp = tempfile::tempdir().unwrap();
             let log = tmp.path().join("r.jsonl");
             let l = log.to_str().unwrap();
-            for bad in ["not json", "{\"a\":1,\n\"b\":2}", r#"{"seq":9,"kind":"note"}"#, r#"{"from":"human"}"#] {
+            for bad in [
+                "not json",
+                "{\"a\":1,\n\"b\":2}",
+                r#"{"seq":9,"kind":"note"}"#,
+                r#"{"from":"human","kind":"note"}"#,
+                "{}",
+                "{kind: note, text: oops}",
+                r#"{"kind":"note",}"#,
+            ] {
                 assert_eq!(run(&["append", l, bad]).status.code(), Some(2), "{bad}");
             }
             assert!(!log.exists());
+            assert_eq!(run(&["wait", l, "abc"]).status.code(), Some(1), "no log yet");
+            run(&["append", l, r#"{"kind":"brief"}"#]);
+            assert_eq!(run(&["wait", l, "abc"]).status.code(), Some(2), "a limit that is not a number");
+        }
+
+        #[test]
+        fn append_never_writes_onto_the_end_of_an_unfinished_line() {
+            let tmp = tempfile::tempdir().unwrap();
+            let log = tmp.path().join("r.jsonl");
+            let l = log.to_str().unwrap();
+            run(&["append", l, r#"{"kind":"brief"}"#]);
+            {
+                use std::io::Write;
+                let mut f = std::fs::OpenOptions::new().append(true).open(&log).unwrap();
+                write!(f, r#"{{"seq":2,"from":"human","kind":"note","text":"half"#).unwrap();
+            }
+            assert_eq!(run(&["append", l, r#"{"kind":"note","text":"x"}"#]).status.code(), Some(4));
+            assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 2);
         }
     }
 }

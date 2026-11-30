@@ -60,8 +60,8 @@ reviewer however the branch moves afterwards.
 
 A review it cannot pin still opens, with a warning across the diff and a
 `review_unpinned` diagnostic in the log addressed to you. Fix it by
-committing and pushing a corrected `revision`, not by asking the human to
-read faster.
+committing and sending a `revised` event with a two-commit range, not by
+asking the human to read faster.
 
 ### 1. Write the brief and push it into the inbox
 
@@ -125,7 +125,11 @@ and the plain file view.
 ```
 
 Get the hunk headers from `git diff <rev>` — the `@@ …` lines, verbatim,
-paired with the file each belongs to.
+paired with the file each belongs to. Verbatim means the whole line,
+including any text git prints after the second `@@` (often the enclosing
+function, as in `@@ -6,3 +6,8 @@ def load(path):`). Threshold compares
+the whole string, and a header missing that text names a hunk that does
+not exist.
 
 **Binary files are welcome, and images are shown.** If a picture explains
 the change better than prose (a rendered diagram, a screenshot, a
@@ -209,7 +213,8 @@ sleep 6; ~/.claude/skills/threshold-review/threshold-log read ~/.threshold/revie
 A `pinned` line is the review settling onto its commits and needs
 nothing from you. A `diagnostic` does: fix it now, while the reviewer
 may not have started, rather than after they have read a narrative that
-leaves hunks out. Nothing at all means Threshold is not running.
+leaves hunks out. If `read` finds nothing new after a few seconds,
+Threshold is not running.
 
 Threshold's lines take `seq` numbers too, which is why `append` counts
 the lines in the file rather than assuming the next number is yours. If
@@ -250,9 +255,12 @@ each is its own thread.
 - **`kind: "note"`** — a question or an annotation. `file`, `line` and
   `line_content` are set when it is attached to a line; `line_content` is
   how you find the code, since line numbers shift once you revise.
-- **`kind: "verdict"`** — the review is over.
+- **`kind: "verdict"`** — the review is over. `verdict` is `approved` or
+  `rejected`, `reason` is what they said, and `digest` is the SHA-256 of
+  the diff they read.
 
-Answer a note by appending a reply, quoting its `seq`:
+The number before each line is its line number, which is also its `seq`:
+the value `in_reply_to` takes. Answer a note by appending a reply, quoting its `seq`:
 
 ```bash
 ~/.claude/skills/threshold-review/threshold-log append ~/.threshold/reviews/2026-09-10-143005-shop.jsonl '{"kind":"reply","in_reply_to":2,"text":"..."}'
@@ -295,7 +303,7 @@ whatever it now resolves to:
 git diff main...HEAD | shasum -a 256   # must equal the verdict's digest
 ```
 
-A mismatch means the code moved between the render they judged and now,
+(`sha256sum` on Linux.) A mismatch means the code moved between the render they judged and now,
 so the approval is not about what is in the tree. Re-push rather than
 proceed. A verdict with no `digest` at all came from a review that could
 not be pinned; treat it as covering only what the log says was reviewed.

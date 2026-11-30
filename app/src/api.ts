@@ -264,7 +264,7 @@ export const skillStatus = () => invoke<SkillStatus>("skill_status");
 /** Copy the skill into ~/.claude/skills. A different copy already there
  *  is only replaced when `replace` is set. */
 export const installSkill = (replace: boolean) => invoke<SkillStatus>("install_skill", { replace });
-/** Show the skill file in Finder. */
+/** Show the skill files in Finder. */
 export const revealSkill = () => invoke<void>("reveal_skill");
 /** Build the tour's sample review; returns its path in the inbox. */
 export const startSample = () => invoke<string>("start_sample");
