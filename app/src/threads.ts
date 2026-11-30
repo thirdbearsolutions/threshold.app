@@ -52,3 +52,49 @@ export function withoutRepeatedFlags(events: SessionEvent[]): SessionEvent[] {
   const hidden = repeatedFlags(events);
   return hidden.size ? events.filter((e) => !hidden.has(e.seq)) : events;
 }
+
+/** The note that opened the thread `e` belongs to. */
+export function rootOf(events: SessionEvent[], seq: number): number {
+  const bySeq = new Map(events.map((x) => [x.seq, x]));
+  let cur = seq;
+  for (let guard = 0; guard < 1000; guard++) {
+    const parent = bySeq.get(cur)?.in_reply_to;
+    // A parent always comes first; anything else is a malformed log.
+    if (parent == null || parent >= cur || !bySeq.has(parent)) break;
+    cur = parent;
+  }
+  return cur;
+}
+
+/** Who settled the thread rooted at `root`, if it is settled now.
+ *
+ *  A thread is settled by its latest `resolved` event, and only while
+ *  that is the last word in it: a note or reply written afterwards means
+ *  someone had more to say, and the thread is live again. The reviewer
+ *  resolving a thread accepts the answer. Claude resolving one is its
+ *  claim to have dealt with it, which is shown differently. */
+export function resolutionOf(events: SessionEvent[], root: number): "human" | "agent" | null {
+  const members = threadOf(events, root);
+  if (!members.length) return null;
+  const lastSaid = Math.max(...members.map((e) => e.seq));
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i];
+    if (e.kind !== "resolved" || e.thread == null || rootOf(events, e.thread) !== root) continue;
+    return e.seq > lastSaid && (e.from === "human" || e.from === "agent") ? e.from : null;
+  }
+  return null;
+}
+
+/** A thread is a conversation once someone has spoken in it. A flag
+ *  nobody has answered is a pointer into the code, and is not one. */
+export function isConversation(events: SessionEvent[], root: SessionEvent): boolean {
+  return !root.flag || threadOf(events, root.seq).length > 1;
+}
+
+/** The notes that opened a conversation nobody has settled, in order:
+ *  what is still open on the review. */
+export function openThreads(events: SessionEvent[]): SessionEvent[] {
+  return withoutRepeatedFlags(events).filter(
+    (e) => e.kind === "note" && e.in_reply_to == null && isConversation(events, e) && resolutionOf(events, e.seq) === null,
+  );
+}

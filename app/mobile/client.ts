@@ -113,6 +113,9 @@ export const note = (name: string, text: string, at: NoteAt = {}) =>
   call<SessionEvent[]>("POST", `/api/reviews/${enc(name)}/notes`, { text, ...at });
 export const mark = (name: string, chapter: string, m: Mark) =>
   call<SessionEvent[]>("POST", `/api/reviews/${enc(name)}/marks`, { chapter, mark: m });
+/** Settle a thread: the answer is accepted. */
+export const resolve = (name: string, thread: number) =>
+  call<SessionEvent[]>("POST", `/api/reviews/${enc(name)}/resolved`, { thread });
 export const reject = (name: string, reason: string, digest: string) =>
   call<SessionEvent[]>("POST", `/api/reviews/${enc(name)}/verdict`, { verdict: "rejected", reason, digest });
 export const approve = (name: string, note: string | null, digest: string) =>
@@ -224,6 +227,8 @@ export interface ThreadCard {
   code: string | null;
   chapter: string | null;
   flag: "attention" | "caution" | "context" | null;
+  /** Who settled the thread, while nobody has said more since. */
+  resolved: "human" | "agent" | null;
   messages: Message[];
 }
 export interface FreshReview { review: string; title: string; project: string | null; summary: string; flags: number; at_ms: number }
