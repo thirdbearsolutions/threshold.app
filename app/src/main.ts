@@ -8,6 +8,7 @@ import { listen } from "@tauri-apps/api/event";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { gapsAround, layout, open as openGap, sizeOf, spanOf, STEP, type Gap, type Opened } from "./context";
 import { DraftMemory } from "./drafts";
+import { withoutRepeatedFlags } from "./threads";
 import { arrange, projectName, projectsIn, type InboxView } from "./inbox";
 import { fileRun, pathOf, runsOf, type FileRun, type HunkEntry } from "./outline";
 import { ScrollMemory } from "./scroll";
@@ -180,7 +181,7 @@ async function loadFor(path: string, keepPlace = false): Promise<void> {
 
 async function refreshEvents(): Promise<void> {
   if (!state.session) return;
-  state.events = await sessionEvents();
+  state.events = withoutRepeatedFlags(await sessionEvents());
   await refreshChapterStates();
   render();
 }
@@ -371,7 +372,7 @@ function stepChapter(delta: number): void {
 }
 
 async function setMark(chapter: string, mark: Mark, advance = false): Promise<void> {
-  state.events = await markChapter(chapter, mark);
+  state.events = withoutRepeatedFlags(await markChapter(chapter, mark));
   await refreshChapterStates();
   // Reading and signing off is a sequence, so marking a chapter read
   // carries you to the next one. Flagging a concern does not — you are
@@ -392,7 +393,7 @@ async function send(
     return false;
   }
   try {
-    state.events = await postNote(text, at.file ?? null, at.line ?? null, at.content ?? null, at.chapter ?? null, at.parent ?? null);
+    state.events = withoutRepeatedFlags(await postNote(text, at.file ?? null, at.line ?? null, at.content ?? null, at.chapter ?? null, at.parent ?? null));
     await refreshChapterStates();
   } catch (e) {
     // Put it back: a failed send must not cost the reviewer what they wrote.
@@ -576,7 +577,7 @@ async function selectReview(r: ReviewSummary): Promise<void> {
   // column on screen. Entering a review is going a level down, so the
   // list steps out of the way; the header button brings it back.
   state.showInbox = false;
-  state.events = await openReview(r.path);
+  state.events = withoutRepeatedFlags(await openReview(r.path));
   state.session = true;
   state.decided = null;
   state.revision = r.revision ?? [...state.events].reverse().find((e) => e.revision)?.revision ?? "";
@@ -2784,7 +2785,7 @@ async function init(): Promise<void> {
   const [argRepo, revision, session] = await Promise.all([initialRepo(), initialRevision(), hasSession()]);
   state.session = session;
   if (session) {
-    state.events = await sessionEvents();
+    state.events = withoutRepeatedFlags(await sessionEvents());
     // A review launched with --session is as open as one picked from the
     // list; without this it had no title in the header and no way back.
     state.activeReview = await activeReview();

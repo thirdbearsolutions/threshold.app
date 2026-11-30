@@ -14,7 +14,7 @@ import { spanOf } from "../src/context";
 import { h } from "../src/util";
 import { changesOf, isMarkdown, renderMarkdown, resolveRepoPath } from "../src/markdown";
 import { foldUnchanged } from "../src/mdfold";
-import { threadOf } from "../src/threads";
+import { threadOf, withoutRepeatedFlags } from "../src/threads";
 import { currentDiagnostics } from "../src/diagnostics";
 
 type Loaded<T> = T | "loading" | { error: string };
@@ -247,7 +247,7 @@ async function openReview(name: string, opts: OpenAt = {}): Promise<void> {
     render();
   }
   try {
-    const events = await api.events(name);
+    const events = withoutRepeatedFlags(await api.events(name));
     const [diff, bundle, chapters, anchors] = await Promise.all([
       api.diff(name).catch((e) => (isApiError(e) && !e.unreachable ? e.message : Promise.reject(e))),
       api.bundle(name),
@@ -361,14 +361,14 @@ async function submitSheet(text: string): Promise<void> {
   try {
     if (s.kind === "reject") {
       if (!r.diff) throw new Error("The diff has not loaded, so there is nothing to reject yet.");
-      r.events = await api.reject(r.name, text, r.diff.digest);
+      r.events = withoutRepeatedFlags(await api.reject(r.name, text, r.diff.digest));
     } else if (s.kind === "approve") {
       if (!r.diff) throw new Error("The diff has not loaded, so there is nothing to approve yet.");
-      r.events = await api.approve(r.name, text || null, r.diff.digest);
+      r.events = withoutRepeatedFlags(await api.approve(r.name, text || null, r.diff.digest));
     } else if (s.kind === "thread") {
-      r.events = await api.note(r.name, text, { in_reply_to: s.root });
+      r.events = withoutRepeatedFlags(await api.note(r.name, text, { in_reply_to: s.root }));
     } else {
-      r.events = await api.note(r.name, text, s.at);
+      r.events = withoutRepeatedFlags(await api.note(r.name, text, s.at));
     }
     forgetDraft(draft);
     // A message stays open as the conversation it is now part of, so
@@ -404,7 +404,7 @@ async function setMark(chapter: string, m: Mark): Promise<void> {
   if (!r) return;
   navigator.vibrate?.(15);
   try {
-    r.events = await api.mark(r.name, chapter, m);
+    r.events = withoutRepeatedFlags(await api.mark(r.name, chapter, m));
     r.chapters = await api.chapters(r.name);
   } catch (e) { handle(e); }
   render();

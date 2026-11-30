@@ -107,6 +107,7 @@ cp skills/threshold-review/SKILL.md skills/threshold-review/threshold-log ~/.cla
       <tr><td><span class="flagchip context">context</span></td><td>Looks odd, isn't. Saves you a question.</td></tr>
     </table>
     <p>Each flag quotes the line it's about. If the quote doesn't match the line it lands on, Threshold drops the flag. Code the agent never looked at doesn't get a confident pointer.</p>
+    <p>A flag stays on its line through later revisions while the quoted line is still there. If the agent sends the same flag again after a revision, you see it once.</p>
 
     <h3>Markdown and images</h3>
     <p>A changed Markdown file is rendered, with the changed blocks marked and its relative images shown inline. A design doc and its figures read together. Changed images are shown before and after, side by side.</p>

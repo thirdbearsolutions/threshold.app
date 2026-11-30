@@ -338,12 +338,60 @@ pub fn chapter_state(events: &[Event], chapter: &str) -> ChapterState {
     }
 }
 
-/// Every line Claude flagged, in log order.
+/// Every line Claude flagged, in log order, each flag once.
+///
+/// Flags carry across revisions while their line is still there, so a
+/// flag the agent sends again word for word after a `revised` event is
+/// not counted again. See [`repeated_flags`].
 pub fn flagged(events: &[Event]) -> Vec<&Event> {
+    let repeated = repeated_flags(events);
     events
         .iter()
-        .filter(|e| matches!(&e.body, Body::Note { flag: Some(_), .. }))
+        .filter(|e| matches!(&e.body, Body::Note { flag: Some(_), .. }) && !repeated.contains(&e.seq))
         .collect()
+}
+
+/// Seqs of Claude's flags that repeat another flag word for word: same
+/// file, line text, kind and words. A copy someone has answered is a
+/// conversation and always stays. Of the copies nobody has answered, the
+/// newest stays, unless an answered copy is already showing. The UI hides
+/// the same ones (`threads.ts`, `repeatedFlags`).
+pub fn repeated_flags(events: &[Event]) -> std::collections::HashSet<u64> {
+    type Key<'a> = (Option<&'a str>, Option<&'a str>, Flag, &'a str);
+    let mut groups: Vec<(Key, Vec<u64>)> = Vec::new();
+    for e in events {
+        if e.from != Author::Agent {
+            continue;
+        }
+        let Body::Note { flag: Some(flag), in_reply_to: None, file, line_content, text, .. } = &e.body else { continue };
+        let key = (file.as_deref(), line_content.as_deref(), *flag, text.as_str());
+        match groups.iter_mut().find(|(k, _)| *k == key) {
+            Some((_, seqs)) => seqs.push(e.seq),
+            None => groups.push((key, vec![e.seq])),
+        }
+    }
+    let answered = |root: u64| {
+        let mut ids = std::collections::HashSet::from([root]);
+        let mut any = false;
+        for e in events {
+            let parent = match &e.body {
+                Body::Note { in_reply_to: Some(p), .. } | Body::Reply { in_reply_to: Some(p), .. } => *p,
+                _ => continue,
+            };
+            if ids.contains(&parent) {
+                ids.insert(e.seq);
+                any = true;
+            }
+        }
+        any
+    };
+    let mut hidden = std::collections::HashSet::new();
+    for (_, seqs) in groups.iter().filter(|(_, s)| s.len() > 1) {
+        let bare: Vec<u64> = seqs.iter().copied().filter(|s| !answered(*s)).collect();
+        let keep = if bare.len() == seqs.len() { bare.last().copied() } else { None };
+        hidden.extend(bare.into_iter().filter(|s| Some(*s) != keep));
+    }
+    hidden
 }
 
 /// Count flags whose threads sit in `files`, for a chapter's tally.
@@ -1031,4 +1079,35 @@ mod tests {
         assert_eq!(thread(&read(&p), root.seq).len(), 2);
     }
 
+
+    #[test]
+    fn a_flag_re_sent_with_each_revision_is_counted_once() {
+        let flag = |seq: u64, line: u32, text: &str| Event {
+            seq,
+            at_ms: seq,
+            from: Author::Agent,
+            revision: None,
+            body: Body::Note {
+                text: text.into(),
+                file: Some("pay.py".into()),
+                line: Some(line),
+                line_content: Some("return normalize_amount(amount), currency".into()),
+                chapter: None,
+                in_reply_to: None,
+                flag: Some(Flag::Attention),
+            },
+        };
+        let mut events = vec![flag(3, 40, "look here"), flag(14, 44, "look here"), flag(23, 47, "look here"), flag(24, 47, "and this")];
+        assert_eq!(flagged(&events).iter().map(|e| e.seq).collect::<Vec<_>>(), vec![23, 24]);
+
+        // Once the first copy is answered it is the one that stays.
+        events.push(Event {
+            seq: 25,
+            at_ms: 25,
+            from: Author::Human,
+            revision: None,
+            body: Body::Note { text: "why?".into(), file: None, line: None, line_content: None, chapter: None, in_reply_to: Some(3), flag: None },
+        });
+        assert_eq!(flagged(&events).iter().map(|e| e.seq).collect::<Vec<_>>(), vec![3, 24]);
+    }
 }

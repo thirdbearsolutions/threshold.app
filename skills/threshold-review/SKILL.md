@@ -163,7 +163,7 @@ Chapters may overlap when a hunk genuinely serves two purposes.
 
 A bundle is tied to its revision. **After a `revised` event, send a new
 one**, or the reviewer is reading a narrative about code that has
-changed.
+changed. Flags are different: they carry over (see 1c).
 
 ### 1c. Mark the lines that actually matter
 
@@ -196,6 +196,12 @@ Three kinds, and no more:
 the reviewer asking, and unlike the other two it does not cry wolf. Use
 `caution` sparingly — flag five things as risky and none of them reads as
 risky.
+
+**Flags carry across revisions.** A flag stays on its line for as long
+as `line_content` still matches, so after a `revised` event send only the
+flags that are new or whose words changed. Threshold shows a flag sent
+again word for word (same file, `line_content`, kind and text) once, not
+once per revision.
 
 A flag is a pointer, not a question, so nothing is waiting on you after
 you write one. The reviewer can reply to it, and it becomes an ordinary
