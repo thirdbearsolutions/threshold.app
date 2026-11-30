@@ -133,9 +133,45 @@ pub fn encrypt(plaintext: &[u8], ua_public: &[u8], auth_secret: &[u8]) -> Result
     encrypt_with(plaintext, ua_public, auth_secret, &secret, &salt)
 }
 
-/// The start of `text` on one line, cut at a word near `max` characters.
+/// `text` without the Markdown around its words, for a notification:
+/// a lock screen shows what it is given, asterisks and backticks
+/// included. Not a parser. It drops emphasis and code marks, the marks
+/// that open a heading, quote or list item, and a link's address.
+fn plain(text: &str) -> String {
+    let mut out = String::new();
+    for line in text.lines() {
+        let t = line.trim_start();
+        // A fence line says nothing itself; the code inside it stays.
+        if t.starts_with("```") || t.starts_with("~~~") {
+            continue;
+        }
+        let t = t.trim_start_matches('#').trim_start_matches('>').trim_start();
+        let t = ["- ", "* ", "+ "].iter().find_map(|m| t.strip_prefix(m)).unwrap_or(t);
+        let mut chars = t.chars().peekable();
+        while let Some(c) = chars.next() {
+            match c {
+                '*' | '`' => {}
+                // [words](address) keeps its words.
+                ']' if chars.peek() == Some(&'(') => {
+                    for d in chars.by_ref() {
+                        if d == ')' {
+                            break;
+                        }
+                    }
+                }
+                '[' if t.contains("](") => {}
+                c => out.push(c),
+            }
+        }
+        out.push(' ');
+    }
+    out
+}
+
+/// The start of `text` on one line, as plain words, cut at a word near
+/// `max` characters.
 pub fn excerpt(text: &str, max: usize) -> String {
-    let flat: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let flat: String = plain(text).split_whitespace().collect::<Vec<_>>().join(" ");
     if flat.chars().count() <= max {
         return flat;
     }
@@ -378,6 +414,16 @@ impl Announced {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_notification_quotes_the_words_not_the_markdown() {
+        let text = "**Once per book card, yes.** Two things keep it cheap:\n\n1. A page shows twenty cards.\n- `storage.exists` is cached, see [the docs](https://example.com/x#y).\n\n```py\nx = a[0]\n```\n> quoted\n## Heading";
+        assert_eq!(
+            super::excerpt(text, 400),
+            "Once per book card, yes. Two things keep it cheap: 1. A page shows twenty cards. storage.exists is cached, see the docs. x = a[0] quoted Heading"
+        );
+        assert_eq!(super::excerpt("plain words, as before", 140), "plain words, as before");
+    }
+
     use super::*;
     use p256::ecdsa::{signature::Verifier, VerifyingKey};
     use std::time::Duration;

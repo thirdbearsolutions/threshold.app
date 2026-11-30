@@ -98,8 +98,8 @@ wrap lines or draw lists by hand.
   them, Markdown reads `__init__` as bold and `a*b*c` as italics.
 - Each of the `implications` is one line: emphasis, code and links
   render in it, a list or a code block does not.
-- Raw HTML is shown as text. A `title` and a `revised` event's `note`
-  are plain text.
+- Raw HTML is shown as text, and a task list (`- [ ]`) as plain
+  bullets. A `title` and a `revised` event's `note` are plain text.
 - Where a message is shown clipped (a list of threads, a notification)
   only its words are shown, so open with a sentence rather than a
   heading or a code block.
@@ -175,8 +175,8 @@ binaries are listed but not shown.
 **Links in a Markdown file open in the reviewer's browser.** A committed
 write-up is the place for the preview URL, the pull request and the
 ticket. A full `https://` or `mailto:` link opens when clicked, and so
-does a bare URL that starts with its scheme (`www.example.com` alone
-is not a link, and neither is `main.rs`). A relative link (`../src/foo.ts`) or an
+does a bare URL that starts with its scheme or with `www.` (a bare
+`example.com/docs` is not a link, and neither is `main.rs`). A relative link (`../src/foo.ts`) or an
 anchor (`#usage`) is fine to keep, since it works wherever else the
 file is read, but it does nothing in Threshold: when the reviewer needs
 to find a file, say its path in words too. The same goes for links in

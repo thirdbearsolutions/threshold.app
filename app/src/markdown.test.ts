@@ -218,10 +218,14 @@ test("a clipped preview keeps punctuation against the word before it", () => {
   assert.equal(proseText("**Irreversible**: see [the doc](https://example.com). (Not *this*.)"), "Irreversible: see the doc. (Not this.)");
 });
 
-test("a file name is not a web link; an address with its scheme is", () => {
-  const html = renderProse("see main.rs, run.sh, README.md and www.example.org, or https://example.com/a and <mailto:a@example.com>");
-  assert.equal((html.match(/<a /g) ?? []).length, 2);
+test("a file name is not a web link; an address that says it is one is", () => {
+  const html = renderProse("see main.rs, run.sh, README.md, docs.example.com/setup, or https://example.com/a, www.example.org/b, <mailto:a@example.com> and someone@example.com");
+  assert.equal((html.match(/<a /g) ?? []).length, 4);
   assert.match(html, /href="https:\/\/example\.com\/a"/);
+  assert.match(html, /href="http:\/\/www\.example\.org\/b"/);
   assert.match(html, /href="mailto:a@example\.com"/);
+  assert.match(html, /href="mailto:someone@example\.com"/);
+  // The same in a Markdown file.
   assert.doesNotMatch(renderMarkdown("Edit main.rs and README.md.", none), /<a /);
+  assert.match(renderMarkdown("See www.example.com/docs.", none), /<a href="http:\/\/www\.example\.com\/docs">/);
 });

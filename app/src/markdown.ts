@@ -138,10 +138,23 @@ function addClass(t: Token, cls: string): void {
 
 function createRenderer(): MarkdownIt {
   const md = new MarkdownIt({ html: false, linkify: true, typographer: false });
-  // Only an address written with its scheme becomes a link. Guessing
-  // from a bare name turns `main.rs`, `run.sh` and `README.md` into web
+  // A bare address becomes a link only when it says it is one: it has
+  // its scheme, or starts with `www.`, as on GitHub. Guessing from any
+  // dotted name turns `main.rs`, `run.sh` and `README.md` into web
   // links, since each ends in some country's domain.
-  md.linkify.set({ fuzzyLink: false });
+  md.core.ruler.after("linkify", "no_guessed_links", (state) => {
+    for (const block of state.tokens) {
+      const kids = block.children;
+      if (block.type !== "inline" || !kids) continue;
+      for (let i = kids.length - 3; i >= 0; i--) {
+        const [open, text, close] = [kids[i], kids[i + 1], kids[i + 2]];
+        if (open.type !== "link_open" || open.markup !== "linkify" || text.type !== "text" || close.type !== "link_close") continue;
+        const href = open.attrGet("href") ?? "";
+        if (/^(https?:\/\/|mailto:|www\.)/i.test(text.content) || /^mailto:/i.test(href)) continue;
+        kids.splice(i, 3, text);
+      }
+    }
+  });
   md.renderer.rules.image = (tokens, idx) => {
     const t = tokens[idx];
     const src = t.attrGet("src") ?? "";
