@@ -9,7 +9,7 @@ What changed in Threshold, newest first, for anyone deciding whether to update.
 - You can now resolve a thread. It folds to one line beside its code, and the review shows how many threads are still open, including next to Approve. Your agent can mark a thread resolved too: it folds with a dashed "claude says resolved" label and still counts as open until you click Agree. Replying reopens a resolved thread.
 - Notes, replies, flags, the brief and chapter summaries now show their Markdown rendered: bold, lists, code blocks, tables and links, instead of asterisks and backticks. This applies to what you write as well as what the agent writes, on the desktop and the phone. Links open in your browser.
 - If your agent sends a new version of the change without replying to one of your comments, Threshold now puts a warning in the review's chat naming that comment. The agent sees it too. The warning greys out once the agent replies. Threshold makes this check itself, so it doesn't depend on how the agent was set up.
-- If you build Threshold from source, `scripts/install.sh` now also installs the agent's review instructions (the `threshold-review` skill) for Claude Code. After that, each `git pull` on main updates the installed instructions, unless you have edited them. `scripts/install.sh --check` says when the installed instructions are out of date.
+- If you build Threshold from source, `scripts/install.sh` now also installs the agent's review instructions (the `threshold-review` skill) for Claude Code. If you have also run `scripts/install-hooks.sh`, each `git pull` on main then updates the installed instructions, unless you have edited them. `scripts/install.sh --check` says when the installed instructions are out of date.
 
 ### Fixed
 
