@@ -1083,7 +1083,7 @@ async function resolveThread(t: ThreadCard): Promise<void> {
   sending.add(key);
   render();
   try {
-    await api.resolve(t.review, t.root);
+    await api.resolve(t.review, t.root, lastOf(t)?.seq ?? t.root);
     state.open.delete(key);
     await loadThreads();
   } catch (e) { handle(e); }

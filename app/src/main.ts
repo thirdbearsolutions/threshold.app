@@ -404,7 +404,9 @@ function settledBy(root: number): "human" | "agent" | null {
  *  to the log like everything else, so the agent sees it too. */
 async function resolve(root: number): Promise<void> {
   try {
-    state.events = visibleEvents(await resolveThread(root));
+    // What is on screen is what is being accepted.
+    const seen = Math.max(root, ...threadOf(root).map((e) => e.seq));
+    state.events = visibleEvents(await resolveThread(root, seen));
     await refreshChapterStates();
   } catch (e) {
     state.error = String(e);
@@ -1099,13 +1101,16 @@ function renderInlineNote(note: SessionEvent, stale = false): HTMLElement {
   // Settled: one line, so the code it sat on is readable again. Opening
   // it shows the whole exchange, and saying more in it reopens it.
   const by = settledBy(note.seq);
-  if (by) {
+  // Claude's claim does not fold away an answer the reviewer has not
+  // read: the thread stays open on screen until they have seen it.
+  if (by === "human" || (by === "agent" && !unread)) {
     return h(
       "div",
-      { class: `inline-note settled by-${by}${unread ? " unread" : ""}`, role: "button", tabindex: "0", title: "Open this thread", onClick: open, onKeydown: keys },
+      { class: `inline-note settled by-${by}${stale ? " stale" : ""}${unread ? " unread" : ""}`, role: "button", tabindex: "0", title: stale ? "Written against a different version of this line. Open this thread." : "Open this thread", onClick: open, onKeydown: keys },
       settledMark(by),
+      stale ? h("span", { class: "who stale", text: "outdated" }) : "",
       h("span", { class: "settled-text", text: proseText(note.text ?? "") }),
-      h("span", { class: "settled-count", text: rest.length ? `${rest.length + 1} messages` : "" }),
+      unread ? h("span", { class: "settled-count" }, h("span", { class: "unread-dot" }), `${unread} new`) : h("span", { class: "settled-count", text: rest.length ? `${rest.length + 1} messages` : "" }),
     );
   }
   return h(
@@ -2082,7 +2087,7 @@ function renderToc(): HTMLElement | string {
       "div",
       { class: "toc-head" },
       h("span", { class: "toc-progress", text: `${read} of ${chapters.length} read` }),
-      openCount() ? h("button", { class: "toc-open", text: `${openCount()} open`, title: `${openCount()} thread${openCount() === 1 ? "" : "s"} you have not resolved. Opens the first.`, onClick: openFirstOpenThread }) : "",
+      openCount() ? h("button", { class: "toc-open-count", text: `${openCount()} open`, title: `${openCount()} thread${openCount() === 1 ? "" : "s"} you have not resolved. Opens the first.`, onClick: openFirstOpenThread }) : "",
       h("span", { class: "toc-keys", text: "[ ]" , title: "Step between chapters" }),
     ),
     h(
@@ -2113,7 +2118,7 @@ function renderToc(): HTMLElement | string {
               h("span", { text: `${ch.hunks.length} hunk${ch.hunks.length === 1 ? "" : "s"}` }),
               h("span", { class: "file-stat added", text: `+${runs.reduce((n, r) => n + r.added, 0)}` }),
               h("span", { class: "file-stat removed", text: `−${runs.reduce((n, r) => n + r.removed, 0)}` }),
-              st?.unanswered ? h("span", { class: "toc-open", text: `${st.unanswered} open` }) : "",
+              st?.unanswered ? h("span", { class: "toc-open", text: `${st.unanswered} unanswered`, title: "Notes on this chapter with no reply yet" }) : "",
               st?.caution ? h("span", { class: "toc-flag caution", text: `${flagGlyph("caution")}${st.caution}` }) : "",
               st?.attention ? h("span", { class: "toc-flag attention", text: `${flagGlyph("attention")}${st.attention}` }) : "",
             ),
@@ -2312,14 +2317,15 @@ function renderChannel(): HTMLElement {
     const kind = anchorKind(e);
     const by = settledBy(e.seq);
     // Settled: one line. It keeps its place in the channel, since moving
-    // it would move every row below it.
-    if (by) {
+    // it would move every row below it. Claude's claim does not fold
+    // away an answer the reviewer has not read.
+    if (by === "human" || (by === "agent" && !unread)) {
       return h(
         "button",
         { class: `chat-card settled by-${by}${unread ? " unread" : ""}`, "data-thread": String(e.seq), title: "Open this thread", onClick: () => openChatThread(e.seq) },
         settledMark(by),
         h("span", { class: "settled-text", text: proseText(e.text ?? "") }),
-        h("span", { class: "settled-count", text: kind === "global" ? "" : anchorLabel(e) }),
+        unread ? h("span", { class: "unread-badge", text: `${unread} new` }) : h("span", { class: "settled-count", text: kind === "global" ? "" : anchorLabel(e) }),
       );
     }
     return h(

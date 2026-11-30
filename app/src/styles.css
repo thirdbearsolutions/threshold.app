@@ -669,9 +669,12 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .settled-note { display: flex; gap: 8px; align-items: baseline; margin-top: 8px; padding: 7px 10px; border-radius: var(--r-md); font-size: var(--fs-sm); color: var(--muted); border: 1px solid var(--line-soft); }
 .settled-note.by-agent { border-style: dashed; border-color: var(--line); }
 .btn.resolve { color: var(--success); white-space: nowrap; }
-.toc-open { font-family: var(--mono); font-size: var(--fs-sm); color: var(--attention); margin: 0 8px 0 auto; white-space: nowrap; }
+.toc-open-count { font-family: var(--mono); font-size: var(--fs-sm); color: var(--attention); margin: 0 8px 0 auto; white-space: nowrap; }
 .toc-progress, .toc-keys { white-space: nowrap; }
-.toc-open:hover, .open-threads:hover { text-decoration: underline; }
+.toc-open-count:hover, .open-threads:hover { text-decoration: underline; }
+/* Something unread in a settled thread still shows as unread. */
+.inline-note.settled.unread, .chat-card.settled.unread { border-left-color: var(--agent); border-left-style: solid; }
+.inline-note.settled.stale { opacity: 0.75; }
 .open-threads { display: block; width: 100%; text-align: left; font-size: var(--fs-sm); color: var(--attention); padding: 0 0 6px; }
 
 .chat-pointers { margin: 0 0 8px; padding: 8px 10px; border-radius: var(--r-lg); border: 1px dashed var(--line); }

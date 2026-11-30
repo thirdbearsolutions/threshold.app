@@ -318,12 +318,15 @@ async fn mark(_: Bound, State(ctx): State<Ctx>, UrlPath(name): UrlPath<String>, 
 
 #[derive(Deserialize)]
 struct ResolveRequest {
+    /// The note that opened the thread.
     thread: u64,
+    /// The last message of it the phone had on screen.
+    seen: u64,
 }
 
 async fn resolve(_: Bound, State(ctx): State<Ctx>, UrlPath(name): UrlPath<String>, Json(req): Json<ResolveRequest>) -> ApiResult<Vec<Event>> {
     let path = review_path(&ctx, &name)?;
-    let events = blocking(move || crate::append_resolved(&path, revision_of(&path), req.thread).map_err(ApiError::BadRequest)).await?;
+    let events = blocking(move || crate::append_resolved(&path, revision_of(&path), req.thread, req.seen).map_err(ApiError::BadRequest)).await?;
     Ok(Json(events))
 }
 
@@ -915,11 +918,16 @@ mod tests {
         assert_eq!(fresh.len(), 1);
 
         // The phone settles the thread; a thread that is not there is refused.
-        let (status, _) = call(&w, "POST", "/api/reviews/r.jsonl/resolved", Some(serde_json::json!({ "thread": 999 })), true, Some(&w.machine)).await;
+        let (status, _) = call(&w, "POST", "/api/reviews/r.jsonl/resolved", Some(serde_json::json!({ "thread": 999, "seen": 999 })), true, Some(&w.machine)).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
-        let (status, _) = call(&w, "POST", "/api/reviews/r.jsonl/resolved", Some(serde_json::json!({ "thread": q.seq })), true, None).await;
+        // Nor one the phone has not read to the end of: Claude's reply came after what it saw.
+        let (status, body) = call(&w, "POST", "/api/reviews/r.jsonl/resolved", Some(serde_json::json!({ "thread": q.seq, "seen": q.seq })), true, Some(&w.machine)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(body["error"].as_str().unwrap().contains("More was said"));
+        let seen = q.seq + 1;
+        let (status, _) = call(&w, "POST", "/api/reviews/r.jsonl/resolved", Some(serde_json::json!({ "thread": q.seq, "seen": seen })), true, None).await;
         assert_eq!(status, StatusCode::CONFLICT, "a write that names no machine is refused");
-        let (status, _) = call(&w, "POST", "/api/reviews/r.jsonl/resolved", Some(serde_json::json!({ "thread": q.seq })), true, Some(&w.machine)).await;
+        let (status, _) = call(&w, "POST", "/api/reviews/r.jsonl/resolved", Some(serde_json::json!({ "thread": q.seq, "seen": seen })), true, Some(&w.machine)).await;
         assert_eq!(status, StatusCode::OK);
         let (_, body) = call(&w, "GET", "/api/threads", None, true, None).await;
         let asked = body["threads"].as_array().unwrap().iter().find(|t| t["root"] == q.seq).unwrap().clone();

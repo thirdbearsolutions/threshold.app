@@ -338,16 +338,21 @@ fn root_of(events: &[Event], mut seq: u64) -> u64 {
 pub fn resolution(events: &[Event], root: u64) -> Option<Author> {
     let members = thread(events, root);
     let last = members.iter().max_by_key(|e| e.seq)?;
-    let by = events
+    // Every resolution of this thread that still stands: written after
+    // the last thing said in it.
+    let standing: Vec<Author> = events
         .iter()
-        .rev()
-        .find(|e| matches!(&e.body, Body::Resolved { thread } if root_of(events, *thread) == root))
-        .filter(|e| e.seq > last.seq)
-        .map(|e| e.from)?;
-    match by {
-        Author::Human => Some(by),
-        Author::Agent if last.from == Author::Agent && members.iter().any(|e| e.from == Author::Human) => Some(by),
-        _ => None,
+        .filter(|e| e.seq > last.seq && matches!(&e.body, Body::Resolved { thread } if root_of(events, *thread) == root))
+        .map(|e| e.from)
+        .collect();
+    // The reviewer's stands whatever the agent appends after it: only
+    // saying more reopens a thread.
+    if standing.contains(&Author::Human) {
+        Some(Author::Human)
+    } else if standing.contains(&Author::Agent) && last.from == Author::Agent && members.iter().any(|e| e.from == Author::Human) {
+        Some(Author::Agent)
+    } else {
+        None
     }
 }
 
@@ -442,9 +447,10 @@ pub fn chapter_state(events: &[Event], chapter: &str) -> ChapterState {
         .iter()
         .filter(|e| matches!(&e.body, Body::Note { chapter: Some(c), .. } if c == chapter))
         .collect();
+    // A note the reviewer settled themselves is not waiting on an answer.
     let unanswered = notes
         .iter()
-        .filter(|n| thread(events, n.seq).len() < 2)
+        .filter(|n| thread(events, n.seq).len() < 2 && resolution(events, n.seq) != Some(Author::Human))
         .count();
     ChapterState {
         // Clear is the absence of a mark, not a third state to display.
@@ -1260,6 +1266,10 @@ mod tests {
         events.push(ev(8, Author::Agent, Body::Resolved { thread: 2 }));
         events.push(ev(9, Author::Human, Body::Resolved { thread: 2 }));
         assert_eq!(resolution(&events, 2), Some(Author::Human));
+        // The agent resolving it again afterwards does not displace the reviewer's.
+        events.push(ev(109, Author::Agent, Body::Resolved { thread: 2 }));
+        assert_eq!(resolution(&events, 2), Some(Author::Human));
+        events.pop();
 
         // An answered flag is a conversation, and can be settled like one.
         events.push(ev(10, Author::Human, note(Some(1), None)));

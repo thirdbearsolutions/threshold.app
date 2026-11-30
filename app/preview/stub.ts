@@ -57,6 +57,7 @@ const handlers: Record<string, (a: any) => unknown> = {
     return events;
   },
   resolve_thread: (a) => {
+    if (typeof a.seen !== "number") throw "resolve_thread needs the last message seen";
     events.push({ seq: events.length + 1, at_ms: Date.now(), from: "human", revision: "main...HEAD", kind: "resolved", thread: a.thread });
     return events;
   },

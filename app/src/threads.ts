@@ -76,19 +76,17 @@ export function rootOf(events: SessionEvent[], seq: number): number {
 export function resolutionOf(events: SessionEvent[], root: number): "human" | "agent" | null {
   const members = threadOf(events, root);
   if (!members.length) return null;
-  const lastSaid = Math.max(...members.map((e) => e.seq));
-  for (let i = events.length - 1; i >= 0; i--) {
-    const e = events[i];
-    if (e.kind !== "resolved" || e.thread == null || rootOf(events, e.thread) !== root) continue;
-    if (e.seq <= lastSaid) return null;
-    if (e.from === "human") return "human";
-    // Claude's counts only as the answer to a conversation: the reviewer
-    // has spoken in the thread and Claude's is the last message in it.
-    // It cannot fold away its own flag, nor a note it has not answered.
-    const last = members[members.length - 1];
-    return e.from === "agent" && last.from === "agent" && members.some((m) => m.from === "human") ? "agent" : null;
-  }
-  return null;
+  const last = members[members.length - 1];
+  // Every resolution of this thread that still stands: written after
+  // the last thing said in it.
+  const standing = events.filter((e) => e.kind === "resolved" && e.seq > last.seq && e.thread != null && rootOf(events, e.thread) === root).map((e) => e.from);
+  // The reviewer's stands whatever Claude appends after it: only saying
+  // more reopens a thread.
+  if (standing.includes("human")) return "human";
+  // Claude's counts only as the answer to a conversation: the reviewer
+  // has spoken in the thread and Claude's is the last message in it.
+  // It cannot fold away its own flag, nor a note it has not answered.
+  return standing.includes("agent") && last.from === "agent" && members.some((m) => m.from === "human") ? "agent" : null;
 }
 
 /** A thread is a conversation once someone has spoken in it. A flag

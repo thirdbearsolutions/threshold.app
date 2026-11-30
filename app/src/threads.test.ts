@@ -93,6 +93,10 @@ test("a thread is settled by whoever resolved it, until someone says more", () =
   events.push(ev(8, { kind: "resolved", thread: 2 }));
   events.push(ev(9, { kind: "resolved", from: "human", thread: 2 }));
   assert.equal(resolutionOf(events, 2), "human");
+  // Claude resolving it again afterwards does not displace the reviewer's.
+  events.push(ev(109, { kind: "resolved", thread: 2 }));
+  assert.equal(resolutionOf(events, 2), "human");
+  events.pop();
 
   // An answered flag is a conversation and can be settled like one.
   events.push(ev(10, { from: "human", in_reply_to: 1, text: "noted" }));

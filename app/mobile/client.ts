@@ -114,8 +114,8 @@ export const note = (name: string, text: string, at: NoteAt = {}) =>
 export const mark = (name: string, chapter: string, m: Mark) =>
   call<SessionEvent[]>("POST", `/api/reviews/${enc(name)}/marks`, { chapter, mark: m });
 /** Settle a thread: the answer is accepted. */
-export const resolve = (name: string, thread: number) =>
-  call<SessionEvent[]>("POST", `/api/reviews/${enc(name)}/resolved`, { thread });
+export const resolve = (name: string, thread: number, seen: number) =>
+  call<SessionEvent[]>("POST", `/api/reviews/${enc(name)}/resolved`, { thread, seen });
 export const reject = (name: string, reason: string, digest: string) =>
   call<SessionEvent[]>("POST", `/api/reviews/${enc(name)}/verdict`, { verdict: "rejected", reason, digest });
 export const approve = (name: string, note: string | null, digest: string) =>

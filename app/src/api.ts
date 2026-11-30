@@ -277,5 +277,6 @@ export const isSample = (path: string | null | undefined) => !!path && path.ends
  *  for anything but http, https and mailto. */
 export const openExternal = (url: string) => invoke<void>("open_external", { url });
 
-/** Settle a thread as the reviewer: the answer is accepted. */
-export const resolveThread = (thread: number) => invoke<SessionEvent[]>("resolve_thread", { thread });
+/** Settle a thread as the reviewer: the answer is accepted. `seen` is
+ *  the last message of it on screen; refused if more has been said. */
+export const resolveThread = (thread: number, seen: number) => invoke<SessionEvent[]>("resolve_thread", { thread, seen });
