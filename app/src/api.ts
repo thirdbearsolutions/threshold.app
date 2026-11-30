@@ -73,7 +73,7 @@ export interface SessionEvent {
   at_ms: number;
   from: Author;
   revision: string | null;
-  kind: "brief" | "note" | "reply" | "revised" | "verdict" | "bundle" | "diagnostic" | "pinned";
+  kind: "brief" | "note" | "reply" | "revised" | "verdict" | "bundle" | "diagnostic" | "pinned" | "resolved";
   // brief
   title?: string;
   summary?: string;
@@ -88,6 +88,8 @@ export interface SessionEvent {
   mark?: Mark;
   /** Set when Claude flagged this line while pushing the review. */
   flag?: Flag | null;
+  // resolved: the note that opened the settled thread, or any message in it
+  thread?: number;
   // revised
   to?: string;
   note?: string | null;
@@ -274,3 +276,7 @@ export const isSample = (path: string | null | undefined) => !!path && path.ends
 /** Open a web or mail link with the system's default handler. Refused
  *  for anything but http, https and mailto. */
 export const openExternal = (url: string) => invoke<void>("open_external", { url });
+
+/** Settle a thread as the reviewer: the answer is accepted. `seen` is
+ *  the last message of it on screen; refused if more has been said. */
+export const resolveThread = (thread: number, seen: number) => invoke<SessionEvent[]>("resolve_thread", { thread, seen });

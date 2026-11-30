@@ -197,6 +197,21 @@ pub enum Body {
         chapter: String,
         mark: Mark,
     },
+    /// One side saying a thread is settled.
+    ///
+    /// An event rather than a flag on the note: the log is append-only,
+    /// so settling a thread is part of the conversation's history, and
+    /// who settled it is the event's `from`. The reviewer resolving a
+    /// thread accepts the answer; the agent resolving one is its claim
+    /// that it has dealt with it, which the reviewer may not share.
+    ///
+    /// Nothing reopens a thread but saying more in it: a note or reply
+    /// after this event means it is live again. See [`resolution`].
+    Resolved {
+        /// The `seq` of the note that opened the thread, or of any
+        /// message in it.
+        thread: u64,
+    },
     /// The terminal event.
     Verdict {
         verdict: Verdict,
@@ -290,6 +305,75 @@ pub fn thread(events: &[Event], root: u64) -> Vec<Event> {
     events.iter().filter(|e| ids.contains(&e.seq)).cloned().collect()
 }
 
+/// The message an event continues, if it is part of a thread.
+fn parent_of(e: &Event) -> Option<u64> {
+    match &e.body {
+        Body::Note { in_reply_to, .. } | Body::Reply { in_reply_to, .. } => *in_reply_to,
+        _ => None,
+    }
+}
+
+/// The `seq` of the note that opened the thread `seq` belongs to.
+fn root_of(events: &[Event], mut seq: u64) -> u64 {
+    while let Some(p) = events.iter().find(|e| e.seq == seq).and_then(parent_of) {
+        // A parent always comes first; anything else is a malformed log.
+        if p >= seq {
+            break;
+        }
+        seq = p;
+    }
+    seq
+}
+
+/// Who settled the thread rooted at `root`, if it is settled now.
+///
+/// A thread is settled by its latest `resolved` event, and only while
+/// that event is the last word: a note or reply written after it reopens
+/// the thread, because someone had more to say.
+///
+/// The agent's resolution counts only as the answer to a conversation:
+/// the reviewer has spoken in the thread, and the agent's is the last
+/// message in it. It cannot fold away its own flag, nor a note it has
+/// not answered.
+pub fn resolution(events: &[Event], root: u64) -> Option<Author> {
+    let members = thread(events, root);
+    let last = members.iter().max_by_key(|e| e.seq)?;
+    // Every resolution of this thread that still stands: written after
+    // the last thing said in it.
+    let standing: Vec<Author> = events
+        .iter()
+        .filter(|e| e.seq > last.seq && matches!(&e.body, Body::Resolved { thread } if root_of(events, *thread) == root))
+        .map(|e| e.from)
+        .collect();
+    // The reviewer's stands whatever the agent appends after it: only
+    // saying more reopens a thread.
+    if standing.contains(&Author::Human) {
+        Some(Author::Human)
+    } else if standing.contains(&Author::Agent) && last.from == Author::Agent && members.iter().any(|e| e.from == Author::Human) {
+        Some(Author::Agent)
+    } else {
+        None
+    }
+}
+
+/// The notes that opened a conversation the reviewer has not settled,
+/// in order. A thread the agent marked resolved is still open until the
+/// reviewer agrees: the count is theirs, and the agent cannot empty it.
+///
+/// A conversation is a thread someone has spoken in: any note that is
+/// not one of Claude's flags, or a flag once it has an answer. A flag
+/// nobody answered is a pointer into the code, not a question, and is
+/// never "open".
+pub fn open_threads(events: &[Event]) -> Vec<&Event> {
+    let repeated = repeated_flags(events);
+    events
+        .iter()
+        .filter(|e| matches!(&e.body, Body::Note { in_reply_to: None, .. }) && !repeated.contains(&e.seq))
+        .filter(|e| !matches!(&e.body, Body::Note { flag: Some(_), .. }) || thread(events, e.seq).len() > 1)
+        .filter(|e| resolution(events, e.seq) != Some(Author::Human))
+        .collect()
+}
+
 /// The reviewer's notes the agent has written past without answering.
 ///
 /// A human note is skipped when nothing from the agent has joined its
@@ -329,6 +413,9 @@ pub fn skipped_notes(events: &[Event]) -> Vec<&Event> {
             let root = root_of(note.seq);
             !events.iter().any(|a| a.from == Author::Agent && a.seq > note.seq && parent(a).is_some_and(|p| root_of(p) == root))
         })
+        // A thread the reviewer settled themselves is not waiting on
+        // anyone. One the agent marked resolved without a word still is.
+        .filter(|note| resolution(events, root_of(note.seq)) != Some(Author::Human))
         .collect()
 }
 
@@ -360,9 +447,10 @@ pub fn chapter_state(events: &[Event], chapter: &str) -> ChapterState {
         .iter()
         .filter(|e| matches!(&e.body, Body::Note { chapter: Some(c), .. } if c == chapter))
         .collect();
+    // A note the reviewer settled themselves is not waiting on an answer.
     let unanswered = notes
         .iter()
-        .filter(|n| thread(events, n.seq).len() < 2)
+        .filter(|n| thread(events, n.seq).len() < 2 && resolution(events, n.seq) != Some(Author::Human))
         .count();
     ChapterState {
         // Clear is the absence of a mark, not a third state to display.
@@ -1145,6 +1233,84 @@ mod tests {
         assert_eq!(thread(&read(&p), root.seq).len(), 2);
     }
 
+
+    #[test]
+    fn a_thread_is_settled_by_whoever_resolved_it_until_someone_says_more() {
+        let ev = |seq: u64, from: Author, body: Body| Event { seq, at_ms: seq, from, revision: None, body };
+        let note = |in_reply_to: Option<u64>, flag: Option<Flag>| Body::Note {
+            text: "t".into(), file: None, line: None, line_content: None, chapter: None, in_reply_to, flag,
+        };
+        let reply = |to: u64| Body::Reply { text: "ok".into(), in_reply_to: Some(to) };
+        let open = |events: &[Event]| open_threads(events).iter().map(|e| e.seq).collect::<Vec<_>>();
+        let mut events = vec![
+            ev(1, Author::Agent, note(None, Some(Flag::Caution))), // a pointer
+            ev(2, Author::Human, note(None, None)),
+            ev(3, Author::Agent, reply(2)),
+            ev(4, Author::Human, note(None, None)),
+        ];
+        assert_eq!(open(&events), vec![2, 4], "an unanswered flag is not an open thread");
+        assert_eq!(resolution(&events, 2), None);
+
+        // The agent says it has dealt with one; it names a reply, not the root.
+        events.push(ev(5, Author::Agent, Body::Resolved { thread: 3 }));
+        assert_eq!(resolution(&events, 2), Some(Author::Agent));
+        assert_eq!(open(&events), vec![2, 4], "the agent's claim does not take a thread off the reviewer's count");
+
+        // The reviewer has more to say: the thread is live again.
+        events.push(ev(6, Author::Human, note(Some(3), None)));
+        assert_eq!(resolution(&events, 2), None);
+        assert_eq!(open(&events), vec![2, 4]);
+
+        // The reviewer accepts; the latest resolution is the one that counts.
+        events.push(ev(7, Author::Agent, reply(6)));
+        events.push(ev(8, Author::Agent, Body::Resolved { thread: 2 }));
+        events.push(ev(9, Author::Human, Body::Resolved { thread: 2 }));
+        assert_eq!(resolution(&events, 2), Some(Author::Human));
+        // The agent resolving it again afterwards does not displace the reviewer's.
+        events.push(ev(109, Author::Agent, Body::Resolved { thread: 2 }));
+        assert_eq!(resolution(&events, 2), Some(Author::Human));
+        events.pop();
+
+        // An answered flag is a conversation, and can be settled like one.
+        events.push(ev(10, Author::Human, note(Some(1), None)));
+        assert_eq!(open(&events), vec![1, 4]);
+        events.push(ev(11, Author::Human, Body::Resolved { thread: 1 }));
+        assert_eq!(open(&events), vec![4]);
+
+        // Resolving something that is not in the log settles nothing.
+        events.push(ev(12, Author::Agent, Body::Resolved { thread: 99 }));
+        assert_eq!(open(&events), vec![4]);
+
+        // The agent cannot fold away a note it has not answered, nor its own flag.
+        events.push(ev(13, Author::Agent, Body::Resolved { thread: 4 }));
+        assert_eq!(resolution(&events, 4), None);
+        events.push(ev(14, Author::Agent, note(None, Some(Flag::Context))));
+        events.push(ev(15, Author::Agent, Body::Resolved { thread: 14 }));
+        assert_eq!(resolution(&events, 14), None);
+    }
+
+    #[test]
+    fn a_resolved_event_round_trips_as_one_line() {
+        let line = r#"{"seq":5,"at_ms":1,"from":"agent","revision":"main...HEAD","kind":"resolved","thread":2}"#;
+        let e: Event = serde_json::from_str(line).unwrap();
+        assert_eq!(e.body, Body::Resolved { thread: 2 });
+        assert_eq!(serde_json::to_string(&e).unwrap(), line);
+    }
+
+    #[test]
+    fn a_thread_the_reviewer_settled_is_not_reported_as_skipped() {
+        let ev = |seq: u64, from: Author, body: Body| Event { seq, at_ms: seq, from, revision: None, body };
+        let note = || Body::Note { text: "t".into(), file: None, line: None, line_content: None, chapter: None, in_reply_to: None, flag: None };
+        let revised = || Body::Revised { to: "main...HEAD".into(), note: None };
+        let mut events = vec![ev(1, Author::Human, note()), ev(2, Author::Agent, revised())];
+        assert_eq!(skipped_notes(&events).len(), 1);
+        // The agent resolving it without a word has still not answered it.
+        events.push(ev(3, Author::Agent, Body::Resolved { thread: 1 }));
+        assert_eq!(skipped_notes(&events).len(), 1);
+        // The reviewer closing their own note means nobody is waiting.
+        events.push(ev(4, Author::Human, Body::Resolved { thread: 1 }));
+        assert!(skipped_notes(&events).is_empty());
+    }
 
     #[test]
     fn a_note_the_agent_wrote_past_is_skipped_until_it_is_answered() {

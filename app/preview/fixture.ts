@@ -202,6 +202,13 @@ if (typeof location !== "undefined" && new URLSearchParams(location.search).has(
   events[8].text = "What happens to a cover uploaded *while* the command runs?\nSecond line, written on its own line.";
 }
 
+// ?resolved: Claude has marked the answered thread resolved, and the
+// reviewer has resolved their own general question.
+if (typeof location !== "undefined" && new URLSearchParams(location.search).has("resolved")) {
+  events.push({ seq: 10, at_ms: at(), from: "agent", revision: rev, kind: "resolved", thread: 7 });
+  events.push({ seq: 11, at_ms: at(), from: "human", revision: rev, kind: "resolved", thread: 9 });
+}
+
 export const reviews = [
   { path: REVIEW, title: "Move book covers into storage", repo: REPO, revision: rev, decided: false, last_at_ms: t, events: 9, spoken: 8, archived: false },
   { path: "2026-10-28-091200-stacks.jsonl", title: "Rename Member.email_address to email", repo: REPO, revision: rev, decided: false, last_at_ms: t - 3_600_000, events: 4, spoken: 3, archived: false },

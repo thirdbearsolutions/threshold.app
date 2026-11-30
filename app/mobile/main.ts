@@ -129,6 +129,7 @@ const state = {
   /** Collapsed sections of the threads screen that are open. */
   showWaiting: false,
   showSeen: false,
+  showResolved: false,
   /** Threads whose earlier messages are shown, by review#root. */
   expanded: new Set<string>(),
   /** Thread cards opened from their one-line summary, by review#root. */
@@ -920,8 +921,11 @@ function swipeable(row: HTMLElement, done: () => void): void {
 
 function lastOf(t: ThreadCard) { return t.messages[t.messages.length - 1]; }
 
-type Whose = "yours" | "claude" | "seen";
+type Whose = "yours" | "claude" | "seen" | "resolved";
 function whose(t: ThreadCard, seen: Record<string, number>): Whose {
+  // Settled by the reviewer: nobody's move. One Claude marked resolved
+  // is still sorted by who spoke last, since that is only its claim.
+  if (t.resolved === "human") return "resolved";
   const last = lastOf(t);
   if (!last || last.from === "human") return "claude";
   return last.seq > (seen[threadKey(t)] ?? 0) ? "yours" : "seen";
@@ -1025,7 +1029,7 @@ function renderThreadRow(t: ThreadCard, kind: Whose): HTMLElement {
       h("span", { class: "thread-line-age muted", text: ago(last.at_ms) }),
     ),
     h("span", { class: "thread-line-where muted", text: [t.project, where(t)].filter(Boolean).join(" · ") }),
-    h("span", { class: "thread-line-text" }, h("b", { text: last.from === "agent" ? "Claude: " : "You: " }), plain(last.text)),
+    h("span", { class: "thread-line-text" }, t.resolved ? h("span", { class: `resolved-mark by-${t.resolved}`, text: t.resolved === "human" ? "✓ resolved · " : "marked resolved · " }) : "", h("b", { text: last.from === "agent" ? "Claude: " : "You: " }), plain(last.text)),
   );
   // Only what is waiting on you can be swiped away: that is what "seen"
   // means.
@@ -1055,6 +1059,7 @@ function renderThreadCard(t: ThreadCard, kind: Whose): HTMLElement {
       h("span", { class: "card-meta muted", text: [t.project, where(t)].filter(Boolean).join(" · ") }),
     ),
     t.code ? h("pre", { class: "card-code", text: t.code }) : "",
+    t.resolved ? h("p", { class: `card-settled by-${t.resolved}`, text: t.resolved === "human" ? "✓ You resolved this. Replying reopens it." : "Claude marked this resolved. Resolve it yourself if you agree, or reply." }) : "",
     all.length > shown.length
       ? h("button", { class: "card-earlier muted", text: `${all.length - shown.length} earlier`, onClick: () => { state.expanded.add(key); render(); } })
       : "",
@@ -1065,9 +1070,25 @@ function renderThreadCard(t: ThreadCard, kind: Whose): HTMLElement {
       { class: "card-actions" },
       h("button", { class: "send", text: sending.has(key) ? "Sending…" : "Reply", disabled: sending.has(key), onClick: () => void replyTo(t, box) }),
       kind === "yours" ? h("button", { class: "ghost", text: "Seen", title: "Nothing more to say for now", onClick: () => markSeen(t) }) : "",
+      kind === "resolved" ? "" : h("button", { class: "ghost", text: "Resolve", title: "This thread is settled", disabled: sending.has(key), onClick: () => void resolveThread(t) }),
       h("button", { class: "ghost", text: "In review ›", onClick: () => void openAt(t) }),
     ),
   );
+}
+
+/** Settle a thread from the phone: the answer is accepted. */
+async function resolveThread(t: ThreadCard): Promise<void> {
+  const key = threadKey(t);
+  if (sending.has(key)) return;
+  sending.add(key);
+  render();
+  try {
+    await api.resolve(t.review, t.root, lastOf(t)?.seq ?? t.root);
+    state.open.delete(key);
+    await loadThreads();
+  } catch (e) { handle(e); }
+  sending.delete(key);
+  render();
 }
 
 function renderFresh(f: FreshReview): HTMLElement {
@@ -1108,6 +1129,7 @@ function renderHome(): HTMLElement {
   const yours = by("yours");
   const claude = by("claude");
   const done = by("seen");
+  const resolved = by("resolved");
   const fresh = state.fresh.filter(inProject).sort((a, b) => b.at_ms - a.at_ms);
   const nothing = state.threadsLoaded && !yours.length && !fresh.length;
   return h(
@@ -1133,6 +1155,10 @@ function renderHome(): HTMLElement {
       ? h("button", { class: "section section-toggle", text: `${state.showSeen ? "▾" : "▸"} Seen · ${done.length}`, onClick: () => { state.showSeen = !state.showSeen; render(); } })
       : "",
     ...(state.showSeen ? done : done.filter((t) => state.open.has(threadKey(t)))).map((t) => renderThreadRow(t, "seen")),
+    resolved.length
+      ? h("button", { class: "section section-toggle", text: `${state.showResolved ? "▾" : "▸"} Resolved · ${resolved.length}`, onClick: () => { state.showResolved = !state.showResolved; render(); } })
+      : "",
+    ...(state.showResolved ? resolved : resolved.filter((t) => state.open.has(threadKey(t)))).map((t) => renderThreadRow(t, "resolved")),
   );
 }
 

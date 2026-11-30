@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { SessionEvent } from "./api";
-import { repeatedFlags, threadOf, withoutRepeatedFlags } from "./threads.ts";
+import { openThreads, repeatedFlags, resolutionOf, rootOf, threadOf, withoutRepeatedFlags } from "./threads.ts";
 
 function ev(seq: number, o: Partial<SessionEvent>): SessionEvent {
   return { seq, at_ms: seq, from: "agent", revision: null, kind: "note", ...o };
@@ -63,4 +63,56 @@ test("after a revision the newest copy stays beside an answered older one", () =
 test("the reviewer's notes are never folded, however alike", () => {
   const events = [ev(2, { from: "human", file: "a.ts", line_content: "x()", text: "?" }), ev(3, { from: "human", file: "a.ts", line_content: "x()", text: "?" })];
   assert.equal(repeatedFlags(events).size, 0);
+});
+
+test("a thread is settled by whoever resolved it, until someone says more", () => {
+  const events: SessionEvent[] = [
+    ev(1, { flag: "caution", text: "look" }), // a pointer, not a conversation
+    ev(2, { from: "human", text: "why?" }),
+    ev(3, { kind: "reply", in_reply_to: 2, text: "because" }),
+    ev(4, { from: "human", text: "and this?" }),
+  ];
+  const open = () => openThreads(events).map((e) => e.seq);
+  assert.deepEqual(open(), [2, 4]);
+  assert.equal(resolutionOf(events, 2), null);
+
+  // Claude says it has dealt with it, naming its reply rather than the root.
+  events.push(ev(5, { kind: "resolved", thread: 3 }));
+  assert.equal(rootOf(events, 3), 2);
+  assert.equal(resolutionOf(events, 2), "agent");
+  // Claude's claim does not take a thread off the reviewer's count.
+  assert.deepEqual(open(), [2, 4]);
+
+  // The reviewer has more to say: live again.
+  events.push(ev(6, { from: "human", in_reply_to: 3, text: "not quite" }));
+  assert.equal(resolutionOf(events, 2), null);
+  assert.deepEqual(open(), [2, 4]);
+
+  // The latest resolution is the one that counts.
+  events.push(ev(7, { kind: "reply", in_reply_to: 6, text: "fixed" }));
+  events.push(ev(8, { kind: "resolved", thread: 2 }));
+  events.push(ev(9, { kind: "resolved", from: "human", thread: 2 }));
+  assert.equal(resolutionOf(events, 2), "human");
+  // Claude resolving it again afterwards does not displace the reviewer's.
+  events.push(ev(109, { kind: "resolved", thread: 2 }));
+  assert.equal(resolutionOf(events, 2), "human");
+  events.pop();
+
+  // An answered flag is a conversation and can be settled like one.
+  events.push(ev(10, { from: "human", in_reply_to: 1, text: "noted" }));
+  assert.deepEqual(open(), [1, 4]);
+  events.push(ev(11, { kind: "resolved", from: "human", thread: 1 }));
+  assert.deepEqual(open(), [4]);
+
+  // Resolving something that is not in the log settles nothing.
+  events.push(ev(12, { kind: "resolved", thread: 99 }));
+  assert.deepEqual(open(), [4]);
+  assert.equal(resolutionOf(events, 99), null);
+
+  // Claude cannot fold away a note it has not answered, nor its own flag.
+  events.push(ev(13, { kind: "resolved", thread: 4 }));
+  assert.equal(resolutionOf(events, 4), null);
+  events.push(ev(14, { flag: "context", text: "odd, but fine" }));
+  events.push(ev(15, { kind: "resolved", thread: 14 }));
+  assert.equal(resolutionOf(events, 14), null);
 });

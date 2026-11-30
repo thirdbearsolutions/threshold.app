@@ -3,12 +3,12 @@
 // repo's working tree, staged or revision diff directly. No framework.
 
 import type { BundlePayload, Pairing, PhoneStatus, UiPlace, Update, Chapter, ChapterState, Decision, DiffFile, DiffSize, HunkRef, LineAnchor, Mark, NotificationTarget, Pin, Place, ReviewSummary, DiffFacts, SessionEvent, Verdict } from "./api";
-import { activeReview, chapterStates, decide, hasSession, loadPlace, savePlace, initialRepo, initialRevision, lineAnchors, listDecisions, listReviews, fileText, loadBundle, loadDiff, markChapter, nativeNotifications, notify, openReview, phonePairing, phoneRevoke, phoneStatus, pickRepoFolder, postNote, reviewRepo, reviewSizes, sessionEvents, setArchived, fileImage, updateReady, restartForUpdate, skillStatus, installSkill, revealSkill, startSample, isSample, openExternal, type SkillStatus } from "./api";
+import { activeReview, chapterStates, decide, hasSession, loadPlace, savePlace, initialRepo, initialRevision, lineAnchors, listDecisions, listReviews, fileText, loadBundle, loadDiff, markChapter, nativeNotifications, notify, openReview, phonePairing, phoneRevoke, phoneStatus, pickRepoFolder, postNote, reviewRepo, reviewSizes, sessionEvents, setArchived, fileImage, updateReady, restartForUpdate, skillStatus, installSkill, revealSkill, startSample, isSample, openExternal, resolveThread, type SkillStatus } from "./api";
 import { listen } from "@tauri-apps/api/event";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { gapsAround, layout, open as openGap, sizeOf, spanOf, STEP, type Gap, type Opened } from "./context";
 import { DraftMemory } from "./drafts";
-import { repeatedFlags } from "./threads";
+import { openThreads, repeatedFlags, resolutionOf } from "./threads";
 import { arrange, projectName, projectsIn, type InboxView } from "./inbox";
 import { fileRun, pathOf, runsOf, type FileRun, type HunkEntry } from "./outline";
 import { ScrollMemory } from "./scroll";
@@ -395,6 +395,33 @@ async function setMark(chapter: string, mark: Mark, advance = false): Promise<vo
 }
 
 /** Post a note and fold the result in, without disturbing either pane. */
+/** Who settled a thread, while nobody has said more in it since. */
+function settledBy(root: number): "human" | "agent" | null {
+  return resolutionOf(state.events, root);
+}
+
+/** The reviewer settling a thread: they have what they needed. Appended
+ *  to the log like everything else, so the agent sees it too. */
+async function resolve(root: number): Promise<void> {
+  try {
+    // What is on screen is what is being accepted.
+    const seen = Math.max(root, ...threadOf(root).map((e) => e.seq));
+    state.events = visibleEvents(await resolveThread(root, seen));
+    await refreshChapterStates();
+  } catch (e) {
+    state.error = String(e);
+  }
+  render();
+}
+
+/** The line that says a thread is settled, and by whom. The reviewer's
+ *  own resolution is a plain tick. Claude's is its claim to have dealt
+ *  with the thread, worded and drawn as a claim until the reviewer
+ *  agrees. */
+function settledMark(by: "human" | "agent"): HTMLElement {
+  return h("span", { class: `settled-mark by-${by}`, text: by === "human" ? "✓ resolved" : "claude says resolved" });
+}
+
 async function send(
   draftKey: string,
   at: { file?: string | null; line?: number | null; content?: string | null; chapter?: string | null; parent?: number | null } = {},
@@ -1065,6 +1092,27 @@ function renderInlineNote(note: SessionEvent, stale = false): HTMLElement {
     // pane may be in the middle of a different conversation.
     openThread(note.seq);
   };
+  const keys = (e: Event) => {
+    const k = e as KeyboardEvent;
+    if (k.target !== k.currentTarget || (k.key !== "Enter" && k.key !== " ")) return;
+    k.preventDefault();
+    open(k);
+  };
+  // Settled: one line, so the code it sat on is readable again. Opening
+  // it shows the whole exchange, and saying more in it reopens it.
+  const by = settledBy(note.seq);
+  // Claude's claim does not fold away an answer the reviewer has not
+  // read: the thread stays open on screen until they have seen it.
+  if (by === "human" || (by === "agent" && !unread)) {
+    return h(
+      "div",
+      { class: `inline-note settled by-${by}${stale ? " stale" : ""}${unread ? " unread" : ""}`, role: "button", tabindex: "0", title: stale ? "Written against a different version of this line. Open this thread." : "Open this thread", onClick: open, onKeydown: keys },
+      settledMark(by),
+      stale ? h("span", { class: "who stale", text: "outdated" }) : "",
+      h("span", { class: "settled-text", text: proseText(note.text ?? "") }),
+      unread ? h("span", { class: "settled-count" }, h("span", { class: "unread-dot" }), `${unread} new`) : h("span", { class: "settled-count", text: rest.length ? `${rest.length + 1} messages` : "" }),
+    );
+  }
   return h(
     "div",
     {
@@ -1073,12 +1121,7 @@ function renderInlineNote(note: SessionEvent, stale = false): HTMLElement {
       tabindex: "0",
       title: stale ? "This annotation was written against a different version of this line" : "Open this thread",
       onClick: open,
-      onKeydown: (e) => {
-        const k = e as KeyboardEvent;
-        if (k.target !== k.currentTarget || (k.key !== "Enter" && k.key !== " ")) return;
-        k.preventDefault();
-        open(k);
-      },
+      onKeydown: keys,
     },
     stale ? renderStaleAnchor(note) : "",
     h(
@@ -1212,9 +1255,36 @@ function renderThreadMessages(root: SessionEvent, events: SessionEvent[]): HTMLE
         prose(e.text ?? "", "msg-text"),
       ),
     ),
-    events.length === 1 && !root.flag && root.from !== "agent" ? h("div", { class: "note-pending", text: "Claude has not replied yet." }) : "",
+    events.length === 1 && !root.flag && root.from !== "agent" && !settledBy(root.seq) ? h("div", { class: "note-pending", text: "Claude has not replied yet." }) : "",
+    settledNote(root),
   ];
   return out.filter((x): x is HTMLElement => x !== "");
+}
+
+/** Under a settled thread: who settled it, and what undoes that. */
+function settledNote(root: SessionEvent): HTMLElement | "" {
+  const by = settledBy(root.seq);
+  if (!by) return "";
+  return h(
+    "div",
+    { class: `settled-note by-${by}` },
+    settledMark(by),
+    h("span", { text: by === "human" ? "You resolved this thread. Saying more in it reopens it." : "Claude marked this thread resolved. It stays on your count of open threads until you click Agree. Reply to keep it open." }),
+  );
+}
+
+/** The button that settles a thread, where one applies: a conversation
+ *  the reviewer has not already resolved. On a thread Claude marked
+ *  resolved it reads as agreeing. */
+function resolveButton(root: SessionEvent, then: () => void): HTMLElement | "" {
+  if (!isConversation(root) || settledBy(root.seq) === "human" || state.decided) return "";
+  const agreeing = settledBy(root.seq) === "agent";
+  return h("button", {
+    class: "btn ghost small resolve",
+    text: agreeing ? "✓ Agree" : "✓ Resolve",
+    title: agreeing ? "Accept that this thread is settled" : "This thread is settled: collapse it to one line",
+    onClick: () => { then(); void resolve(root.seq); },
+  });
 }
 
 function replyComposer(key: string, root: SessionEvent, events: SessionEvent[], placeholder: string, onCancel: () => void): HTMLTextAreaElement {
@@ -1259,6 +1329,7 @@ function renderThreadModal(): HTMLElement | string {
           title: "Continue this thread in the chat pane",
           onClick: () => { const r = root.seq; state.openThread = null; openChatThread(r); },
         }),
+        resolveButton(root, closeThread),
         h("button", { class: "btn ghost small", text: "Close", onClick: closeThread }),
       ),
       h("div", { class: "modal-thread", "data-scroll": scrollKey(`modal:${root.seq}`), "data-stick": "bottom" }, ...renderThreadMessages(root, events)),
@@ -2016,6 +2087,7 @@ function renderToc(): HTMLElement | string {
       "div",
       { class: "toc-head" },
       h("span", { class: "toc-progress", text: `${read} of ${chapters.length} read` }),
+      openCount() ? h("button", { class: "toc-open-count", text: `${openCount()} open`, title: `${openCount()} thread${openCount() === 1 ? "" : "s"} you have not resolved. Opens the first.`, onClick: openFirstOpenThread }) : "",
       h("span", { class: "toc-keys", text: "[ ]" , title: "Step between chapters" }),
     ),
     h(
@@ -2046,7 +2118,7 @@ function renderToc(): HTMLElement | string {
               h("span", { text: `${ch.hunks.length} hunk${ch.hunks.length === 1 ? "" : "s"}` }),
               h("span", { class: "file-stat added", text: `+${runs.reduce((n, r) => n + r.added, 0)}` }),
               h("span", { class: "file-stat removed", text: `−${runs.reduce((n, r) => n + r.removed, 0)}` }),
-              st?.unanswered ? h("span", { class: "toc-open", text: `${st.unanswered} open` }) : "",
+              st?.unanswered ? h("span", { class: "toc-open", text: `${st.unanswered} unanswered`, title: "Notes on this chapter with no reply yet" }) : "",
               st?.caution ? h("span", { class: "toc-flag caution", text: `${flagGlyph("caution")}${st.caution}` }) : "",
               st?.attention ? h("span", { class: "toc-flag attention", text: `${flagGlyph("attention")}${st.attention}` }) : "",
             ),
@@ -2195,7 +2267,8 @@ function anchorKind(note: SessionEvent): "line" | "chapter" | "global" {
 function waitingOnClaude(root: number): boolean {
   const t = threadOf(root);
   const last = t[t.length - 1];
-  return !!last && last.from === "human";
+  // A thread the reviewer settled is waiting on nobody.
+  return !!last && last.from === "human" && settledBy(root) !== "human";
 }
 
 /** A thread is a conversation once someone has spoken in it. A flag
@@ -2214,6 +2287,18 @@ function isConversation(root: SessionEvent): boolean {
  *  Threads keep the position their first message gave them, as in a chat
  *  channel. Re-sorting by activity would move the row under the pointer
  *  every time Claude answered anything. What is new is marked instead. */
+/** How many conversations on this review nobody has settled. */
+function openCount(): number {
+  // A decided review has nothing left to settle.
+  return state.decided ? 0 : openThreads(state.events).length;
+}
+
+/** Take the chat pane to the first thread that is still open. */
+function openFirstOpenThread(): void {
+  const first = openThreads(state.events)[0];
+  if (first) openChatThread(first.seq);
+}
+
 function renderChat(): HTMLElement {
   return state.chatThread != null && threadOf(state.chatThread)[0] ? renderChatThread(state.chatThread) : renderChannel();
 }
@@ -2230,6 +2315,19 @@ function renderChannel(): HTMLElement {
     const latest = rest[rest.length - 1];
     const unread = unreadIn(e.seq);
     const kind = anchorKind(e);
+    const by = settledBy(e.seq);
+    // Settled: one line. It keeps its place in the channel, since moving
+    // it would move every row below it. Claude's claim does not fold
+    // away an answer the reviewer has not read.
+    if (by === "human" || (by === "agent" && !unread)) {
+      return h(
+        "button",
+        { class: `chat-card settled by-${by}${unread ? " unread" : ""}`, "data-thread": String(e.seq), title: "Open this thread", onClick: () => openChatThread(e.seq) },
+        settledMark(by),
+        h("span", { class: "settled-text", text: proseText(e.text ?? "") }),
+        unread ? h("span", { class: "unread-badge", text: `${unread} new` }) : h("span", { class: "settled-count", text: kind === "global" ? "" : anchorLabel(e) }),
+      );
+    }
     return h(
       "div",
       { class: `chat-card${unread ? " unread" : ""}${waitingOnClaude(e.seq) ? " waiting" : ""}`, "data-thread": String(e.seq) },
@@ -2363,6 +2461,7 @@ function renderChatThread(rootSeq: number): HTMLElement {
       h("button", { class: "btn ghost small", text: "← All", title: "Back to every conversation (Esc in the reply box)", onClick: closeChatThread }),
       h("span", { class: "chat-thread-where", text: threadAnchor(root) }),
       kind === "global" ? "" : h("button", { class: "btn ghost small", text: "Show in review", title: "Take the review pane there. Back (⌘[) returns.", onClick: () => jumpToAnchor(root) }),
+      resolveButton(root, closeChatThread),
     ),
     h(
       "div",
@@ -2381,6 +2480,11 @@ function renderActionBar(): HTMLElement {
   return h(
     "div",
     { class: "action-bar" },
+    // Counted, not enforced: approving with a question left open is the
+    // reviewer's call, and they should make it knowing the number.
+    openCount()
+      ? h("button", { class: "open-threads", text: `${openCount()} thread${openCount() === 1 ? " is" : "s are"} still open`, title: "Threads you have not resolved, including any Claude marked resolved. Opens the first. You can approve with threads open.", onClick: openFirstOpenThread })
+      : "",
     h("input", { class: "field", placeholder: "Reason — required to reject", value: state.reason, onInput: (e) => { state.reason = (e.target as HTMLInputElement).value; } }),
     h(
       "div",

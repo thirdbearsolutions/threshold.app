@@ -1214,6 +1214,32 @@ pub(crate) fn append_mark(path: &Path, revision: Option<String>, chapter: String
     Ok(threshold_core::read_session(path))
 }
 
+/// The reviewer settling a thread: they have what they needed.
+#[tauri::command]
+fn resolve_thread(app: AppHandle, thread: u64, seen: u64) -> Result<Vec<Event>, String> {
+    let path = session_path_for(&app).ok_or("this review has no session log")?;
+    let revision = app.state::<SessionState>().revision.lock().unwrap().clone();
+    append_resolved(&path, revision, thread, seen)
+}
+
+/// `seen` is the last message of the thread that was on the reviewer's
+/// screen. Resolving accepts what was said, so it is refused when more
+/// has been said since: an answer that arrived between the render and
+/// the click must not be accepted unread.
+pub(crate) fn append_resolved(path: &Path, revision: Option<String>, thread: u64, seen: u64) -> Result<Vec<Event>, String> {
+    let events = threshold_core::read_session(path);
+    if !events.iter().any(|e| e.seq == thread && matches!(e.body, Body::Note { .. } | Body::Reply { .. })) {
+        return Err("there is no such thread in this review".into());
+    }
+    let last = threshold_core::thread(&events, thread).iter().map(|e| e.seq).max().unwrap_or(thread);
+    if last > seen {
+        return Err("More was said in this thread while you were reading. Read it, then resolve.".into());
+    }
+    threshold_core::append_event(path, Author::Human, revision, Body::Resolved { thread })
+        .map_err(|e| format!("writing to the session log: {e}"))?;
+    Ok(threshold_core::read_session(path))
+}
+
 /// Where every line thread sits in the diff being rendered.
 ///
 /// Notes are carried from the commits they were written against to the
@@ -1756,6 +1782,7 @@ pub fn run() {
             has_session,
             active_review,
             post_note,
+            resolve_thread,
             line_anchors,
             file_text,
             file_image,
