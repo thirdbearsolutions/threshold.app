@@ -79,7 +79,8 @@ diff:
   against older code say so rather than silently re-anchoring. A note
   follows its line through an amend when the line is still there.
 - **Markdown and images.** A changed Markdown file is rendered, with the
-  changed blocks marked, and its relative images inline. Changed images
+  changed blocks marked (an edited table row is tinted in place), and its
+  relative images inline. Changed images
   are shown, before and after. A web or mail link in a rendered file
   opens in your browser, however you activate it; a path into the repo
   or an anchor does nothing. Threshold's own window never navigates
