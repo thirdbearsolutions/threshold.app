@@ -550,7 +550,8 @@ function renderMarkdownRun(r: Review, run: FileRun): HTMLElement {
   }
   for (const el of tpl.content.querySelectorAll<HTMLElement>("[data-note-line]")) {
     // A note sits on a source line, which only the diff has.
-    el.prepend(h("button", { class: "md-note-btn", text: "Note ›", onClick: () => setMdMode(r.name, run.path, "diff") }));
+    const into = el.querySelector(":scope > .md-note-host") ?? el;
+    into.prepend(h("button", { class: "md-note-btn", text: "Note ›", onClick: () => setMdMode(r.name, run.path, "diff") }));
   }
   const key = `${r.name}|${run.path}|${run.hunks.map((e) => e.index).join(",")}`;
   return h("div", { class: "md-doc" }, ...foldUnchanged([...tpl.content.children] as HTMLElement[], unfolded.has(key), () => { unfolded.add(key); render(); }));

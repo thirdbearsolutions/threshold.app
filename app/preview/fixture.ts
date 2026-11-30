@@ -95,7 +95,9 @@ Questions go to <mailto:covers@example.com>, or see https://example.com/storage-
 
 | setting | value |
 | --- | --- |
+| \`COVERS_DIR\` | \`/var/stacks/covers\` |
 | \`COVERS_BUCKET\` | \`stacks-covers\` |
+| \`COVERS_TIMEOUT\` | \`30\` |
 
 ## Moving the files
 
@@ -111,6 +113,24 @@ index 0000000..5d1c2aa
 @@ -0,0 +1,${DOC.trimEnd().split("\n").length} @@
 ${DOC.trimEnd().split("\n").map((l) => "+" + l).join("\n")}
 `;
+// ?docs=edited makes the file one that was already there, with one row
+// of its table edited, one removed above the last, and the rest unchanged.
+const DOC_LINES = DOC.trimEnd().split("\n");
+const ROW = DOC_LINES.findIndex((l) => l.includes("COVERS_BUCKET"));
+const DOC_EDIT_DIFF = `diff --git a/${DOC_PATH} b/${DOC_PATH}
+index 5d1c2aa..7be0c11 100644
+--- a/${DOC_PATH}
++++ b/${DOC_PATH}
+@@ -${ROW - 2},6 +${ROW - 2},5 @@
+ ${DOC_LINES[ROW - 3]}
+ ${DOC_LINES[ROW - 2]}
+ ${DOC_LINES[ROW - 1]}
+-| \`COVERS_BUCKET\` | \`covers\` |
++${DOC_LINES[ROW]}
+-| \`COVERS_REGION\` | \`eu-west-1\` |
+ ${DOC_LINES[ROW + 1]}
+`;
+const docsParam = typeof location !== "undefined" ? new URLSearchParams(location.search).get("docs") : null;
 const withDocs = typeof location !== "undefined" && new URLSearchParams(location.search).has("docs");
 
 type Line = { kind: "context" | "added" | "removed"; content: string };
@@ -140,7 +160,7 @@ export function parse(diff: string): File[] {
 
 export const REPO = "/Users/you/code/stacks";
 export const REVIEW = "2026-10-28-101500-stacks.jsonl";
-export const files = parse(withDocs ? DIFF + DOC_DIFF : DIFF);
+export const files = parse(withDocs ? DIFF + (docsParam === "edited" ? DOC_EDIT_DIFF : DOC_DIFF) : DIFF);
 const path = (f: File) => f.new_path ?? f.old_path ?? "";
 const hunk = (file: string, i = 0) => ({ file, header: files.find((f) => path(f) === file)!.hunks[i].header });
 

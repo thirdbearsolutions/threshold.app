@@ -83,7 +83,8 @@ diff:
   code blocks, tables, links. Raw HTML is shown as text. A clipped
   preview shows the words alone.
 - **Markdown and images.** A changed Markdown file is rendered, with the
-  changed blocks marked, and its relative images inline. Changed images
+  changed blocks marked (an edited table row is tinted in place), and its
+  relative images inline. Changed images
   are shown, before and after. A web or mail link in a rendered file
   opens in your browser, however you activate it; a path into the repo
   or an anchor does nothing. Threshold's own window never navigates
