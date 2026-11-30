@@ -539,7 +539,7 @@ function renderMarkdownRun(r: Review, run: FileRun): HTMLElement {
   }
   for (const el of tpl.content.querySelectorAll<HTMLElement>("[data-note-line]")) {
     // A note sits on a source line, which only the diff has.
-    const into = el instanceof HTMLTableRowElement ? el.lastElementChild ?? el : el;
+    const into = el instanceof HTMLTableRowElement ? el.firstElementChild ?? el : el;
     into.prepend(h("button", { class: "md-note-btn", text: "Note ›", onClick: () => setMdMode(r.name, run.path, "diff") }));
   }
   const key = `${r.name}|${run.path}|${run.hunks.map((e) => e.index).join(",")}`;

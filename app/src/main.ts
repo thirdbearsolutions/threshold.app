@@ -1303,9 +1303,10 @@ function renderMarkdownRun(run: FileRun): HTMLElement {
     else if (typeof img === "object") span.title = `${at}: ${img.error}`;
   }
   for (const el of tpl.content.querySelectorAll<HTMLElement>("[data-note-line]")) {
-    // In a table row the button goes inside a cell: a row's child that
-    // is not a cell would be laid out as one.
-    const into = el instanceof HTMLTableRowElement ? el.lastElementChild ?? el : el;
+    // In a table row the button goes inside a cell, since a row's child
+    // that is not a cell would be laid out as one: the first cell, which
+    // is in view however wide the table is.
+    const into = el instanceof HTMLTableRowElement ? el.firstElementChild ?? el : el;
     into.prepend(h("button", { class: "md-note-btn", "data-line": el.dataset.noteLine!, title: "Show the note in the diff", text: "Note ›" }));
   }
   const runKey = `${contextKey(run.path)}|${run.hunks.map((e) => e.index).join(",")}`;
