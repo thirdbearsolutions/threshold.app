@@ -197,11 +197,13 @@ the reviewer asking, and unlike the other two it does not cry wolf. Use
 `caution` sparingly — flag five things as risky and none of them reads as
 risky.
 
-**Flags carry across revisions.** A flag stays on its line for as long
-as `line_content` still matches, so after a `revised` event send only the
-flags that are new or whose words changed. Threshold shows a flag sent
-again word for word (same file, `line_content`, kind and text) once, not
-once per revision.
+**Flags carry across revisions.** Threshold follows a flag to its line's
+new number for as long as `line_content` still matches, so after a
+`revised` event send only flags for lines you have not flagged yet. A
+flag sent again word for word (same file, `line_content`, kind and text)
+shows once, but any other wording is a second flag beside the first, and
+a flag can't be withdrawn. If an old flag is now wrong, say so in a
+reply to it instead.
 
 A flag is a pointer, not a question, so nothing is waiting on you after
 you write one. The reviewer can reply to it, and it becomes an ordinary
