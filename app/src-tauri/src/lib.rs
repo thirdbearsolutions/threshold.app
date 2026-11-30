@@ -1399,8 +1399,12 @@ fn start_phone_server(app: &AppHandle) {
     });
 }
 
-/// The skill this build ships, for an agent to learn the handover from.
-const SKILL: &str = include_str!("../../../skills/threshold-review/SKILL.md");
+/// The skill this build ships, for an agent to learn the handover from,
+/// and the script it tells the agent to run.
+const SKILL: skill::Bundled = skill::Bundled {
+    skill: include_str!("../../../skills/threshold-review/SKILL.md"),
+    script: include_str!("../../../skills/threshold-review/threshold-log"),
+};
 
 #[tauri::command]
 fn skill_status() -> skill::SkillStatus {
@@ -1418,8 +1422,8 @@ fn install_skill(replace: bool) -> Result<skill::SkillStatus, String> {
 fn reveal_skill() -> Result<(), String> {
     let dir = inbox().parent().map(|p| p.join("threshold-review")).ok_or("no home folder")?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    skill::write_files(SKILL, &dir)?;
     let file = dir.join("SKILL.md");
-    std::fs::write(&file, SKILL).map_err(|e| e.to_string())?;
     Command::new("open").arg("-R").arg(&file).spawn().map_err(|e| e.to_string())?;
     Ok(())
 }

@@ -1,0 +1,125 @@
+#!/bin/sh
+# threshold-log: the agent's side of a Threshold session log.
+#
+# Keeps the read cursor in a file beside the log (<log>.cursor), so an
+# agent never carries the number by hand. The cursor is the last line
+# the agent has been shown. It moves only when `read` prints, never when
+# the agent writes, so a reviewer line that lands while the agent is busy
+# stays unread until it has been seen.
+#
+#   threshold-log append <log> '<json object>'   add a line from the agent
+#   threshold-log read   <log>                  print unread lines, move the cursor
+#   threshold-log wait   <log> [seconds]        block until there is something to read, then read it
+#   threshold-log cursor <log>                  print the cursor
+#
+# `append` fills in "seq", "at_ms" and "from":"agent" itself, and refuses
+# (exit 3) while a line the agent has not read is waiting, so a batch of
+# writes cannot step over a reviewer's note. `wait` exits 124 if the
+# optional time limit passes with nothing new; run it again.
+#
+# Only POSIX sh, awk, wc, head and date: it runs on a Mac with nothing
+# installed.
+
+set -u
+
+usage() {
+  sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//' >&2
+  exit 2
+}
+
+[ $# -ge 2 ] || usage
+cmd=$1
+log=$2
+cursor_file="$log.cursor"
+
+# Complete lines only: a line still being written has no newline yet, and
+# must not be counted, read or numbered past.
+lines() {
+  if [ -f "$log" ]; then wc -l < "$log" | tr -d ' '; else echo 0; fi
+}
+
+get_cursor() {
+  c=0
+  if [ -f "$cursor_file" ]; then c=$(tr -dc '0-9' < "$cursor_file"); fi
+  [ -n "$c" ] || c=0
+  echo "$c"
+}
+
+set_cursor() {
+  tmp="$cursor_file.$$"
+  echo "$1" > "$tmp" && mv "$tmp" "$cursor_file"
+}
+
+# Lines past the cursor, up to $1, that the agent did not write.
+unread_count() {
+  head -n "$1" "$log" 2>/dev/null | awk -v c="$(get_cursor)" 'NR>c && !/"from": *"agent"/{n++} END{print n+0}'
+}
+
+do_read() {
+  n=$(lines)
+  c=$(get_cursor)
+  if [ "$n" -le "$c" ]; then
+    echo "threshold-log: nothing new past line $c" >&2
+    return 0
+  fi
+  head -n "$n" "$log" | awk -v c="$c" 'NR>c && !/"from": *"agent"/{print NR": "$0}'
+  set_cursor "$n"
+  echo "threshold-log: read through line $n" >&2
+}
+
+case "$cmd" in
+  append)
+    [ $# -eq 3 ] || usage
+    body=$3
+    case "$body" in
+      *'
+'*) echo "threshold-log: the event must be one line of JSON" >&2; exit 2 ;;
+    esac
+    case "$body" in
+      '{'*'}') ;;
+      *) echo "threshold-log: the event must be a JSON object, {...}" >&2; exit 2 ;;
+    esac
+    case "$body" in
+      *'"seq"'*|*'"at_ms"'*|*'"from"'*)
+        echo "threshold-log: leave out seq, at_ms and from; they are filled in" >&2; exit 2 ;;
+    esac
+    mkdir -p "$(dirname "$log")"
+    n=$(lines)
+    u=$(unread_count "$n")
+    if [ "$u" -gt 0 ]; then
+      echo "threshold-log: $u unread line(s) from the reviewer or Threshold. Nothing was written." >&2
+      echo "threshold-log: run: threshold-log read $log" >&2
+      exit 3
+    fi
+    rest=${body#\{}
+    rest=$(printf '%s' "$rest" | sed 's/^[[:space:]]*//')
+    sep=","
+    [ "$rest" = "}" ] && sep=""
+    seq=$((n + 1))
+    printf '{"seq":%s,"at_ms":%s000,"from":"agent"%s%s\n' "$seq" "$(date +%s)" "$sep" "$rest" >> "$log"
+    echo "threshold-log: wrote seq $seq" >&2
+    ;;
+  read)
+    [ -f "$log" ] || { echo "threshold-log: no log at $log" >&2; exit 1; }
+    do_read
+    ;;
+  wait)
+    [ -f "$log" ] || { echo "threshold-log: no log at $log" >&2; exit 1; }
+    limit=${3:-0}
+    start=$(date +%s)
+    while [ "$(unread_count "$(lines)")" -eq 0 ]; do
+      if [ "$limit" -gt 0 ] && [ $(( $(date +%s) - start )) -ge "$limit" ]; then
+        echo "threshold-log: nothing new after ${limit}s; wait again" >&2
+        exit 124
+      fi
+      sleep 2
+    done
+    do_read
+    ;;
+  cursor)
+    get_cursor
+    ;;
+  *)
+    usage
+    ;;
+esac

@@ -73,14 +73,16 @@
     </ol>
 
     <h2 id="agent"><span class="n">03</span>Hooking up an agent</h2>
-    <p>The agent's half of Threshold is the <b><code>threshold-review</code> skill</b>: one Markdown file that tells an agent when to ask for a review and how to write one. It covers the brief, the bundle, flags, reading Threshold's diagnostics, answering your notes, revising, and acting on your verdict.</p>
+    <p>The agent's half of Threshold is the <b><code>threshold-review</code> skill</b>: a Markdown file that tells an agent when to ask for a review and how to write one, and a small script, <code>threshold-log</code>, that it runs to write to the review and read your replies. It covers the brief, the bundle, flags, reading Threshold's diagnostics, answering your notes, revising, and acting on your verdict.</p>
+    <p>The script remembers which of your lines the agent has read, and won't let it write to the review while one of them is still unread. A note you leave while the agent is busy with an earlier one gets answered too.</p>
     <h3>Claude Code</h3>
     <p>Until your first review arrives, Threshold's main pane has an <b>Install for Claude Code</b> button. It copies the skill into <code>~/.claude/skills/threshold-review/</code>. From a clone of the repository, you can copy it yourself:</p>
     <pre><code>mkdir -p ~/.claude/skills/threshold-review
-cp skills/threshold-review/SKILL.md ~/.claude/skills/threshold-review/</code></pre>
+cp skills/threshold-review/SKILL.md skills/threshold-review/threshold-log ~/.claude/skills/threshold-review/</code></pre>
+    <p>If the button says a different copy is already there, it's usually an older one from before the script. Replace it.</p>
     <p>Then ask for it the way you'd ask a person: "review this in Threshold", "let me approve this first", "show me the diff before you push". The skill also tells the agent to reach for Threshold on its own before anything destructive or wide-reaching.</p>
     <h3>Any other agent</h3>
-    <p>Give it the contents of <code>SKILL.md</code>. There's no SDK, server or API to install. An agent that can run shell commands, append a line to a file and read one back can use Threshold.</p>
+    <p>Give it the contents of <code>SKILL.md</code>, and put <code>threshold-log</code> somewhere it can run it. The script is plain <code>sh</code> and <code>awk</code>. There's no SDK, server or API to install. An agent that can run shell commands, append a line to a file and read one back can use Threshold.</p>
     <div class="aside"><span class="k">when</span>The skill tells agents to use Threshold for changes that are hard to reverse or too large to judge from a sentence, and not for small fixes.</div>
 
     <h2 id="inbox"><span class="n">04</span>The inbox</h2>
