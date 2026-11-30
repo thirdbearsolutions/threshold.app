@@ -12,7 +12,7 @@ import { repeatedFlags } from "./threads";
 import { arrange, projectName, projectsIn, type InboxView } from "./inbox";
 import { fileRun, pathOf, runsOf, type FileRun, type HunkEntry } from "./outline";
 import { ScrollMemory } from "./scroll";
-import { changesOf, isMarkdown, renderMarkdown, resolveRepoPath } from "./markdown";
+import { changesOf, isMarkdown, proseText, renderMarkdown, renderProse, renderProseInline, resolveRepoPath } from "./markdown";
 import { foldUnchanged } from "./mdfold";
 import { activates, linkAction, linkTitle, OpenOnce } from "./links";
 import { formatTime, h } from "./util";
@@ -423,6 +423,9 @@ function composer(key: string, placeholder: string, rows: number, onSubmit: () =
   return h("textarea", {
     class: "field composer",
     placeholder,
+    // What is sent is shown as Markdown, to the reviewer and in the log
+    // the agent reads as written.
+    title: "Markdown renders once sent: `code` in backticks, a blank line between paragraphs.",
     rows: String(rows),
     "data-draft": key,
     onInput: (e) => drafts.input(key, (e.target as HTMLTextAreaElement).value),
@@ -993,6 +996,44 @@ function placeOf(note: SessionEvent): { file: string; line: number; status: Line
   return note.file && note.line != null ? { file: note.file, line: note.line, status: "current" } : null;
 }
 
+/** Links in rendered Markdown: a tooltip saying where each goes, and a
+ *  different look for the ones that open in the browser. Following them
+ *  is the document's handler (onLinkEvent). */
+function dressLinks(root: ParentNode): void {
+  for (const a of root.querySelectorAll("a")) {
+    const href = a.getAttribute("href");
+    a.title = linkTitle(href);
+    if (linkAction(href).kind === "open") a.classList.add("ext");
+    // A link that goes nowhere has no address for the webview to follow
+    // by some route the handler does not see (its tooltip still says
+    // where it pointed), and is not a stop on the way through with Tab.
+    else a.removeAttribute("href");
+  }
+}
+
+/** Rendered messages, by their text: the same few are drawn again on
+ *  every render, and parsing each one each time adds up in a long
+ *  review. */
+const proseCache = new Map<string, string>();
+
+/** What someone wrote in the review (a note, a reply, the brief, a
+ *  chapter's summary), with its Markdown rendered. `inline` is for a
+ *  one-line piece, which gets no paragraph around it. */
+function prose(text: string, cls: string, inline = false): HTMLElement {
+  const key = `${inline ? "i" : "b"}${text}`;
+  let html = proseCache.get(key);
+  if (html === undefined) {
+    html = inline ? renderProseInline(text) : renderProse(text);
+    if (proseCache.size > 2000) proseCache.clear();
+    proseCache.set(key, html);
+  }
+  const el = h("div", { class: `prose ${cls}` });
+  // markdown-it with HTML disabled: every tag here is one it wrote.
+  el.innerHTML = html;
+  dressLinks(el);
+  return el;
+}
+
 /** The note's own record of the code it was about, for a note whose code
  *  the revision changed. It is still worth reading; it is no longer a
  *  claim about the line it sits beside. */
@@ -1009,15 +1050,35 @@ function renderInlineNote(note: SessionEvent, stale = false): HTMLElement {
   const rest = threadOf(note.seq).slice(1);
   const latest = rest[rest.length - 1];
   const unread = unreadIn(note.seq);
+  // Not a <button>: the note's text is rendered Markdown, which may hold
+  // a list, a code block or a link, and a button may hold none of them.
+  const open = (e: Event) => {
+    // A link in the note is followed, and a selection is being copied:
+    // neither is a request to open the thread.
+    if (e.target instanceof Element && e.target.closest("a[href]")) return;
+    // (Only a selection in this note: one left somewhere else on the
+    // page must not make the note dead to clicks.)
+    const sel = getSelection();
+    if (e.type === "click" && sel && !sel.isCollapsed && e.currentTarget instanceof Node && e.currentTarget.contains(sel.anchorNode)) return;
+    // Here, over the review pane, rather than in the chat pane: reading
+    // a note where it sits is part of reading the code, and the chat
+    // pane may be in the middle of a different conversation.
+    openThread(note.seq);
+  };
   return h(
-    "button",
+    "div",
     {
       class: `inline-note${stale ? " stale" : ""}${unread ? " unread" : ""}`,
+      role: "button",
+      tabindex: "0",
       title: stale ? "This annotation was written against a different version of this line" : "Open this thread",
-      // Here, over the review pane, rather than in the chat pane: reading
-      // a note where it sits is part of reading the code, and the chat
-      // pane may be in the middle of a different conversation.
-      onClick: () => openThread(note.seq),
+      onClick: open,
+      onKeydown: (e) => {
+        const k = e as KeyboardEvent;
+        if (k.target !== k.currentTarget || (k.key !== "Enter" && k.key !== " ")) return;
+        k.preventDefault();
+        open(k);
+      },
     },
     stale ? renderStaleAnchor(note) : "",
     h(
@@ -1026,14 +1087,14 @@ function renderInlineNote(note: SessionEvent, stale = false): HTMLElement {
       note.flag
         ? h("span", { class: `who flag ${note.flag}`, text: `${flagGlyph(note.flag)} ${FLAG_WORD[note.flag] ?? ""}` })
         : h("span", { class: `who ${note.from === "agent" ? "agent" : "human"}`, text: note.from === "agent" ? "claude" : "you" }),
-      h("span", { text: note.text ?? "" }),
+      prose(note.text ?? "", "note-text"),
     ),
     latest
       ? h(
           "div",
           { class: "note-body reply" },
           h("span", { class: `who ${latest.from}`, text: latest.from === "agent" ? "claude" : "you" }),
-          h("span", { class: "note-latest", text: latest.text ?? "" }),
+          h("span", { class: "note-latest", text: proseText(latest.text ?? "") }),
         )
       // Only a question is waiting on an answer. A flag is Claude's own
       // pointer, so saying it awaits Claude reads as a stuck thread when
@@ -1148,7 +1209,7 @@ function renderThreadMessages(root: SessionEvent, events: SessionEvent[]): HTMLE
             : h("span", { class: `who ${e.from === "agent" ? "agent" : e.from === "threshold" ? "threshold" : "human"}`, text: e.from === "agent" ? "claude" : e.from === "threshold" ? "threshold" : "you" }),
           h("span", { class: "msg-time", text: ago(e.at_ms) }),
         ),
-        h("div", { class: "msg-text", text: e.text ?? "" }),
+        prose(e.text ?? "", "msg-text"),
       ),
     ),
     events.length === 1 && !root.flag && root.from !== "agent" ? h("div", { class: "note-pending", text: "Claude has not replied yet." }) : "",
@@ -1287,13 +1348,7 @@ function renderMarkdownRun(run: FileRun): HTMLElement {
   tpl.innerHTML = html;
   // Links are followed by the handler on the document (onLinkEvent): a
   // web or mail link opens in the browser, anything else stays put.
-  for (const a of tpl.content.querySelectorAll("a")) {
-    const href = a.getAttribute("href");
-    a.title = linkTitle(href);
-    if (linkAction(href).kind === "open") a.classList.add("ext");
-    // A link that goes nowhere is not a stop on the way through with Tab.
-    else a.tabIndex = -1;
-  }
+  dressLinks(tpl.content);
   // Images the document keeps in the repo, from the review's commit.
   for (const span of tpl.content.querySelectorAll<HTMLElement>("[data-local-src]")) {
     const at = resolveRepoPath(run.path, span.dataset.localSrc!);
@@ -1437,7 +1492,7 @@ function renderChapter(ch: Chapter, index: number): HTMLElement {
         "div",
         {},
         h("div", { class: "chapter-title", text: ch.title }),
-        ch.summary ? h("div", { class: "chapter-summary", text: ch.summary }) : "",
+        ch.summary ? prose(ch.summary, "chapter-summary") : "",
       ),
     ),
     ...(hunks.length ? hunks : [h("div", { class: "chapter-empty muted", text: "No hunks in this chapter." })]),
@@ -1941,8 +1996,8 @@ function renderBrief(): HTMLElement | string {
     "div",
     { class: "brief" },
     h("div", { class: "brief-title", text: brief.title ?? "" }),
-    h("div", { class: "brief-summary", text: brief.summary ?? "" }),
-    ...(brief.implications ?? []).map((im) => h("div", { class: "brief-implication", text: im })),
+    prose(brief.summary ?? "", "brief-summary"),
+    ...(brief.implications ?? []).map((im) => prose(im, "brief-implication", true)),
   );
 }
 
@@ -2200,14 +2255,14 @@ function renderChannel(): HTMLElement {
           e.flag
             ? h("span", { class: `who flag ${e.flag}`, text: flagGlyph(e.flag) })
             : h("span", { class: `who ${e.from === "agent" ? "agent" : "human"}`, text: e.from === "agent" ? "claude" : "you" }),
-          h("span", { class: "chat-root-text", text: e.text ?? "" }),
+          h("span", { class: "chat-root-text", text: proseText(e.text ?? "") }),
         ),
         latest
           ? h(
               "div",
               { class: "thread-line latest" },
               h("span", { class: `who ${latest.from === "agent" ? "agent" : "human"}`, text: latest.from === "agent" ? "claude" : "you" }),
-              h("span", { class: "note-latest", text: latest.text ?? "" }),
+              h("span", { class: "note-latest", text: proseText(latest.text ?? "") }),
             )
           : "",
         h(
@@ -2287,7 +2342,7 @@ function renderPointers(pointers: SessionEvent[]): HTMLElement {
         "div",
         { class: "pointer-row" },
         h("button", { class: `anchor-chip line`, text: `${flagGlyph(p.flag ?? "context")} ${anchorLabel(p)}`, title: "Show in review", onClick: () => jumpToAnchor(p) }),
-        h("button", { class: "pointer-text", text: p.text ?? "", title: "Open this thread", onClick: () => openChatThread(p.seq) }),
+        h("button", { class: "pointer-text", text: proseText(p.text ?? ""), title: "Open this thread", onClick: () => openChatThread(p.seq) }),
       ),
     ),
   );
@@ -2492,7 +2547,9 @@ async function startTour(): Promise<void> {
       before: () => toChapter(threadChapter()),
       target: () => {
         const asked = state.events.find((e) => e.kind === "note" && e.from === "human" && e.file)?.text ?? "";
-        return [...document.querySelectorAll(".inline-note")].find((n) => !!asked && n.textContent?.includes(asked)) ?? document.querySelector(".diff-line.annotatable");
+        // Compared as words: the note on screen is its Markdown rendered.
+        const words = (t: string) => t.replace(/\s+/g, "");
+        return [...document.querySelectorAll(".inline-note")].find((n) => !!asked && words(n.textContent ?? "").includes(words(proseText(asked)))) ?? document.querySelector(".diff-line.annotatable");
       },
     },
     {
@@ -2782,7 +2839,7 @@ async function init(): Promise<void> {
       const threads = [...byThread].filter(([root]) => !looking.has(root));
       for (const [root, e] of threads.slice(0, 3)) {
         const r = state.events.find((x) => x.seq === root);
-        toast("Claude replied", (e.text ?? "").slice(0, 240), { review, thread: root }, r ? threadAnchor(r) : null);
+        toast("Claude replied", proseText(e.text ?? "").slice(0, 240), { review, thread: root }, r ? threadAnchor(r) : null);
       }
       if (threads.length > 3) {
         toast(`Claude replied in ${threads.length - 3} more threads`, "Open the conversation to read them.", { review, thread: null });

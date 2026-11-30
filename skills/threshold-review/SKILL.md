@@ -84,6 +84,37 @@ echo "$SESSION"     # remember it; every later step needs this literal path
 The event is one line of JSON in single quotes. Leave out `seq`,
 `at_ms` and `from`; the script refuses an event that has them.
 
+**What you write for the reviewer is rendered as Markdown**: the brief's
+`summary` and `implications`, a chapter's `summary`, and the `text` of a
+note, flag or reply. Write the way you would in a pull request comment:
+`code` in backticks, a fenced block for a snippet, a list for a list,
+`**bold**` for the one thing not to miss, a full `https://` link for
+anything the reviewer should open (it opens in their browser). Don't
+wrap lines or draw lists by hand.
+
+- Inside the JSON string a line break is `\n`, and the event is still
+  one line. A line break in your text is kept as a line break.
+- Put every identifier, file name and expression in backticks. Outside
+  them, Markdown reads `__init__` as bold and `a*b*c` as italics.
+- Each of the `implications` is one line: emphasis, code and links
+  render in it, a list or a code block does not.
+- Raw HTML is shown as text, and a task list (`- [ ]`) as plain
+  bullets. A `title` and a `revised` event's `note` are plain text.
+- Where a message is shown clipped (a list of threads, a notification)
+  only its words are shown, so open with a sentence rather than a
+  heading or a code block.
+
+Text with a `'` or a backtick in it is awkward inside single quotes,
+and double quotes make the shell run what is between backticks. Pass
+the event through a quoted heredoc instead, which takes it as written:
+
+```bash
+~/.claude/skills/threshold-review/threshold-log append ~/.threshold/reviews/2026-09-10-143005-shop.jsonl "$(cat <<'EVENT'
+{"kind":"reply","in_reply_to":2,"text":"It doesn't. `cover_url` asks once per card:\n\n```py\ncover = covers.cover_url(book)\n```"}
+EVENT
+)"
+```
+
 `repo` is required and must be absolute. The log has to be
 self-describing: the user may open this review tomorrow, in an app you
 never launched, long after your session has ended.
@@ -144,11 +175,12 @@ binaries are listed but not shown.
 **Links in a Markdown file open in the reviewer's browser.** A committed
 write-up is the place for the preview URL, the pull request and the
 ticket. A full `https://` or `mailto:` link opens when clicked, and so
-does a bare URL in the text. A relative link (`../src/foo.ts`) or an
+does a bare URL that starts with its scheme or with `www.` (a bare
+`example.com/docs` is not a link, and neither is `main.rs`). A relative link (`../src/foo.ts`) or an
 anchor (`#usage`) is fine to keep, since it works wherever else the
 file is read, but it does nothing in Threshold: when the reviewer needs
-to find a file, say its path in words too. This is for Markdown files
-in the diff; the text of a brief, note or reply is shown as written.
+to find a file, say its path in words too. The same goes for links in
+a brief, note or reply.
 
 A binary file has no `@@` lines. Its one hunk is the line git prints for
 it instead, verbatim:

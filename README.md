@@ -78,6 +78,10 @@ diff:
   review as a whole. The agent replies in a thread, and notes made
   against older code say so rather than silently re-anchoring. A note
   follows its line through an amend when the line is still there.
+- **Markdown in the conversation.** The brief, chapter summaries, notes,
+  flags and replies are rendered as Markdown, whoever wrote them: lists,
+  code blocks, tables, links. Raw HTML is shown as text. A clipped
+  preview shows the words alone.
 - **Markdown and images.** A changed Markdown file is rendered, with the
   changed blocks marked (an edited table row is tinted in place), and its
   relative images inline. Changed images
@@ -303,8 +307,8 @@ handed to the system (http, https and mailto, never `file:`, another
 app's scheme or anything git-option-shaped) and which pages the window
 may load (only Threshold's own).
 
-The UI's pure logic (the inbox, threads, drafts, Markdown rendering, what
-a link does, the outline, and the scroll invariant: a region's position is a function of
+The UI's pure logic (the inbox, threads, drafts, Markdown rendering for
+files and for messages, what a link does, the outline, and the scroll invariant: a region's position is a function of
 its key, and rendering never changes it) is tested with `npm test`.
 
 ## Status
