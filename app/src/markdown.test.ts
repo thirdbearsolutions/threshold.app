@@ -229,3 +229,49 @@ test("a file name is not a web link; an address that says it is one is", () => {
   assert.doesNotMatch(renderMarkdown("Edit main.rs and README.md.", none), /<a /);
   assert.match(renderMarkdown("See www.example.com/docs.", none), /<a href="http:\/\/www\.example\.com\/docs">/);
 });
+
+test("an edited paragraph marks the words that changed, not the whole paragraph", () => {
+  const f = file("@@ -1,3 +1,3 @@", [[" ", "Intro."], [" ", ""], ["-", "Covers are kept on the local disk for now."], ["+", "Covers are kept in a **storage bucket** for now."]]);
+  const html = renderMarkdown("Intro.\n\nCovers are kept in a **storage bucket** for now.\n", changesOf(f));
+  assert.match(html, /<p class="md-changed">Covers are kept <del class="md-del">on the local disk<\/del> <ins class="md-ins">in a<\/ins> <strong><ins class="md-ins">storage bucket<\/ins><\/strong> for now\.<\/p>/);
+});
+
+test("a paragraph replaced by a different one gets no word marks", () => {
+  const f = file("@@ -1 +1 @@", [["-", "Covers are kept on the local disk."], ["+", "Run the migration before deploying anything at all."]]);
+  const html = renderMarkdown("Run the migration before deploying anything at all.\n", changesOf(f));
+  assert.doesNotMatch(html, /md-ins|md-del/);
+  assert.match(html, /<p class="md-changed">/);
+});
+
+test("a paragraph that is wholly new gets no word marks", () => {
+  const f = file("@@ -1 +1,3 @@", [[" ", "Intro."], ["+", ""], ["+", "A new paragraph."]]);
+  assert.doesNotMatch(renderMarkdown("Intro.\n\nA new paragraph.\n", changesOf(f)), /md-ins|md-del/);
+});
+
+test("an edited table cell and an edited list item mark their words", () => {
+  const f = file("@@ -1,6 +1,6 @@", [
+    [" ", "| setting | value |"], [" ", "| --- | --- |"],
+    ["-", "| `COVERS_BUCKET` | the old covers bucket |"], ["+", "| `COVERS_BUCKET` | the new covers bucket |"],
+    [" ", ""],
+    ["-", "- run the one-off command twice"], ["+", "- run the one-off command once"],
+  ]);
+  const html = renderMarkdown("| setting | value |\n| --- | --- |\n| `COVERS_BUCKET` | the new covers bucket |\n\n- run the one-off command once\n", changesOf(f));
+  assert.match(html, /<td>the <del class="md-del">old<\/del> <ins class="md-ins">new<\/ins> covers bucket<\/td>/);
+  assert.match(html, /<code>COVERS_BUCKET<\/code>/);
+  assert.match(html, /run the one-off command <del class="md-del">twice<\/del> <ins class="md-ins">once<\/ins>/);
+});
+
+test("a changed word in inline code marks the code; words dropped from the end are shown at the end", () => {
+  const f = file("@@ -1 +1 @@", [["-", "Call `cover_path` for every book on the page today."], ["+", "Call `cover_key` for every book on the page."]]);
+  const html = renderMarkdown("Call `cover_key` for every book on the page.\n", changesOf(f));
+  assert.match(html, /<del class="md-del">cover_path<\/del> <code class="md-ins">cover_key<\/code>/);
+  assert.match(html, /page\. <del class="md-del">today<\/del><\/p>/);
+});
+
+test("removed words are escaped, and re-wrapping a paragraph marks nothing", () => {
+  const f = file("@@ -1 +1 @@", [["-", "Keep the b<script> tag out of every single page."], ["+", "Keep the tag out of every single page."]]);
+  const html = renderMarkdown("Keep the tag out of every single page.\n", changesOf(f));
+  assert.match(html, /<del class="md-del">b&lt;script<\/del>/);
+  const wrap = file("@@ -1,2 +1,2 @@", [["-", "one two three four"], ["-", "five six"], ["+", "one two three"], ["+", "four five six"]]);
+  assert.doesNotMatch(renderMarkdown("one two three\nfour five six\n", changesOf(wrap)), /md-ins|md-del/);
+});

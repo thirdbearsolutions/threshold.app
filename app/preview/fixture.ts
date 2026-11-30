@@ -114,13 +114,19 @@ index 0000000..5d1c2aa
 ${DOC.trimEnd().split("\n").map((l) => "+" + l).join("\n")}
 `;
 // ?docs=edited makes the file one that was already there, with one row
-// of its table edited, one removed above the last, and the rest unchanged.
+// of its table edited, one removed above the last, a few words of its
+// opening paragraph changed, and the rest unchanged.
 const DOC_LINES = DOC.trimEnd().split("\n");
 const ROW = DOC_LINES.findIndex((l) => l.includes("COVERS_BUCKET"));
 const DOC_EDIT_DIFF = `diff --git a/${DOC_PATH} b/${DOC_PATH}
 index 5d1c2aa..7be0c11 100644
 --- a/${DOC_PATH}
 +++ b/${DOC_PATH}
+@@ -3,2 +3,2 @@
+-Book covers are kept on the server's own disk. The [preview deployment](https://stacks-preview.example.com/books) shows
+-a broken image on a book with no cover, and the change is [pull request 214](https://github.com/example/stacks/pull/214).
++${DOC_LINES[2]}
++${DOC_LINES[3]}
 @@ -${ROW - 2},6 +${ROW - 2},5 @@
  ${DOC_LINES[ROW - 3]}
  ${DOC_LINES[ROW - 2]}
@@ -168,7 +174,7 @@ export const chapters = [
   { title: "Covers come from storage", summary: "The idea: a cover is a key in storage, not a file on this server.", hunks: [hunk("stacks/covers.py"), hunk("stacks/settings.py")] },
   { title: "Pages cope with a missing cover", summary: "A placeholder instead of a broken image, and a test for it.", hunks: [hunk("stacks/views.py"), hunk("tests/test_covers.py")] },
   { title: "Moving the files", summary: "A one-off command, and the irreversible part.", hunks: [hunk("stacks/commands/move_covers.py")] },
-  ...(withDocs ? [{ title: "The write-up", summary: "Where the preview and the pull request are.", hunks: [hunk(DOC_PATH)] }] : []),
+  ...(withDocs ? [{ title: "The write-up", summary: "Where the preview and the pull request are.", hunks: files.find((f) => path(f) === DOC_PATH)!.hunks.map((_, i) => hunk(DOC_PATH, i)) }] : []),
 ];
 
 const rev = "main...HEAD";

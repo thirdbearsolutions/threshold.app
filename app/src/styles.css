@@ -804,6 +804,10 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .md-doc .md-removed::after { content: "− " attr(data-removed) " removed"; position: absolute; left: -30px; top: -.95em; font: var(--fs-2xs) var(--mono); color: var(--danger); white-space: nowrap; }
 .md-doc li.md-removed::after { left: calc(-30px - 1.5em); }
 .md-doc .md-removed-after::after { top: auto; bottom: -1.2em; }
+/* Inside an edited block: the words that are new, and the words that
+   went. A small edit reads as a small edit. */
+.md-doc ins.md-ins, .md-doc code.md-ins { background: color-mix(in srgb, var(--success) 24%, transparent); text-decoration: none; border-radius: 2px; padding: 0 1px; }
+.md-doc del.md-del { color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, transparent); text-decoration: line-through; border-radius: 2px; padding: 0 1px; }
 /* A table row draws its marks from its first cell. A row that draws
    them itself gets them laid out as a cell by WebKit, which pushes the
    row's own cells a column to the right. */
