@@ -175,7 +175,8 @@ binaries are listed but not shown.
 **Links in a Markdown file open in the reviewer's browser.** A committed
 write-up is the place for the preview URL, the pull request and the
 ticket. A full `https://` or `mailto:` link opens when clicked, and so
-does a bare URL in the text. A relative link (`../src/foo.ts`) or an
+does a bare URL that starts with its scheme (`www.example.com` alone
+is not a link, and neither is `main.rs`). A relative link (`../src/foo.ts`) or an
 anchor (`#usage`) is fine to keep, since it works wherever else the
 file is read, but it does nothing in Threshold: when the reviewer needs
 to find a file, say its path in words too. The same goes for links in
