@@ -6,11 +6,10 @@ What changed in Threshold, newest first, for anyone deciding whether to update.
 
 ### Added
 
-- Threshold now tells you, and the agent, when the agent has revised the change past one of your notes without answering it. The note is named in the conversation and the finding clears once it is answered, whatever version of the skill the agent has.
-- The review skill now stays current: installing Threshold from a checkout installs the skill too, the commit hook replaces an older unedited copy, and `scripts/install.sh --check` reports a stale one.
+- If your agent sends a new version of the change without replying to one of your comments, Threshold now puts a warning in the review's chat naming that comment. The agent sees it too. The warning greys out once the agent replies. This works even when the agent's instructions are out of date.
+- If you build Threshold from its source, installing it now also installs the agent's review instructions (the `threshold-review` skill) for Claude Code and keeps them up to date as you pull. `scripts/install.sh --check` tells you when your copy is old. A copy you edited yourself is left alone.
 
 ### Fixed
 
-- A flag your agent sends again after each revision now shows once on its line, instead of stacking one copy per revision. Copies you have answered stay as conversations.
-
-- Your agent no longer misses a note you leave while it is busy answering an earlier one. The review skill now writes and reads through a small script that remembers what the agent has read and refuses to write while one of your lines is unread. Reinstall the skill to get it.
+- When your agent pins the same remark to the same line after every revision, you now see it once instead of a growing stack. Copies you already replied to stay as their own threads.
+- Your agent no longer misses a comment you leave while it is busy with an earlier one: it now checks for new comments before writing anything. To get it, reinstall the agent's instructions as chapter 3 of the user guide describes, or run `scripts/install.sh` again if you build from source.
