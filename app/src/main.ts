@@ -1051,7 +1051,10 @@ function renderInlineNote(note: SessionEvent, stale = false): HTMLElement {
     // A link in the note is followed, and a selection is being copied:
     // neither is a request to open the thread.
     if (e.target instanceof Element && e.target.closest("a[href]")) return;
-    if (e.type === "click" && String(getSelection() ?? "") !== "") return;
+    // (Only a selection in this note: one left somewhere else on the
+    // page must not make the note dead to clicks.)
+    const sel = getSelection();
+    if (e.type === "click" && sel && !sel.isCollapsed && e.currentTarget instanceof Node && e.currentTarget.contains(sel.anchorNode)) return;
     // Here, over the review pane, rather than in the chat pane: reading
     // a note where it sits is part of reading the code, and the chat
     // pane may be in the middle of a different conversation.

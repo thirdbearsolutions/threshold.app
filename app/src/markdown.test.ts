@@ -153,3 +153,15 @@ test("a clipped preview is the words without the Markdown", () => {
   assert.equal(proseText("**Yes.** Once per `book card`:\n\n- twenty at most\n- [cached](https://example.com)\n\n```py\nx = 1\n```"), "Yes. Once per book card: twenty at most cached x = 1");
   assert.equal(proseText("plain words"), "plain words");
 });
+
+test("a clipped preview keeps punctuation against the word before it", () => {
+  assert.equal(proseText("**Irreversible**: see [the doc](https://example.com). (Not *this*.)"), "Irreversible: see the doc. (Not this.)");
+});
+
+test("a file name is not a web link; an address with its scheme is", () => {
+  const html = renderProse("see main.rs, run.sh, README.md and www.example.org, or https://example.com/a and <mailto:a@example.com>");
+  assert.equal((html.match(/<a /g) ?? []).length, 2);
+  assert.match(html, /href="https:\/\/example\.com\/a"/);
+  assert.match(html, /href="mailto:a@example\.com"/);
+  assert.doesNotMatch(renderMarkdown("Edit main.rs and README.md.", none), /<a /);
+});

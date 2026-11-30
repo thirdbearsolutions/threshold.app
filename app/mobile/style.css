@@ -265,7 +265,7 @@ button.push-row { border-left: 4px solid var(--machine); }
 .msg-md a { color: inherit; text-decoration: underline dotted; }
 .msg-md a.ext { text-decoration: underline; }
 .msg-md table { border-collapse: collapse; display: block; overflow-x: auto; max-width: 100%; margin: 0 0 .6em; }
-.msg-md th, .msg-md td { border: 1px solid var(--line); padding: 3px 8px; }
+.msg-md th, .msg-md td { border: 1px solid var(--line); padding: 3px 8px; overflow-wrap: normal; word-break: normal; }
 .md-doc a.ext { text-decoration: underline; }
 .msg-md blockquote { border-left: 3px solid currentColor; opacity: .8; padding-left: 8px; }
 

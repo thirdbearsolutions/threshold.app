@@ -123,6 +123,10 @@ function addClass(t: Token, cls: string): void {
 
 function createRenderer(): MarkdownIt {
   const md = new MarkdownIt({ html: false, linkify: true, typographer: false });
+  // Only an address written with its scheme becomes a link. Guessing
+  // from a bare name turns `main.rs`, `run.sh` and `README.md` into web
+  // links, since each ends in some country's domain.
+  md.linkify.set({ fuzzyLink: false });
   md.renderer.rules.image = (tokens, idx) => {
     const t = tokens[idx];
     const src = t.attrGet("src") ?? "";
@@ -237,7 +241,9 @@ export function proseText(text: string): string {
       if (t.type === "inline" && t.children) walk(t.children);
       else if (t.type === "text" || t.type === "code_inline" || t.type === "fence" || t.type === "code_block") out.push(t.content);
       else if (t.type === "image") out.push(t.content);
-      else if (t.type === "softbreak" || t.type === "hardbreak" || t.type.endsWith("_close")) out.push(" ");
+      // A space where a line or a block ended, not where bold or a link
+      // did: "**Yes**." is "Yes.", not "Yes .".
+      else if (t.type === "softbreak" || t.type === "hardbreak" || (t.block && t.nesting === -1)) out.push(" ");
     }
   };
   walk(prose.parse(text, {}));
