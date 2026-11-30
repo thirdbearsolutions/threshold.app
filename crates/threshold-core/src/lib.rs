@@ -26,6 +26,6 @@ pub use pin::{digest, is_object_id, parse_range, Pin, Range};
 pub use revision::{validate_revision, RevisionError, MAX_REVISION_LEN};
 pub use facts::{summarize, DiffFacts};
 pub use session::{
-    append as append_event, chapter_state, flag_counts, flagged, thread, current_bundle, current_pin, current_revision, diagnose, last_seq, read as read_session, read_since, verdict as session_verdict,
+    append as append_event, chapter_state, flag_counts, flagged, thread, current_bundle, current_pin, current_revision, diagnose, last_seq, read as read_session, read_since, skipped_notes, verdict as session_verdict,
     Author, Body, ChapterState, Event, Flag, Mark,
 };

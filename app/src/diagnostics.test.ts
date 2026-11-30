@@ -37,3 +37,18 @@ test("only the agent replaces things", () => {
   const events = [diag(1, "bundle_incomplete"), ev(2, { from: "human", kind: "note", text: "hm" }), ev(3, { from: "threshold", kind: "pinned" })];
   assert.deepEqual(currentDiagnostics(events).map((e) => e.seq), [1]);
 });
+
+test("a skipped-note finding is retired once each note it names is answered", () => {
+  const skipped = { ...diag(19, "note_skipped"), detail: ["seq 17: hoping for a better type"] };
+  const events = [
+    ev(14, { from: "human", text: "first" }),
+    ev(16, { kind: "reply", in_reply_to: 14 }),
+    ev(17, { from: "human", in_reply_to: 16, text: "hoping for a better type" }),
+    ev(18, { kind: "revised" }),
+    skipped,
+  ];
+  assert.equal(isRetired(events, skipped), false);
+  // Claude answers the thread's root rather than the note itself: still an answer.
+  events.push(ev(20, { kind: "reply", in_reply_to: 14 }));
+  assert.equal(isRetired(events, skipped), true);
+});

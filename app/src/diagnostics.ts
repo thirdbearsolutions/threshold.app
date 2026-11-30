@@ -13,6 +13,7 @@ import type { SessionEvent } from "./api";
  *  history, and showing it as current tells the reviewer a fixed bundle
  *  is still broken. */
 export function isRetired(events: SessionEvent[], d: SessionEvent): boolean {
+  if (d.code === "note_skipped" && skippedNotesAnswered(events, d)) return true;
   const bundleFinding = (d.code ?? "").startsWith("bundle_");
   return events.some(
     (e) => e.seq > d.seq && e.from === "agent" && (e.kind === "revised" || (bundleFinding && e.kind === "bundle")),
@@ -22,4 +23,22 @@ export function isRetired(events: SessionEvent[], d: SessionEvent): boolean {
 /** The diagnostics that still stand, in log order. */
 export function currentDiagnostics(events: SessionEvent[]): SessionEvent[] {
   return events.filter((e) => e.kind === "diagnostic" && !isRetired(events, e));
+}
+
+/** Whether every note a `note_skipped` finding names has since been
+ *  answered in its thread. The finding lists them as `seq N: …`; once
+ *  the agent has replied to each, the finding is history. */
+function skippedNotesAnswered(events: SessionEvent[], d: SessionEvent): boolean {
+  const seqs = (d.detail ?? []).map((line) => /^seq (\d+):/.exec(line)?.[1]).filter((x): x is string => !!x).map(Number);
+  if (!seqs.length) return false;
+  const parent = new Map(events.map((e) => [e.seq, e.in_reply_to ?? null]));
+  const rootOf = (seq: number) => {
+    let s = seq;
+    for (let p = parent.get(s); p != null && p < s; p = parent.get(s)) s = p;
+    return s;
+  };
+  return seqs.every((n) => {
+    const root = rootOf(n);
+    return events.some((e) => e.from === "agent" && e.seq > n && e.in_reply_to != null && rootOf(e.in_reply_to) === root);
+  });
 }

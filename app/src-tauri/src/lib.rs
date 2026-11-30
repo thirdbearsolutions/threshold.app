@@ -746,6 +746,18 @@ fn check_inbox(dir: &Path, checked: &mut HashMap<PathBuf, usize>, settle: Durati
     any
 }
 
+/// One line of a `note_skipped` finding: the note's seq, which the UI
+/// reads back to tell when it has been answered, and how it starts.
+fn skipped_detail(e: &Event) -> String {
+    let text = match &e.body {
+        Body::Note { text, .. } => text.as_str(),
+        _ => "",
+    };
+    let short: String = text.chars().take(80).collect();
+    let more = if text.chars().count() > 80 { "…" } else { "" };
+    format!("seq {}: {short}{more}", e.seq)
+}
+
 /// Check a pushed review and report anything wrong back into its log.
 ///
 /// The agent is already tailing the log for notes and a verdict, so this
@@ -756,6 +768,25 @@ fn check_inbox(dir: &Path, checked: &mut HashMap<PathBuf, usize>, settle: Durati
 pub(crate) fn run_checks(path: &PathBuf, revision: Option<String>) {
     let _checking = CHECKING.lock().unwrap_or_else(|e| e.into_inner());
     let events = threshold_core::read_session(path);
+
+    // About the conversation, not the code, so it is checked whatever
+    // state the repo is in.
+    let skipped = threshold_core::skipped_notes(&events);
+    if !skipped.is_empty() {
+        let n = skipped.len();
+        let _ = threshold_core::diagnose(
+            path,
+            revision.clone(),
+            "note_skipped",
+            format!(
+                "{} from the reviewer {} no reply, and the agent has sent a revision or bundle since. Read the log from where you last read it and answer {}. If you are already on it, reply and this clears.",
+                if n == 1 { "A note".to_string() } else { format!("{n} notes") },
+                if n == 1 { "has" } else { "have" },
+                if n == 1 { "it" } else { "each" },
+            ),
+            skipped.iter().map(|e| skipped_detail(e)).collect(),
+        );
+    }
     let brief = events.iter().find_map(|e| match &e.body {
         Body::Brief { repo, .. } => Some(repo.clone()),
         _ => None,
@@ -1921,6 +1952,32 @@ mod tests {
         let len = threshold_core::read_session(&p).len();
         assert!(!check_inbox(inbox.path(), &mut checked, Duration::ZERO));
         assert_eq!(threshold_core::read_session(&p).len(), len);
+    }
+
+    #[test]
+    fn an_agent_that_revises_past_a_reviewer_note_is_told_about_it() {
+        let dir = repo();
+        let inbox = tempfile::tempdir().unwrap();
+        let p = push(inbox.path(), "skipped.jsonl", dir.path().to_str().unwrap());
+        let mut checked = HashMap::new();
+        check_inbox(inbox.path(), &mut checked, Duration::ZERO);
+
+        let rev = Some("main...HEAD".to_string());
+        let note = |text: &str| Body::Note { text: text.into(), file: None, line: None, line_content: None, chapter: None, in_reply_to: None, flag: None };
+        let asked = threshold_core::append_event(&p, Author::Human, rev.clone(), note("why this type?")).unwrap();
+        threshold_core::append_event(&p, Author::Agent, rev.clone(), Body::Revised { to: "main...HEAD".into(), note: None }).unwrap();
+        check_inbox(inbox.path(), &mut checked, Duration::ZERO);
+        let found = threshold_core::read_session(&p).into_iter().find_map(|e| match e.body {
+            Body::Diagnostic { code, detail, .. } if code == "note_skipped" => Some(detail),
+            _ => None,
+        });
+        assert_eq!(found, Some(vec![format!("seq {}: why this type?", asked.seq)]));
+
+        // Answered, there is nothing more to say about it.
+        threshold_core::append_event(&p, Author::Agent, rev.clone(), Body::Reply { text: "because".into(), in_reply_to: Some(asked.seq) }).unwrap();
+        let before = codes(&p).iter().filter(|c| *c == "note_skipped").count();
+        check_inbox(inbox.path(), &mut checked, Duration::ZERO);
+        assert_eq!(codes(&p).iter().filter(|c| *c == "note_skipped").count(), before);
     }
 
     #[test]

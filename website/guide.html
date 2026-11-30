@@ -147,6 +147,7 @@ and tell me what you couldn't work out from the code.</code></pre>
       <tr><td>The hunk count is red</td><td>The agent's narrative leaves something out. The missing hunks are listed in their own section. Ask the agent for a complete bundle, or read them in the files view.</td></tr>
       <tr><td>A warning across the diff</td><td>The review isn't pinned and part of it is the working tree. Ask for a committed two-commit range.</td></tr>
       <tr><td>A note says it was made on older code</td><td>The agent revised since. Check whether the line you asked about still says what it said.</td></tr>
+      <tr><td>A <code>note_skipped</code> finding in the conversation</td><td>The agent sent a revision or a new narrative after one of your notes and never answered it. The finding names the note, and it clears once the agent replies. If it stays, tell the agent in chat. Its skill may be out of date (<code>scripts/install.sh --check</code>).</td></tr>
       <tr><td>A flag you expected isn't there</td><td>Its quoted text didn't match the line, so Threshold dropped it.</td></tr>
       <tr><td>The phone says the Mac isn't there</td><td>Threshold isn't running on that Mac, or Tailscale is off on one side.</td></tr>
       <tr><td>Nothing ever arrives</td><td>The agent doesn't have the skill, or is writing somewhere other than <code>~/.threshold/reviews/</code>.</td></tr>
@@ -198,7 +199,7 @@ npm test            # the UI's pure logic
 cargo test          # the diff parser, logs, pinning, the phone server
 ../scripts/build-git.sh   # the git the app carries (THIRD_PARTY_NOTICES.md)
 npm run app:build   # bundles land in target/release/bundle/</code></pre>
-    <p>On a Mac, <code>scripts/install.sh</code> builds and installs it into <code>/Applications</code>, and <code>scripts/install-hooks.sh</code> keeps it current as you pull.</p>
+    <p>On a Mac, <code>scripts/install.sh</code> builds and installs it into <code>/Applications</code>, and <code>scripts/install-hooks.sh</code> keeps it current as you pull. Both keep the <code>threshold-review</code> skill in <code>~/.claude/skills</code> current too, unless you've edited your copy.</p>
     <p>The source is MIT-licensed, and <a data-repo="">the repository</a> is on GitHub.</p>
   </article>
 </div>
