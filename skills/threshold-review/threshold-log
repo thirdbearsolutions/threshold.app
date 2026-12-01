@@ -108,6 +108,10 @@ elif v["kind"] == "revised" and not (isinstance(v.get("to"), str) and type(v.get
       *'"seq"'*|*'"at_ms"'*|*'"from"'*) why="leave out seq, at_ms and from; they are filled in" ;;
       *'"resolved"'*)
         if printf '%s' "$1" | grep -Eq '"thread"[[:space:]]*:[[:space:]]*[1-9][0-9]*[[:space:]]*[,}]'; then why=""; else why="a resolved event needs \"thread\": the seq of a note in the thread, as a whole number"; fi ;;
+      *'"revised"'*)
+        why=""
+        printf '%s' "$1" | grep -Eq '"to"[[:space:]]*:[[:space:]]*"' || why="a revised event needs \"to\": the revision as a string, and \"restart\", if given, must be true or false"
+        if printf '%s' "$1" | grep -q '"restart"' && ! printf '%s' "$1" | grep -Eq '"restart"[[:space:]]*:[[:space:]]*(true|false)[[:space:]]*[,}]'; then why="a revised event needs \"to\": the revision as a string, and \"restart\", if given, must be true or false"; fi ;;
       *'"kind"'*) why="" ;;
       *) why="the event needs a \"kind\"" ;;
     esac
