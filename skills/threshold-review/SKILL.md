@@ -387,8 +387,14 @@ new file.** A new file is a second review: the reviewer sees two near
 identical entries, a note left on the old one reaches nobody, and a
 verdict can land on the copy you stopped watching.
 
-Append a `revised` event with `"restart":true`, then send the review
-again as in steps 1 to 1c: a brief, a bundle and your flags.
+Append a `revised` event with `"restart":true` (a JSON boolean; `append`
+refuses anything else), then send the review again as in steps 1 to 1c:
+a brief, a bundle and your flags.
+
+Use a plain `revised` when you changed the code in answer to the
+conversation and the reviewer should carry on reading where they are.
+Use `"restart":true` when the review itself is starting over, and the
+old narrative, flags and marks would only mislead.
 
 ```bash
 ~/.claude/skills/threshold-review/threshold-log append ~/.threshold/reviews/2026-09-10-143005-shop.jsonl '{"kind":"revised","to":"main...HEAD","restart":true,"note":"reworked: covers now upload in batches"}'
@@ -404,7 +410,8 @@ or Threshold reports it as `note_skipped`. Without a new brief, the last
 one stands. Keep watching the same log; there is only one.
 
 After a rejection, a re-send is for a change you reworked to meet the
-reason, never the same diff again.
+reason, and only once the user has asked for the rework (the rejection
+reason itself can be that). Never re-send the same diff.
 
 ### 4. The verdict
 

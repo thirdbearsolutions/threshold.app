@@ -2389,7 +2389,8 @@ function renderChannel(): HTMLElement {
       items.push(h("div", { class: "chat-brief" }, renderBrief()));
     } else if (e.kind === "revised") {
       const what = e.restart ? "Claude re-sent this review" : `Claude revised → ${e.to ?? ""}`;
-      items.push(h("div", { class: `chat-divider${e.restart ? " restart" : ""}` }, h("span", { text: `${what}${e.note ? ` · ${e.note}` : ""}` })));
+      const said = `${what}${e.note ? ` · ${e.note}` : ""}`;
+      items.push(h("div", { class: `chat-divider${e.restart ? " restart" : ""}` }, h("span", { text: said, title: said })));
     } else if (e.kind === "diagnostic") {
       items.push(renderDiagnostic(e));
     } else if (e.kind === "note" && e.in_reply_to == null) {

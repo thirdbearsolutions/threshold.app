@@ -230,7 +230,9 @@ if (typeof location !== "undefined" && new URLSearchParams(location.search).has(
   events.push({ seq: n(), at_ms: at(), from: "human", revision: rev, kind: "resolved", thread: 7 });
   events.push({ seq: n(), at_ms: at(), from: "human", revision: rev, kind: "verdict", verdict: "rejected", reason: "Upload in batches, and keep the local file until the batch is confirmed." });
   events.push({ seq: n(), at_ms: at(), from: "agent", revision: rev, kind: "revised", to: rev, restart: true, note: "reworked: uploads in batches" });
-  events.push({ ...events[0], seq: n(), at_ms: at(), title: "Move book covers into storage, in batches", summary: "Covers now upload in batches of fifty, and a local file is deleted only once its batch is confirmed." });
+  events.push({ ...events[0], seq: n(), at_ms: at(), title: "Move book covers into storage, in batches", summary: "Covers now upload in batches of fifty, and a local file is deleted only once its batch is confirmed.",
+    implications: ["Irreversible once a batch is confirmed: its local covers are deleted", "Pages now depend on storage being reachable"] });
+  reviews[0].title = "Move book covers into storage, in batches";
   events.push({ ...events[1], seq: n(), at_ms: at() });
   events.push({ ...events[3], seq: n(), at_ms: at(), text: "Still the irreversible one, but it now runs only after the batch is confirmed." });
 }

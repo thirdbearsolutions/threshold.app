@@ -83,7 +83,8 @@ JS_CHECK='var v; try { v = JSON.parse(E) } catch (e) { r = "the event is not val
 if (!r && (v === null || typeof v !== "object" || Array.isArray(v))) r = "the event must be a JSON object, {...}";
 if (!r && typeof v.kind !== "string") r = "the event needs a \"kind\"";
 if (!r && ["seq", "at_ms", "from"].some(function (k) { return k in v })) r = "leave out seq, at_ms and from; they are filled in";
-if (!r && v.kind === "resolved" && !(typeof v.thread === "number" && v.thread >= 1 && /"thread"\s*:\s*[0-9]+\s*[,}]/.test(E))) r = "a resolved event needs \"thread\": the seq of a note in the thread, as a whole number";'
+if (!r && v.kind === "resolved" && !(typeof v.thread === "number" && v.thread >= 1 && /"thread"\s*:\s*[0-9]+\s*[,}]/.test(E))) r = "a resolved event needs \"thread\": the seq of a note in the thread, as a whole number";
+if (!r && v.kind === "revised" && (typeof v.to !== "string" || ("restart" in v && typeof v.restart !== "boolean"))) r = "a revised event needs \"to\": the revision as a string, and \"restart\", if given, must be true or false";'
 check_event() {
   if [ "$(uname)" = Darwin ] && command -v osascript >/dev/null 2>&1; then
     why=$(THRESHOLD_EVENT=$1 osascript -l JavaScript -e "ObjC.import('stdlib'); var E = \$.getenv('THRESHOLD_EVENT'), r = ''; $JS_CHECK r" 2>/dev/null) || why="the event could not be checked"
@@ -100,6 +101,7 @@ if not isinstance(v, dict): print("the event must be a JSON object, {...}")
 elif not isinstance(v.get("kind"), str): print("the event needs a \"kind\"")
 elif any(k in v for k in ("seq", "at_ms", "from")): print("leave out seq, at_ms and from; they are filled in")
 elif v["kind"] == "resolved" and not (type(v.get("thread")) is int and v["thread"] >= 1): print("a resolved event needs \"thread\": the seq of a note in the thread, as a whole number")
+elif v["kind"] == "revised" and not (isinstance(v.get("to"), str) and type(v.get("restart", False)) is bool): print("a revised event needs \"to\": the revision as a string, and \"restart\", if given, must be true or false")
 ' "$1" 2>/dev/null) || why="the event could not be checked"
   else
     case "$1" in
