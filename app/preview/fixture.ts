@@ -221,3 +221,16 @@ export const reviews = [
   { path: "2026-10-27-162000-docs.jsonl", title: "Rewrite the onboarding guide", repo: "/Users/you/code/docs", revision: rev, decided: false, last_at_ms: t - 70_000_000, events: 6, spoken: 6, archived: false },
   { path: "2026-10-27-110500-stacks.jsonl", title: "Bump Django to 5.2", repo: REPO, revision: rev, decided: true, last_at_ms: t - 90_000_000, events: 5, spoken: 4, archived: false },
 ];
+
+// ?resent: the reviewer rejected the first version, and Claude reworked
+// it and re-sent the review in place. The settled thread and the old
+// flags go into the history; the unanswered question (9) stays in view.
+if (typeof location !== "undefined" && new URLSearchParams(location.search).has("resent")) {
+  const n = () => events.length + 1;
+  events.push({ seq: n(), at_ms: at(), from: "human", revision: rev, kind: "resolved", thread: 7 });
+  events.push({ seq: n(), at_ms: at(), from: "human", revision: rev, kind: "verdict", verdict: "rejected", reason: "Upload in batches, and keep the local file until the batch is confirmed." });
+  events.push({ seq: n(), at_ms: at(), from: "agent", revision: rev, kind: "revised", to: rev, restart: true, note: "reworked: uploads in batches" });
+  events.push({ ...events[0], seq: n(), at_ms: at(), title: "Move book covers into storage, in batches", summary: "Covers now upload in batches of fifty, and a local file is deleted only once its batch is confirmed." });
+  events.push({ ...events[1], seq: n(), at_ms: at() });
+  events.push({ ...events[3], seq: n(), at_ms: at(), text: "Still the irreversible one, but it now runs only after the batch is confirmed." });
+}
