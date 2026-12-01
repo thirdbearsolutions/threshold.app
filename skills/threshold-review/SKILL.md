@@ -407,7 +407,8 @@ collapsed section the reviewer can open, and a verdict from before no
 longer counts, as after any revision. A thread the reviewer has not
 resolved stays in view, because their question still stands: answer it,
 or Threshold reports it as `note_skipped`. Without a new brief, the last
-one stands. Keep watching the same log; there is only one.
+one stands, and until your new bundle arrives the reviewer reads the
+plain file view: the old narrative is not offered. Keep watching the same log; there is only one.
 
 After a rejection, a re-send is for a change you reworked to meet the
 reason, and only once the user has asked for the rework (the rejection
