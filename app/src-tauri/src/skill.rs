@@ -214,7 +214,7 @@ mod tests {
             run(&["append", l, r#"{"kind":"bundle"}"#]);
             append_line(&log, r#"{"seq":3,"from":"human","kind":"note","text":"why?"}"#);
 
-            let refused = run(&["append", l, r#"{"kind":"revised"}"#]);
+            let refused = run(&["append", l, r#"{"kind":"revised","to":"main...HEAD"}"#]);
             assert_eq!(refused.status.code(), Some(3));
             assert_eq!(lines(&log).len(), 3, "nothing written while a note is unread");
 
@@ -222,6 +222,21 @@ mod tests {
             let out = String::from_utf8(read.stdout).unwrap();
             assert_eq!(out, "3: {\"seq\":3,\"from\":\"human\",\"kind\":\"note\",\"text\":\"why?\"}\n", "only the reviewer's line, numbered");
             assert!(run(&["append", l, r#"{"kind":"reply","in_reply_to":3}"#]).status.success());
+        }
+
+        #[test]
+        fn a_re_send_the_log_reader_would_drop_is_refused() {
+            let tmp = tempfile::tempdir().unwrap();
+            let log = tmp.path().join("r.jsonl");
+            let l = log.to_str().unwrap();
+            for bad in [r#"{"kind":"revised","to":"main...HEAD","restart":"true"}"#, r#"{"kind":"revised","restart":true}"#] {
+                let out = run(&["append", l, bad]);
+                assert_eq!(out.status.code(), Some(2), "{bad}");
+            }
+            assert!(!log.exists() || lines(&log).is_empty(), "nothing written");
+            assert!(run(&["append", l, r#"{"kind":"revised","to":"main...HEAD","restart":true}"#]).status.success());
+            let got = threshold_core::read_session(&log);
+            assert!(matches!(got[0].body, threshold_core::Body::Revised { restart: true, .. }), "and what it writes reads back as a re-send");
         }
 
         #[test]
