@@ -6,8 +6,8 @@ What changed in Threshold, newest first, for anyone deciding whether to update.
 
 ### Fixed
 
-- When your agent starts a review over, it now stays one review instead of turning up as a second copy in your inbox. The conversation restarts from the new brief, the earlier messages fold into one line you can open, and any question of yours nobody settled stays in view, so it can't be missed.
-- After you reject a change, if your agent sends a new version without answering one of your comments, Threshold now warns about that comment in the conversation. Before, the warning stopped once any verdict had been given.
+- When your agent reworks a change and sends the review again, it now stays one review in your inbox instead of a second copy. A line in the conversation marks the re-send, the earlier messages fold into one line you can open, any earlier verdict is cleared, and threads you haven't resolved stay in view.
+- If your agent sends a new version after you approve or reject a change, and hasn't replied to one of your comments, Threshold now puts a warning naming that comment in the conversation. Before, your earlier verdict turned this warning off.
 
 ## 2026-11-30
 
