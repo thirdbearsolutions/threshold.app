@@ -386,6 +386,14 @@ pub fn open_threads(events: &[Event]) -> Vec<&Event> {
         .collect()
 }
 
+/// The repo the review is about, from the brief it was last sent with.
+pub fn current_repo(events: &[Event]) -> Option<String> {
+    current_view(events).into_iter().find_map(|e| match e.body {
+        Body::Brief { repo, .. } => repo,
+        _ => None,
+    })
+}
+
 /// The `seq` of the agent's latest re-send (a `revised` event with
 /// `restart`), or 0 when the review has never been re-sent.
 pub fn restarted_at(events: &[Event]) -> u64 {
@@ -685,9 +693,15 @@ pub fn diagnose(
 /// Scoped to the revision on purpose: an older bundle describing an
 /// earlier state of the code is not a fallback, it is a hazard, so it is
 /// simply not returned.
+///
+/// A bundle from before the agent last re-sent the review is a reading of
+/// the review it replaced, so it isn't offered either, even under the same
+/// spec: until a new one arrives, the reviewer reads the plain files.
 pub fn current_bundle(path: &Path, revision: Option<&str>) -> Option<Vec<Chapter>> {
-    read(path).into_iter().rev().find_map(|e| match e.body {
-        Body::Bundle { chapters } if e.revision.as_deref() == revision => Some(chapters),
+    let events = read(path);
+    let since = restarted_at(&events);
+    events.into_iter().rev().find_map(|e| match e.body {
+        Body::Bundle { chapters } if e.revision.as_deref() == revision && e.seq > since => Some(chapters),
         _ => None,
     })
 }
@@ -1479,6 +1493,12 @@ mod tests {
         assert_eq!(chapter_state(&current_view(&events), "One").mark, None, "marks were about the old narrative");
         assert!(flagged(&current_view(&events)).is_empty(), "old flags are not carried over");
         assert_eq!(skipped_notes(&events).iter().map(|e| e.seq).collect::<Vec<_>>(), vec![7], "the agent re-sent past an unanswered note");
+        assert!(current_bundle(&p, rev.as_deref()).is_none(), "the old narrative is not offered under the same spec");
+        assert_eq!(current_repo(&events).as_deref(), Some("/tmp/repo"));
+        append(&p, Author::Agent, rev.clone(), Body::Brief { title: "Third go".into(), summary: "s".into(), implications: vec![], repo: Some("/tmp/other".into()) }).unwrap();
+        append(&p, Author::Agent, rev.clone(), Body::Bundle { chapters: vec![] }).unwrap();
+        assert_eq!(current_repo(&read(&p)).as_deref(), Some("/tmp/repo"), "the first brief since the re-send names the repo");
+        assert!(current_bundle(&p, rev.as_deref()).is_some(), "a bundle sent with the re-send is");
     }
 
     #[test]

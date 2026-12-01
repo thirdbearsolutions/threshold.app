@@ -575,11 +575,9 @@ fn session_path_for(app: &AppHandle) -> Option<PathBuf> {
 }
 
 /// The repo a session log is about, from its brief.
+/// The brief it was last sent with: a re-send may name another checkout.
 pub(crate) fn repo_of(path: &Path) -> Option<String> {
-    threshold_core::read_session(path).into_iter().find_map(|e| match e.body {
-        Body::Brief { repo, .. } => repo,
-        _ => None,
-    })
+    threshold_core::current_repo(&threshold_core::read_session(path))
 }
 
 /// Notice that an unpinned review's diff has changed under the reviewer.
@@ -789,12 +787,7 @@ pub(crate) fn run_checks(path: &PathBuf, revision: Option<String>) {
             skipped.iter().map(|e| skipped_detail(e)).collect(),
         );
     }
-    let brief = events.iter().find_map(|e| match &e.body {
-        Body::Brief { repo, .. } => Some(repo.clone()),
-        _ => None,
-    });
-
-    let Some(repo) = brief.flatten() else {
+    let Some(repo) = threshold_core::current_repo(&events) else {
         // Worse than an untidy narrative: without a repo the review
         // cannot be rendered at all, and the human has no way to know who
         // to tell.
@@ -1070,11 +1063,7 @@ fn open_review(app: AppHandle, path: String) -> Result<Vec<Event>, String> {
 /// The repo a review is about, taken from its brief.
 #[tauri::command]
 fn review_repo(app: AppHandle) -> Option<String> {
-    let path = session_path_for(&app)?;
-    threshold_core::read_session(&path).into_iter().find_map(|e| match e.body {
-        Body::Brief { repo, .. } => repo,
-        _ => None,
-    })
+    repo_of(&session_path_for(&app)?)
 }
 
 /// The narrative for the diff currently on screen, with the audit of how
