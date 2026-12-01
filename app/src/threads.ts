@@ -104,3 +104,32 @@ export function openThreads(events: SessionEvent[]): SessionEvent[] {
     (e) => e.kind === "note" && e.in_reply_to == null && isConversation(events, e) && resolutionOf(events, e.seq) !== "human",
   );
 }
+
+/** The `seq` of Claude's latest re-send (a `revised` event with
+ *  `restart`), or 0 when the review has never been re-sent. */
+export function restartedAt(events: SessionEvent[]): number {
+  return Math.max(0, ...events.filter((e) => e.from === "agent" && e.kind === "revised" && e.restart).map((e) => e.seq));
+}
+
+/** The review as it stands since Claude last re-sent it, and what came
+ *  before, which the reviewer can still open as history.
+ *
+ *  The view is everything from the re-send on, plus every thread from
+ *  before it the reviewer hasn't settled: a question about the old
+ *  version is still a question. With no re-send of its own brief, the
+ *  last brief stands. Mirrors `current_view` in the core crate. */
+export function splitAtRestart(events: SessionEvent[]): { view: SessionEvent[]; history: SessionEvent[] } {
+  const since = restartedAt(events);
+  if (!since) return { view: events, history: [] };
+  const kept = new Set<number>();
+  for (const root of openThreads(events)) {
+    if (root.seq < since) for (const e of threadOf(events, root.seq)) kept.add(e.seq);
+  }
+  if (!events.some((e) => e.seq >= since && e.kind === "brief")) {
+    const brief = [...events].reverse().find((e) => e.kind === "brief");
+    if (brief) kept.add(brief.seq);
+  }
+  const inView = (e: SessionEvent) =>
+    e.seq >= since || kept.has(e.seq) || (e.kind === "resolved" && e.thread != null && kept.has(rootOf(events, e.thread)));
+  return { view: events.filter(inView), history: events.filter((e) => !inView(e)) };
+}

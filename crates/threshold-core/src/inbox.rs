@@ -107,7 +107,8 @@ pub fn set_archived(dir: &Path, review: &Path, archived: bool) -> std::io::Resul
 
 fn summarise(path: &Path, archive: &Archive) -> ReviewSummary {
     let events = session::read(path);
-    let brief = events.iter().find_map(|e| match &e.body {
+    // The brief the review was last sent with: a re-send may retitle it.
+    let brief = session::current_view(&events).iter().find_map(|e| match &e.body {
         Body::Brief { title, repo, .. } => Some((title.clone(), repo.clone())),
         _ => None,
     });
@@ -274,9 +275,23 @@ mod tests {
         append(&p, Author::Human, None, Body::Verdict { verdict: Verdict::Approved, reason: None, digest: Some("d1".into()) }).unwrap();
         assert_eq!(waiting(dir.path()), 0);
 
-        append(&p, Author::Agent, None, Body::Revised { to: "main...HEAD".into(), note: Some("fixed the down path".into()) }).unwrap();
+        append(&p, Author::Agent, None, Body::Revised { to: "main...HEAD".into(), note: Some("fixed the down path".into()), restart: false }).unwrap();
         assert!(!list(dir.path())[0].decided, "the approval was of commits no longer handed over");
         assert_eq!(waiting(dir.path()), 1);
+    }
+
+    #[test]
+    fn a_re_sent_review_is_one_entry_titled_as_it_was_last_sent() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("r.jsonl");
+        append(&p, Author::Agent, Some("main...HEAD".into()), brief("First go", "/r")).unwrap();
+        append(&p, Author::Human, None, Body::Verdict { verdict: Verdict::Rejected, reason: Some("redo".into()), digest: None }).unwrap();
+        append(&p, Author::Agent, None, Body::Revised { to: "main...HEAD".into(), note: None, restart: true }).unwrap();
+        append(&p, Author::Agent, Some("main...HEAD".into()), brief("Second go", "/r")).unwrap();
+        let all = list(dir.path());
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].title, "Second go");
+        assert!(!all[0].decided, "the rejection was of the review it replaced");
     }
 
     #[test]
@@ -285,7 +300,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("r.jsonl");
         append(&p, Author::Agent, Some("v1".into()), brief("t", "/r")).unwrap();
-        append(&p, Author::Agent, Some("v2".into()), Body::Revised { to: "v2".into(), note: None }).unwrap();
+        append(&p, Author::Agent, Some("v2".into()), Body::Revised { to: "v2".into(), note: None, restart: false }).unwrap();
         assert_eq!(list(dir.path())[0].revision.as_deref(), Some("v2"));
     }
 

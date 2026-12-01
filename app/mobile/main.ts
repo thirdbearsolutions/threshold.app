@@ -15,7 +15,7 @@ import { h } from "../src/util";
 import { changesOf, isMarkdown, proseText, renderMarkdown, renderProse, renderProseInline, resolveRepoPath } from "../src/markdown";
 import { linkAction } from "../src/links";
 import { foldUnchanged } from "../src/mdfold";
-import { repeatedFlags, threadOf } from "../src/threads";
+import { repeatedFlags, splitAtRestart, threadOf } from "../src/threads";
 import { currentDiagnostics } from "../src/diagnostics";
 
 type Loaded<T> = T | "loading" | { error: string };
@@ -323,8 +323,9 @@ async function refreshEvents(live = false): Promise<void> {
   const r = state.review;
   if (!r) return;
   try {
-    const [events, chapters, anchors] = await Promise.all([api.events(r.name), api.chapters(r.name), api.anchors(r.name)]);
+    const [raw, chapters, anchors] = await Promise.all([api.events(r.name), api.chapters(r.name), api.anchors(r.name)]);
     if (state.review !== r) return;
+    const events = visibleEvents(raw);
     const same =
       events.length === r.events.length &&
       events[events.length - 1]?.seq === r.events[r.events.length - 1]?.seq &&
@@ -342,10 +343,15 @@ async function refreshEvents(live = false): Promise<void> {
   if (live) renderLive(); else render();
 }
 
-/** The log as the reviewer sees it: a flag the agent re-sent word for
- *  word is shown once (threads.ts). An open thread on a copy that is now
- *  hidden moves to the copy shown in its place. */
-function visibleEvents(events: SessionEvent[]): SessionEvent[] {
+/** The log as the reviewer sees it: what has been said since Claude last
+ *  re-sent the review (the desk keeps the rest as history), and a flag
+ *  the agent re-sent word for word shown once (threads.ts). An open
+ *  thread on a copy that is now hidden moves to the copy shown in its
+ *  place. */
+function visibleEvents(all: SessionEvent[]): SessionEvent[] {
+  const { view: events, history: earlier } = splitAtRestart(all);
+  const sheetNow = state.sheet;
+  if (sheetNow?.kind === "thread" && earlier.some((e) => e.seq === sheetNow.root)) state.sheet = null;
   const hidden = repeatedFlags(events);
   if (!hidden.size) return events;
   const sheet = state.sheet;
@@ -1225,7 +1231,7 @@ function renderReview(r: Review): HTMLElement {
       ),
     ),
     r.revised
-      ? h("button", { class: "revised", text: "Claude revised this review. Tap to load the new version.", onClick: () => void openReview(r.name, { keep: true }) })
+      ? h("button", { class: "revised", text: `Claude ${[...r.events].reverse().find((e) => e.kind === "revised")?.restart ? "re-sent" : "revised"} this review. Tap to load the new version.`, onClick: () => void openReview(r.name, { keep: true }) })
       : "",
     state.tab === "threads"
       ? renderThreads(r)

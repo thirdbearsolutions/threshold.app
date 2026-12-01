@@ -3,6 +3,7 @@
 // nothing is written anywhere, and every command answers from the fixture.
 
 import { chapters, DOC, DOC_PATH, events, files, REPO, REVIEW, reviews } from "./fixture";
+import { restartedAt, splitAtRestart } from "../src/threads";
 
 const path = (f: { new_path: string | null; old_path: string | null }) => f.new_path ?? f.old_path ?? "";
 const allHunks = files.flatMap((f) => f.hunks.map((h) => ({ file: path(f), header: h.header })));
@@ -13,7 +14,9 @@ const summary = {
   has_deletions: false, deleted_files: [],
   touches_tests: true, test_files: ["tests/test_covers.py"],
 };
-const notes = events.filter((e) => e.kind === "note" && e.file);
+// Only what is in view since a re-send counts (?resent), as in the app.
+const notes = splitAtRestart(events).view.filter((e) => e.kind === "note" && e.file);
+const resent = restartedAt(events) > 0;
 // ?empty answers as a fresh install would: no reviews, nothing open,
 // nowhere saved. Add ?theme=first to see the picker over it.
 const empty = new URLSearchParams(location.search).has("empty");
@@ -46,7 +49,7 @@ const handlers: Record<string, (a: any) => unknown> = {
   chapter_states: (a) => (a.chapters as string[]).map((_, i) => {
     const fs = new Set(chapters[i]?.hunks.map((h) => h.file));
     const on = notes.filter((n) => fs.has(n.file));
-    return { mark: i === 0 ? "ok" : null, notes: on.filter((n) => !n.flag).length, unanswered: 0,
+    return { mark: i === 0 && !resent ? "ok" : null, notes: on.filter((n) => !n.flag).length, unanswered: 0,
       attention: on.filter((n) => n.flag === "attention").length, caution: on.filter((n) => n.flag === "caution").length, context: on.filter((n) => n.flag === "context").length };
   }),
   line_anchors: () => notes.map((n) => ({ seq: n.seq, file: n.file, line: n.line, status: "current", in_diff: true })),

@@ -682,6 +682,9 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .pointer-row { display: flex; gap: 8px; align-items: baseline; margin-top: 7px; }
 .pointer-text { flex: 1; min-width: 0; text-align: left; font-size: var(--fs-md); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pointer-text:hover { color: var(--text); }
+.history-row { display: flex; gap: 8px; align-items: baseline; margin-top: 7px; }
+.history-text { flex: 1; min-width: 0; font-size: var(--fs-md); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-divider.restart { color: var(--text); font-weight: 600; }
 
 .chat-diagnostic { margin: 0 0 8px; padding: 7px 10px; border-radius: var(--r-lg); background: color-mix(in srgb, var(--danger) 6%, transparent); }
 .chat-diagnostic summary { cursor: pointer; display: flex; gap: 8px; align-items: baseline; }

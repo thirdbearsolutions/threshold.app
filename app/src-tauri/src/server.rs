@@ -428,7 +428,9 @@ fn threads_in(inbox: &std::path::Path) -> Threads {
         }
         let Some(name) = r.path.file_name().map(|n| n.to_string_lossy().into_owned()) else { continue };
         let project = r.repo.as_deref().and_then(|p| std::path::Path::new(p).file_name()).map(|n| n.to_string_lossy().into_owned());
-        let events = threshold_core::read_session(&r.path);
+        // The review as last sent: a summary, flags and threads from
+        // before a re-send belong to the review it replaced.
+        let events = threshold_core::current_view(&threshold_core::read_session(&r.path));
         let spoken_by_human = events.iter().any(|e| e.from == threshold_core::Author::Human);
         // Each flag once: one re-sent with every revision is still one flag.
         let flags = threshold_core::flagged(&events).iter().filter(|e| matches!(&e.body, Body::Note { in_reply_to: None, .. })).count();

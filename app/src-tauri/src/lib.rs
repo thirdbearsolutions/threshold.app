@@ -575,11 +575,9 @@ fn session_path_for(app: &AppHandle) -> Option<PathBuf> {
 }
 
 /// The repo a session log is about, from its brief.
+/// The brief it was last sent with: a re-send may name another checkout.
 pub(crate) fn repo_of(path: &Path) -> Option<String> {
-    threshold_core::read_session(path).into_iter().find_map(|e| match e.body {
-        Body::Brief { repo, .. } => repo,
-        _ => None,
-    })
+    threshold_core::current_repo(&threshold_core::read_session(path))
 }
 
 /// Notice that an unpinned review's diff has changed under the reviewer.
@@ -789,12 +787,7 @@ pub(crate) fn run_checks(path: &PathBuf, revision: Option<String>) {
             skipped.iter().map(|e| skipped_detail(e)).collect(),
         );
     }
-    let brief = events.iter().find_map(|e| match &e.body {
-        Body::Brief { repo, .. } => Some(repo.clone()),
-        _ => None,
-    });
-
-    let Some(repo) = brief.flatten() else {
+    let Some(repo) = threshold_core::current_repo(&events) else {
         // Worse than an untidy narrative: without a repo the review
         // cannot be rendered at all, and the human has no way to know who
         // to tell.
@@ -1070,11 +1063,7 @@ fn open_review(app: AppHandle, path: String) -> Result<Vec<Event>, String> {
 /// The repo a review is about, taken from its brief.
 #[tauri::command]
 fn review_repo(app: AppHandle) -> Option<String> {
-    let path = session_path_for(&app)?;
-    threshold_core::read_session(&path).into_iter().find_map(|e| match e.body {
-        Body::Brief { repo, .. } => repo,
-        _ => None,
-    })
+    repo_of(&session_path_for(&app)?)
 }
 
 /// The narrative for the diff currently on screen, with the audit of how
@@ -1300,7 +1289,9 @@ fn chapter_states(app: AppHandle, chapters: Vec<String>, files: Vec<Vec<String>>
 }
 
 pub(crate) fn chapter_states_at(path: &Path, revision: Option<&str>, chapters: &[String], files: &[Vec<String>]) -> Vec<ChapterState> {
-    let events = threshold_core::read_session(path);
+    // Marks, notes and flags from before a re-send are about the review
+    // the agent replaced, so they don't count toward this one.
+    let events = threshold_core::current_view(&threshold_core::read_session(path));
     // Flags are counted where they are drawn, which is where the anchors
     // put them: a contents list promising a mark the gutter does not show
     // sends the reviewer hunting for it.
@@ -2010,7 +2001,7 @@ mod tests {
         let rev = Some("main...HEAD".to_string());
         let note = |text: &str| Body::Note { text: text.into(), file: None, line: None, line_content: None, chapter: None, in_reply_to: None, flag: None };
         let asked = threshold_core::append_event(&p, Author::Human, rev.clone(), note("why this type?")).unwrap();
-        threshold_core::append_event(&p, Author::Agent, rev.clone(), Body::Revised { to: "main...HEAD".into(), note: None }).unwrap();
+        threshold_core::append_event(&p, Author::Agent, rev.clone(), Body::Revised { to: "main...HEAD".into(), note: None, restart: false }).unwrap();
         check_inbox(inbox.path(), &mut checked, Duration::ZERO);
         let found = threshold_core::read_session(&p).into_iter().find_map(|e| match e.body {
             Body::Diagnostic { code, detail, .. } if code == "note_skipped" => Some(detail),
@@ -2140,7 +2131,7 @@ mod tests {
         std::fs::write(dir.path().join("a.txt"), "zero\none\ntwo\n").unwrap();
         let out = Command::new("git").arg("-C").arg(p).args(["commit", "-q", "--amend", "-am", "the change, amended"]).output().unwrap();
         assert!(out.status.success());
-        threshold_core::append_event(&session, Author::Agent, rev.clone(), Body::Revised { to: "main...HEAD".into(), note: None }).unwrap();
+        threshold_core::append_event(&session, Author::Agent, rev.clone(), Body::Revised { to: "main...HEAD".into(), note: None, restart: false }).unwrap();
         let second = resolve_pin(p, "main...HEAD").unwrap().unwrap();
         assert_ne!(first.head, second.head);
         threshold_core::append_event(&session, Author::Threshold, rev.clone(), Body::Pinned { base: second.base.clone(), head: second.head.clone(), digest: "d".into() }).unwrap();

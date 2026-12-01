@@ -392,10 +392,14 @@ impl Announced {
             let events = threshold_core::read_session(&r.path);
             // The newest thing Claude said since last time is what the
             // notification quotes.
-            if let Some(e) = events.iter().filter(|e| e.seq > seen && worth_announcing(e)).last() {
+            // A re-send is the news, whatever brief and flags follow it:
+            // announced as anything else it reads as a second new review.
+            let fresh = || events.iter().filter(|e| e.seq > seen && worth_announcing(e));
+            let resent = fresh().filter(|e| matches!(e.body, Body::Revised { restart: true, .. })).last();
+            if let Some(e) = resent.or_else(|| fresh().last()) {
                 let body = match &e.body {
                     Body::Brief { title, summary, .. } => format!("New review: {}", excerpt(if summary.is_empty() { title } else { summary }, 140)),
-                    Body::Revised { note, to } => format!("Revised: {}", excerpt(note.as_deref().unwrap_or(to), 140)),
+                    Body::Revised { note, to, restart } => format!("{}: {}", if *restart { "Re-sent" } else { "Revised" }, excerpt(note.as_deref().unwrap_or(to), 140)),
                     Body::Note { text, .. } | Body::Reply { text, .. } => format!("Claude: {}", excerpt(text, 140)),
                     _ => "Claude is waiting on you.".into(),
                 };
