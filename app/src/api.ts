@@ -93,6 +93,9 @@ export interface SessionEvent {
   // revised
   to?: string;
   note?: string | null;
+  /** On a `revised` event: Claude re-sent the review in place, and what
+   *  came before is history. */
+  restart?: boolean;
   // pinned
   base?: string;
   head?: string;

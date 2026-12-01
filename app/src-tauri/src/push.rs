@@ -395,7 +395,7 @@ impl Announced {
             if let Some(e) = events.iter().filter(|e| e.seq > seen && worth_announcing(e)).last() {
                 let body = match &e.body {
                     Body::Brief { title, summary, .. } => format!("New review: {}", excerpt(if summary.is_empty() { title } else { summary }, 140)),
-                    Body::Revised { note, to } => format!("Revised: {}", excerpt(note.as_deref().unwrap_or(to), 140)),
+                    Body::Revised { note, to, restart } => format!("{}: {}", if *restart { "Re-sent" } else { "Revised" }, excerpt(note.as_deref().unwrap_or(to), 140)),
                     Body::Note { text, .. } | Body::Reply { text, .. } => format!("Claude: {}", excerpt(text, 140)),
                     _ => "Claude is waiting on you.".into(),
                 };

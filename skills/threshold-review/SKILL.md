@@ -122,7 +122,9 @@ never launched, long after your session has ended.
 Name the file so it reads well in a list — a date and the repo, as above.
 It is a heading, not an id.
 
-**One review, one new file, never a path you have used before.** Several
+**One review, one new file, never a path you have used before.** (Starting
+the same review over is the exception: re-send it in its own log, as
+*Re-sending a review* below describes.) Several
 Claude sessions run on one machine, and a shared path cross-wires them:
 both sessions wake on whichever event lands first, so one reads the
 human's decision about the other's diff as approval of its own. That is a
@@ -375,6 +377,34 @@ concurrent appends safe, and what makes the line count equal the highest
 `seq`; `append` refuses anything with a line break in it.
 
 Then wait again. Loop until a verdict arrives.
+
+### Re-sending a review
+
+Sometimes a review has to start over: you reworked the change, or the
+log has built up stale bundles and findings, and the reviewer would be
+better served by a fresh read. **Re-send it in the same log, never as a
+new file.** A new file is a second review: the reviewer sees two near
+identical entries, a note left on the old one reaches nobody, and a
+verdict can land on the copy you stopped watching.
+
+Append a `revised` event with `"restart":true`, then send the review
+again as in steps 1 to 1c: a brief, a bundle and your flags.
+
+```bash
+~/.claude/skills/threshold-review/threshold-log append ~/.threshold/reviews/2026-09-10-143005-shop.jsonl '{"kind":"revised","to":"main...HEAD","restart":true,"note":"reworked: covers now upload in batches"}'
+~/.claude/skills/threshold-review/threshold-log append ~/.threshold/reviews/2026-09-10-143005-shop.jsonl '{"revision":"main...HEAD","kind":"brief","repo":"/absolute/path/to/repo","title":"Move book covers into storage, in batches","summary":"…","implications":["…"]}'
+```
+
+From that line on, Threshold shows the review as it now stands. The
+old brief, bundle, flags, chapter marks and findings fold into a
+collapsed section the reviewer can open, and a verdict from before no
+longer counts, as after any revision. A thread the reviewer has not
+resolved stays in view, because their question still stands: answer it,
+or Threshold reports it as `note_skipped`. Without a new brief, the last
+one stands. Keep watching the same log; there is only one.
+
+After a rejection, a re-send is for a change you reworked to meet the
+reason, never the same diff again.
 
 ### 4. The verdict
 

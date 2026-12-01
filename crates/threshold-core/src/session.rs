@@ -168,6 +168,18 @@ pub enum Body {
         to: String,
         #[serde(default)]
         note: Option<String>,
+        /// The agent is re-sending the review in place: a new brief,
+        /// bundle and flags follow, and everything from before this
+        /// event is history. One file stays the one review, so there is
+        /// one inbox entry, one verdict and one log to watch, instead of
+        /// a copy whose notes reach nobody. See [`current_view`].
+        ///
+        /// A field on `revised` rather than a kind of its own, so that
+        /// everything a revision retires (the pin, the verdict, the
+        /// diagnostics) is retired by a re-send too, and a Threshold that
+        /// predates it reads it as the revision it also is.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        restart: bool,
     },
     /// Threshold reporting a problem with what the agent pushed.
     ///
@@ -374,6 +386,53 @@ pub fn open_threads(events: &[Event]) -> Vec<&Event> {
         .collect()
 }
 
+/// The `seq` of the agent's latest re-send (a `revised` event with
+/// `restart`), or 0 when the review has never been re-sent.
+pub fn restarted_at(events: &[Event]) -> u64 {
+    events
+        .iter()
+        .filter(|e| e.from == Author::Agent && matches!(e.body, Body::Revised { restart: true, .. }))
+        .map(|e| e.seq)
+        .max()
+        .unwrap_or(0)
+}
+
+/// The review as it stands since the agent last re-sent it.
+///
+/// Everything from the re-send on, plus every thread from before it that
+/// the reviewer has not settled, with what was said in it: a question
+/// asked of the old version is still a question, and hiding it would lose
+/// exactly the note a re-send used to lose. The rest of the earlier log
+/// (the old brief, bundle, flags, marks and findings) is history: the
+/// UI keeps it behind a disclosure, and nothing counts it.
+pub fn current_view(events: &[Event]) -> Vec<Event> {
+    let since = restarted_at(events);
+    if since == 0 {
+        return events.to_vec();
+    }
+    let mut kept: std::collections::HashSet<u64> = open_threads(events)
+        .into_iter()
+        .filter(|root| root.seq < since)
+        .flat_map(|root| thread(events, root.seq).into_iter().map(|e| e.seq))
+        .collect();
+    // A re-send that sent no brief of its own still has to say what the
+    // review is and which repo it is in: the last one stands.
+    if !events.iter().any(|e| e.seq >= since && matches!(e.body, Body::Brief { .. })) {
+        if let Some(b) = events.iter().rev().find(|e| matches!(e.body, Body::Brief { .. })) {
+            kept.insert(b.seq);
+        }
+    }
+    events
+        .iter()
+        .filter(|e| {
+            e.seq >= since
+                || kept.contains(&e.seq)
+                || matches!(&e.body, Body::Resolved { thread } if kept.contains(&root_of(events, *thread)))
+        })
+        .cloned()
+        .collect()
+}
+
 /// The reviewer's notes the agent has written past without answering.
 ///
 /// A human note is skipped when nothing from the agent has joined its
@@ -402,8 +461,9 @@ pub fn skipped_notes(events: &[Event]) -> Vec<&Event> {
         .map(|e| e.seq)
         .max();
     let Some(last_rewrite) = last_rewrite else { return vec![] };
-    // Decided: nobody is waiting on an answer any more.
-    if events.iter().any(Event::is_verdict) {
+    // Decided: nobody is waiting on an answer any more. A verdict a
+    // revision or re-send has since retired doesn't count.
+    if current_verdict(events).is_some() {
         return vec![];
     }
     events
@@ -804,7 +864,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("s.jsonl");
         append(&p, Author::Human, Some("abc123".into()), Body::Note { text: "n".into(), file: Some("a.rs".into()), line: Some(1), line_content: Some("x".into()), chapter: None, in_reply_to: None, flag: None }).unwrap();
-        append(&p, Author::Agent, Some("abc123".into()), Body::Revised { to: "def456".into(), note: Some("fixed".into()) }).unwrap();
+        append(&p, Author::Agent, Some("abc123".into()), Body::Revised { to: "def456".into(), note: Some("fixed".into()), restart: false }).unwrap();
 
         let events = read(&p);
         assert_eq!(events[0].revision.as_deref(), Some("abc123"));
@@ -833,7 +893,7 @@ mod tests {
         let p = dir.path().join("s.jsonl");
         append(&p, Author::Agent, None, brief()).unwrap();
         append(&p, Author::Human, None, Body::Verdict { verdict: Verdict::Approved, reason: None, digest: Some("d1".into()) }).unwrap();
-        append(&p, Author::Agent, None, Body::Revised { to: "main...HEAD".into(), note: None }).unwrap();
+        append(&p, Author::Agent, None, Body::Revised { to: "main...HEAD".into(), note: None, restart: false }).unwrap();
         assert!(verdict(&p).is_none(), "the approval was of the old commits");
 
         append(&p, Author::Human, None, Body::Verdict { verdict: Verdict::Approved, reason: None, digest: Some("d2".into()) }).unwrap();
@@ -878,7 +938,7 @@ mod tests {
             Body::Note { text: "n".into(), file: Some("a.rs".into()), line: Some(3), line_content: Some("x".into()), chapter: None, in_reply_to: None, flag: None },
             Body::Note { text: "general".into(), file: None, line: None, line_content: None, chapter: Some("A chapter".into()), in_reply_to: None, flag: None },
             Body::Reply { text: "because".into(), in_reply_to: Some(2) },
-            Body::Revised { to: "HEAD".into(), note: None },
+            Body::Revised { to: "HEAD".into(), note: None, restart: false },
             Body::Bundle { chapters: vec![crate::bundle::Chapter { title: "t".into(), summary: "s".into(), hunks: vec![] }] },
             Body::Verdict { verdict: Verdict::Approved, reason: None, digest: Some("abc".into()) },
             Body::Pinned { base: "a".repeat(40), head: "b".repeat(40), digest: "c".repeat(64) },
@@ -936,7 +996,7 @@ mod tests {
         append(&p, Author::Threshold, rev.clone(), Body::Pinned { base: oid('a'), head: oid('b'), digest: "d".into() }).unwrap();
         assert!(current_pin(&p, Some("main...HEAD")).is_some());
 
-        append(&p, Author::Agent, rev.clone(), Body::Revised { to: "main...HEAD".into(), note: None }).unwrap();
+        append(&p, Author::Agent, rev.clone(), Body::Revised { to: "main...HEAD".into(), note: None, restart: false }).unwrap();
         assert!(current_pin(&p, Some("main...HEAD")).is_none(), "the pin must not survive the revision it predates");
 
         // Re-pinning puts the review back on a fixed referent.
@@ -957,7 +1017,7 @@ mod tests {
         append(&p, Author::Agent, Some("v1".into()), Body::Bundle { chapters: vec![] }).unwrap();
         assert_eq!(current_revision(&read(&p)).as_deref(), Some("v1"), "before a revision, the latest one named");
 
-        append(&p, Author::Agent, None, Body::Revised { to: "v2".into(), note: None }).unwrap();
+        append(&p, Author::Agent, None, Body::Revised { to: "v2".into(), note: None, restart: false }).unwrap();
         assert_eq!(current_revision(&read(&p)).as_deref(), Some("v2"));
 
         // A reply still labelled with the old spec must not drag it back.
@@ -1053,7 +1113,7 @@ mod tests {
         assert!(diagnose(&p, rev.clone(), "review_unpinned", "m".into(), vec![]).unwrap().is_none());
 
         // A revision under the same spec replaces everything.
-        append(&p, Author::Agent, rev.clone(), Body::Revised { to: "main...HEAD".into(), note: None }).unwrap();
+        append(&p, Author::Agent, rev.clone(), Body::Revised { to: "main...HEAD".into(), note: None, restart: false }).unwrap();
         assert!(diagnose(&p, rev.clone(), "review_unpinned", "m".into(), vec![]).unwrap().is_some());
 
         // Nothing but the agent's own events moves the line.
@@ -1301,7 +1361,7 @@ mod tests {
     fn a_thread_the_reviewer_settled_is_not_reported_as_skipped() {
         let ev = |seq: u64, from: Author, body: Body| Event { seq, at_ms: seq, from, revision: None, body };
         let note = || Body::Note { text: "t".into(), file: None, line: None, line_content: None, chapter: None, in_reply_to: None, flag: None };
-        let revised = || Body::Revised { to: "main...HEAD".into(), note: None };
+        let revised = || Body::Revised { to: "main...HEAD".into(), note: None, restart: false };
         let mut events = vec![ev(1, Author::Human, note()), ev(2, Author::Agent, revised())];
         assert_eq!(skipped_notes(&events).len(), 1);
         // The agent resolving it without a word has still not answered it.
@@ -1319,7 +1379,7 @@ mod tests {
             text: text.into(), file: None, line: None, line_content: None, chapter: None, in_reply_to, flag: None,
         };
         let reply = |to: u64| Body::Reply { text: "ok".into(), in_reply_to: Some(to) };
-        let revised = || Body::Revised { to: "main...HEAD".into(), note: None };
+        let revised = || Body::Revised { to: "main...HEAD".into(), note: None, restart: false };
         let mut events = vec![
             ev(14, Author::Human, note("first", None)),
             ev(16, Author::Agent, reply(14)),
@@ -1378,8 +1438,62 @@ mod tests {
 
         // After a revision the newest copy stays beside it: the old one may
         // no longer be on the code on screen.
-        events.push(Event { seq: 26, at_ms: 26, from: Author::Agent, revision: None, body: Body::Revised { to: "main...HEAD".into(), note: None } });
+        events.push(Event { seq: 26, at_ms: 26, from: Author::Agent, revision: None, body: Body::Revised { to: "main...HEAD".into(), note: None, restart: false } });
         events.push(flag(27, 49, "look here"));
         assert_eq!(flagged(&events).iter().map(|e| e.seq).collect::<Vec<_>>(), vec![3, 24, 27]);
+    }
+
+    #[test]
+    fn a_re_send_starts_a_fresh_view_but_keeps_what_the_reviewer_is_still_waiting_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("r.jsonl");
+        let rev = Some("main...HEAD".to_string());
+        let note = |text: &str, file: Option<&str>, flag: Option<Flag>, in_reply_to: Option<u64>| Body::Note {
+            text: text.into(),
+            file: file.map(Into::into),
+            line: file.map(|_| 3),
+            line_content: file.map(|_| "x".into()),
+            chapter: None,
+            in_reply_to,
+            flag,
+        };
+        append(&p, Author::Agent, rev.clone(), brief()).unwrap(); // 1
+        append(&p, Author::Agent, rev.clone(), Body::Bundle { chapters: vec![] }).unwrap(); // 2
+        append(&p, Author::Agent, rev.clone(), note("old flag", Some("a.rs"), Some(Flag::Caution), None)).unwrap(); // 3
+        append(&p, Author::Human, rev.clone(), note("settled question", None, None, None)).unwrap(); // 4
+        append(&p, Author::Agent, rev.clone(), Body::Reply { text: "answer".into(), in_reply_to: Some(4) }).unwrap(); // 5
+        append(&p, Author::Human, rev.clone(), Body::Resolved { thread: 4 }).unwrap(); // 6
+        append(&p, Author::Human, rev.clone(), note("still open", Some("a.rs"), None, None)).unwrap(); // 7
+        append(&p, Author::Human, rev.clone(), Body::ChapterMark { chapter: "One".into(), mark: Mark::Ok }).unwrap(); // 8
+        append(&p, Author::Human, rev.clone(), Body::Verdict { verdict: crate::log::Verdict::Approved, reason: None, digest: None }).unwrap(); // 9
+        assert_eq!(restarted_at(&read(&p)), 0);
+        assert_eq!(current_view(&read(&p)).len(), 9, "a review never re-sent is all view");
+
+        append(&p, Author::Agent, rev.clone(), Body::Revised { to: "main...HEAD".into(), note: Some("re-sent".into()), restart: true }).unwrap(); // 10
+        append(&p, Author::Agent, rev.clone(), Body::Brief { title: "Second go".into(), summary: "s".into(), implications: vec![], repo: Some("/tmp/repo".into()) }).unwrap(); // 11
+        let events = read(&p);
+        assert_eq!(restarted_at(&events), 10);
+        let view: Vec<u64> = current_view(&events).iter().map(|e| e.seq).collect();
+        assert_eq!(view, vec![7, 10, 11], "only the unsettled question survives from before");
+        assert!(current_verdict(&events).is_none(), "a re-send retires the verdict as a revision does");
+        assert_eq!(chapter_state(&current_view(&events), "One").mark, None, "marks were about the old narrative");
+        assert!(flagged(&current_view(&events)).is_empty(), "old flags are not carried over");
+        assert_eq!(skipped_notes(&events).iter().map(|e| e.seq).collect::<Vec<_>>(), vec![7], "the agent re-sent past an unanswered note");
+    }
+
+    #[test]
+    fn a_re_send_with_no_brief_keeps_the_last_one_and_round_trips_as_one_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("r.jsonl");
+        append(&p, Author::Agent, None, brief()).unwrap();
+        append(&p, Author::Agent, None, Body::Revised { to: "main...HEAD".into(), note: None, restart: true }).unwrap();
+        let view: Vec<u64> = current_view(&read(&p)).iter().map(|e| e.seq).collect();
+        assert_eq!(view, vec![1, 2]);
+        let raw = std::fs::read_to_string(&p).unwrap();
+        assert!(raw.lines().nth(1).unwrap().contains(r#""restart":true"#));
+        assert!(!raw.lines().next().unwrap().contains("restart"));
+        // A plain revision says nothing about restarting.
+        append(&p, Author::Agent, None, Body::Revised { to: "main...HEAD".into(), note: None, restart: false }).unwrap();
+        assert!(!std::fs::read_to_string(&p).unwrap().lines().nth(2).unwrap().contains("restart"));
     }
 }

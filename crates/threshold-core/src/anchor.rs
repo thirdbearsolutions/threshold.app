@@ -288,7 +288,7 @@ mod tests {
         let p = dir.path().join("s.jsonl");
         let flag = append(&p, Author::Agent, None, note("a.rs", 5, "x")).unwrap();
         append(&p, Author::Threshold, None, pinned('a')).unwrap();
-        append(&p, Author::Agent, None, Body::Revised { to: "main...HEAD".into(), note: None }).unwrap();
+        append(&p, Author::Agent, None, Body::Revised { to: "main...HEAD".into(), note: None, restart: false }).unwrap();
         append(&p, Author::Threshold, None, pinned('b')).unwrap();
         let later = append(&p, Author::Human, None, note("a.rs", 9, "y")).unwrap();
         let events = read(&p);
@@ -309,7 +309,7 @@ mod tests {
         let p = dir.path().join("s.jsonl");
         append(&p, Author::Threshold, None, pinned('a')).unwrap();
         let n = append(&p, Author::Human, None, note("a.rs", 2, "DROP TABLE products")).unwrap();
-        append(&p, Author::Agent, None, Body::Revised { to: "main...HEAD".into(), note: None }).unwrap();
+        append(&p, Author::Agent, None, Body::Revised { to: "main...HEAD".into(), note: None, restart: false }).unwrap();
         append(&p, Author::Threshold, None, pinned('b')).unwrap();
         let events = read(&p);
 
@@ -332,7 +332,7 @@ mod tests {
         let p = dir.path().join("s.jsonl");
         append(&p, Author::Threshold, None, pinned('a')).unwrap();
         append(&p, Author::Human, None, note("a.rs", 7, "DROP TABLE legacy")).unwrap();
-        append(&p, Author::Agent, None, Body::Revised { to: "main...HEAD".into(), note: None }).unwrap();
+        append(&p, Author::Agent, None, Body::Revised { to: "main...HEAD".into(), note: None, restart: false }).unwrap();
         append(&p, Author::Threshold, None, pinned('b')).unwrap();
         let events = read(&p);
         let mut between = |_: &str, _: &str| Some(parse_unified_diff(&format!("{HEAD}@@ -7 +7 @@\n-DROP TABLE legacy\n+DROP TABLE products\n")));
@@ -346,7 +346,7 @@ mod tests {
         let p = dir.path().join("s.jsonl");
         append(&p, Author::Threshold, None, pinned('a')).unwrap();
         append(&p, Author::Human, None, note("old.rs", 2, "DROP TABLE products")).unwrap();
-        append(&p, Author::Agent, None, Body::Revised { to: "main...HEAD".into(), note: None }).unwrap();
+        append(&p, Author::Agent, None, Body::Revised { to: "main...HEAD".into(), note: None, restart: false }).unwrap();
         append(&p, Author::Threshold, None, pinned('b')).unwrap();
         let events = read(&p);
         let mut between = |_: &str, _: &str| {

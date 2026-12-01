@@ -43,7 +43,7 @@ the event was written against. The kinds:
 | `bundle` | agent | The narrative: chapters of hunks in the order that explains the change. |
 | `note` | either | A comment, on a line, a chapter or the whole review. An agent's note with a `flag` marks a line before anyone has read it. |
 | `reply` | agent | An answer to a note. |
-| `revised` | agent | The code changed; the diff under review moves. |
+| `revised` | agent | The code changed; the diff under review moves. With `"restart":true`, the agent re-sent the review in place. |
 | `pinned` | threshold | The review's revision resolved to two commits. |
 | `diagnostic` | threshold | A problem with what the agent sent. |
 | `resolved` | either | A thread is settled. It stays settled until someone says more in it. |
@@ -79,6 +79,13 @@ diff:
   review as a whole. The agent replies in a thread, and notes made
   against older code say so rather than silently re-anchoring. A note
   follows its line through an amend when the line is still there.
+- **Re-sending.** When the agent starts over, it re-sends the review in
+  the same log rather than writing a second one, so the inbox keeps one
+  entry and there is one place to write. The conversation starts again
+  from the new brief. The old narrative, flags, chapter marks, findings
+  and any verdict fold into a collapsed *Before Claude re-sent this
+  review* at the top of the conversation. A thread you haven't resolved
+  stays in view.
 - **Resolving a thread.** When a thread is settled, resolve it: it folds
   to one line beside its code and in the conversation, and the review
   shows how many threads are still open, in the contents list and

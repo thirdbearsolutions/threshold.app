@@ -8,7 +8,7 @@ import { listen } from "@tauri-apps/api/event";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { gapsAround, layout, open as openGap, sizeOf, spanOf, STEP, type Gap, type Opened } from "./context";
 import { DraftMemory } from "./drafts";
-import { openThreads, repeatedFlags, resolutionOf } from "./threads";
+import { openThreads, repeatedFlags, resolutionOf, splitAtRestart } from "./threads";
 import { arrange, projectName, projectsIn, type InboxView } from "./inbox";
 import { fileRun, pathOf, runsOf, type FileRun, type HunkEntry } from "./outline";
 import { ScrollMemory } from "./scroll";
@@ -71,6 +71,9 @@ const state = {
   // affordance is hidden.
   session: false,
   events: [] as SessionEvent[],
+  // What was said before Claude last re-sent the review: shown on request,
+  // counted nowhere. Empty for a review never re-sent.
+  history: [] as SessionEvent[],
   // The line the human is annotating, if any.
   composing: null as { file: string; line: number; content: string } | null,
   // The agent's narrative reading of this diff, and how completely it
@@ -187,11 +190,14 @@ async function refreshEvents(): Promise<void> {
   render();
 }
 
-/** The log as the reviewer sees it: a flag the agent re-sent word for
- *  word is shown once (threads.ts). A thread open on a copy that is now
- *  hidden moves to the copy shown in its place, so it doesn't close
- *  under the reviewer. */
-function visibleEvents(events: SessionEvent[]): SessionEvent[] {
+/** The log as the reviewer sees it: what has been said since Claude last
+ *  re-sent the review, with the rest kept aside as history, and a flag
+ *  the agent re-sent word for word shown once (threads.ts). A thread open
+ *  on a copy that is now hidden moves to the copy shown in its place, so
+ *  it doesn't close under the reviewer. */
+function visibleEvents(all: SessionEvent[]): SessionEvent[] {
+  const { view: events, history } = splitAtRestart(all);
+  state.history = history;
   const hidden = repeatedFlags(events);
   if (!hidden.size) return events;
   if (state.openThread != null && hidden.has(state.openThread)) state.openThread = hidden.get(state.openThread)!;
@@ -2382,7 +2388,8 @@ function renderChannel(): HTMLElement {
     if (e.kind === "brief") {
       items.push(h("div", { class: "chat-brief" }, renderBrief()));
     } else if (e.kind === "revised") {
-      items.push(h("div", { class: "chat-divider" }, h("span", { text: `Claude revised → ${e.to ?? ""}${e.note ? ` · ${e.note}` : ""}` })));
+      const what = e.restart ? "Claude re-sent this review" : `Claude revised → ${e.to ?? ""}`;
+      items.push(h("div", { class: `chat-divider${e.restart ? " restart" : ""}` }, h("span", { text: `${what}${e.note ? ` · ${e.note}` : ""}` })));
     } else if (e.kind === "diagnostic") {
       items.push(renderDiagnostic(e));
     } else if (e.kind === "note" && e.in_reply_to == null) {
@@ -2416,6 +2423,7 @@ function renderChannel(): HTMLElement {
     h(
       "div",
       { class: "chat-scroll", "data-scroll": scrollKey("channel"), "data-stick": "bottom" },
+      state.history.length ? renderEarlier(state.history) : "",
       ...items,
       conversations.length ? "" : h("div", { class: "thread-empty", text: "No conversations yet. Click a line or a chapter's Comment to start one, or write below about the change as a whole." }),
     ),
@@ -2423,6 +2431,41 @@ function renderChannel(): HTMLElement {
       "div",
       { class: "chat-foot" },
       composer("global", "Message Claude about the whole change…", 2, () => void send("global"), () => (document.activeElement as HTMLElement | null)?.blur()),
+    ),
+  );
+}
+
+/** What was said before Claude last re-sent the review, folded into one
+ *  row at the top of the channel. Read-only: a thread that still needed
+ *  you was carried into the review as it stands, so nothing in here is
+ *  waiting on anyone. */
+function renderEarlier(history: SessionEvent[]): HTMLElement {
+  const said = history.filter((e) => e.kind === "brief" || e.kind === "note" || e.kind === "reply" || e.kind === "revised" || e.kind === "verdict");
+  const who = (e: SessionEvent) => (e.from === "agent" ? "claude" : e.from === "human" ? "you" : "threshold");
+  const line = (e: SessionEvent): string => {
+    switch (e.kind) {
+      case "brief":
+        return `Sent the review: ${e.title ?? ""}`;
+      case "revised":
+        return e.restart ? `Re-sent the review${e.note ? ` · ${e.note}` : ""}` : `Revised → ${e.to ?? ""}${e.note ? ` · ${e.note}` : ""}`;
+      case "verdict":
+        return `${e.verdict === "approved" ? "Approved" : "Rejected"}${e.reason ? `: ${proseText(e.reason)}` : ""}`;
+      default:
+        return `${e.flag ? `${flagGlyph(e.flag)} ` : ""}${e.in_reply_to != null ? "↳ " : ""}${proseText(e.text ?? "")}`;
+    }
+  };
+  return h(
+    "details",
+    { class: "chat-pointers chat-history" },
+    h("summary", { text: `Before Claude re-sent this review · ${said.length} message${said.length === 1 ? "" : "s"}` }),
+    ...said.map((e) =>
+      h(
+        "div",
+        { class: "history-row" },
+        h("span", { class: `who ${e.from === "agent" ? "agent" : "human"}`, text: who(e) }),
+        h("span", { class: "history-text", text: line(e) }),
+        h("span", { class: "msg-time", text: ago(e.at_ms) }),
+      ),
     ),
   );
 }
@@ -2950,7 +2993,7 @@ async function init(): Promise<void> {
       }
 
       const revised = fresh.find((e) => e.kind === "revised");
-      if (revised) toast("Claude revised the change", revised.note ?? revised.to ?? "", { review, thread: null });
+      if (revised) toast(revised.restart ? "Claude re-sent the review" : "Claude revised the change", revised.note ?? revised.to ?? "", { review, thread: null });
       if (revised?.to) {
         state.revision = revised.to;
         // Reloaded under the reader, not over them: same file, same view,

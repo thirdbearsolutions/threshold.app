@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { SessionEvent } from "./api";
-import { openThreads, repeatedFlags, resolutionOf, rootOf, threadOf, withoutRepeatedFlags } from "./threads.ts";
+import { openThreads, repeatedFlags, resolutionOf, restartedAt, rootOf, splitAtRestart, threadOf, withoutRepeatedFlags } from "./threads.ts";
 
 function ev(seq: number, o: Partial<SessionEvent>): SessionEvent {
   return { seq, at_ms: seq, from: "agent", revision: null, kind: "note", ...o };
@@ -115,4 +115,41 @@ test("a thread is settled by whoever resolved it, until someone says more", () =
   events.push(ev(14, { flag: "context", text: "odd, but fine" }));
   events.push(ev(15, { kind: "resolved", thread: 14 }));
   assert.equal(resolutionOf(events, 14), null);
+});
+
+test("a re-send starts a fresh view and keeps what the reviewer is still waiting on", () => {
+  const events = [
+    ev(1, { kind: "brief", title: "First go" }),
+    ev(2, { kind: "bundle" }),
+    ev(3, { flag: "caution", file: "a.rs", line_content: "x", text: "old flag" }),
+    ev(4, { from: "human", text: "settled question" }),
+    ev(5, { kind: "reply", in_reply_to: 4, text: "answer" }),
+    ev(6, { kind: "resolved", from: "human", thread: 4 }),
+    ev(7, { from: "human", file: "a.rs", text: "still open" }),
+    ev(8, { kind: "verdict", from: "human", verdict: "rejected" }),
+  ];
+  assert.equal(restartedAt(events), 0);
+  assert.deepEqual(splitAtRestart(events), { view: events, history: [] });
+
+  // A plain revision is not a re-send.
+  events.push(ev(9, { kind: "revised", to: "main...HEAD" }));
+  assert.equal(restartedAt(events), 0);
+
+  events.push(ev(10, { kind: "revised", to: "main...HEAD", restart: true }));
+  let { view, history } = splitAtRestart(events);
+  // No new brief yet: the last one stands, so the review still says what it is.
+  assert.deepEqual(view.map((e) => e.seq), [1, 7, 10]);
+  assert.deepEqual(history.map((e) => e.seq), [2, 3, 4, 5, 6, 8, 9]);
+
+  events.push(ev(11, { kind: "brief", title: "Second go" }));
+  ({ view, history } = splitAtRestart(events));
+  assert.deepEqual(view.map((e) => e.seq), [7, 10, 11]);
+  assert.ok(history.some((e) => e.seq === 1));
+
+  // Once the reviewer settles the carried-over thread, it joins the history
+  // with its resolution.
+  events.push(ev(12, { kind: "reply", in_reply_to: 7, text: "fixed in the re-send" }));
+  events.push(ev(13, { kind: "resolved", from: "human", thread: 7 }));
+  ({ view } = splitAtRestart(events));
+  assert.ok(!view.some((e) => e.seq === 7));
 });
