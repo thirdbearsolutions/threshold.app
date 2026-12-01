@@ -198,6 +198,11 @@ async function refreshEvents(): Promise<void> {
 function visibleEvents(all: SessionEvent[]): SessionEvent[] {
   const { view: events, history } = splitAtRestart(all);
   state.history = history;
+  // A thread carried over from before a re-send moves into the history
+  // once it is settled: whatever had it open lets go of it.
+  const gone = new Set(history.map((e) => e.seq));
+  if (state.openThread != null && gone.has(state.openThread)) state.openThread = null;
+  if (state.chatThread != null && gone.has(state.chatThread)) state.chatThread = null;
   const hidden = repeatedFlags(events);
   if (!hidden.size) return events;
   if (state.openThread != null && hidden.has(state.openThread)) state.openThread = hidden.get(state.openThread)!;

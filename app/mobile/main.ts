@@ -349,7 +349,9 @@ async function refreshEvents(live = false): Promise<void> {
  *  thread on a copy that is now hidden moves to the copy shown in its
  *  place. */
 function visibleEvents(all: SessionEvent[]): SessionEvent[] {
-  const events = splitAtRestart(all).view;
+  const { view: events, history: earlier } = splitAtRestart(all);
+  const sheetNow = state.sheet;
+  if (sheetNow?.kind === "thread" && earlier.some((e) => e.seq === sheetNow.root)) state.sheet = null;
   const hidden = repeatedFlags(events);
   if (!hidden.size) return events;
   const sheet = state.sheet;
