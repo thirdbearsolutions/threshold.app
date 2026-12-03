@@ -204,6 +204,27 @@ skim this" is a real chapter and does that job honestly.
 
 Chapters may overlap when a hunk genuinely serves two purposes.
 
+**Split a hunk when it holds two unrelated changes.** git joins changes
+that sit within a few lines of each other into one hunk, so a new helper
+and an unrelated table above it can come out as a single `@@`. Don't move
+code to make git split it: give each chapter its part with `lines`, the
+new-file line numbers of the changes that part takes, first and last,
+inclusive.
+
+```json
+{"file":"src/amounts.py","header":"@@ -1,6 +1,40 @@","lines":[2,18]}
+{"file":"src/amounts.py","header":"@@ -1,6 +1,40 @@","lines":[24,40]}
+```
+
+A removed line counts as being at the new-file line just below it (the
+line the reader sees it next to), so a part that takes `24` also takes
+lines removed just above new line 24. The reviewer sees each part with a
+few unchanged lines around it, marked as part of a hunk. Coverage counts
+changed lines for a split hunk: a change no part takes is listed as
+"not in any chapter", and a part whose lines hold no change is reported
+like a hunk that isn't in the diff. `threshold-log` refuses a `lines`
+that isn't two whole numbers, first no greater than last.
+
 A bundle is tied to its revision. **After a `revised` event, send a new
 one**, or the reviewer is reading a narrative about code that has
 changed. Flags mostly carry over (see 1c).

@@ -61,7 +61,7 @@ impl DiffFile {
 /// header. Defaults to 1 for a header this cannot read, matching what
 /// the renderer does, so a malformed header misplaces an annotation
 /// rather than losing the hunk.
-fn new_start(header: &str) -> u32 {
+pub(crate) fn new_start(header: &str) -> u32 {
     header
         .split_once('+')
         .map(|(_, rest)| rest)

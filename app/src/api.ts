@@ -111,7 +111,9 @@ export interface SessionEvent {
   reason?: string | null;
 }
 
-export interface HunkRef { file: string; header: string }
+/** A hunk, or with `lines` only its changes at new-file lines
+ *  [first, last]: a slice, so one hunk can sit in several chapters. */
+export interface HunkRef { file: string; header: string; lines?: [number, number] }
 export interface Chapter { title: string; summary: string; hunks: HunkRef[] }
 export interface Coverage {
   claimed: number;

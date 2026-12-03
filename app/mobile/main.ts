@@ -9,7 +9,7 @@ import "./style.css";
 import * as api from "./client";
 import type { ApiError, ChapterRow, DiffPayload, FreshReview, Machine, ReviewRow, SessionEvent, ThreadCard } from "./client";
 import type { Chapter, DiffFile, LineAnchor, Mark } from "../src/api";
-import { describeHunk, pathOf, runsOf, fileRun, type FileRun } from "../src/outline";
+import { describeHunk, hunkRows, pathOf, runsOf, fileRun, type FileRun, type HunkEntry } from "../src/outline";
 import { spanOf } from "../src/context";
 import { h } from "../src/util";
 import { changesOf, isMarkdown, proseText, renderMarkdown, renderProse, renderProseInline, resolveRepoPath } from "../src/markdown";
@@ -308,8 +308,12 @@ function pageAt(r: Review, at: { file: string | null; line: number | null; chapt
   if (at.file) {
     page = r.pages.findIndex((p) =>
       runsIn(p).some((run) => run.path === at.file && run.hunks.some((e) => {
-        const s = spanOf(run.file.hunks[e.index]?.header ?? "");
-        return at.line != null && at.line >= s.start && at.line < s.start + Math.max(1, s.count);
+        const hunk = run.file.hunks[e.index];
+        if (!hunk || at.line == null) return false;
+        // A slice holds only the lines it shows.
+        if (e.slice) return hunkRows(hunk, e.slice).rows.some((x) => x.n === at.line);
+        const s = spanOf(hunk.header);
+        return at.line >= s.start && at.line < s.start + Math.max(1, s.count);
       })));
     if (page < 0) page = r.pages.findIndex((p) => runsIn(p).some((run) => run.path === at.file));
   } else if (at.chapter) {
@@ -478,14 +482,16 @@ function notesAt(r: Review, file: string, line: number): SessionEvent[] {
   });
 }
 
-function renderHunk(r: Review, file: DiffFile, index: number): HTMLElement {
-  const hunk = file.hunks[index];
+function renderHunk(r: Review, file: DiffFile, entry: HunkEntry): HTMLElement {
+  const hunk = file.hunks[entry.index];
   const path = pathOf(file);
   const d = describeHunk(hunk.header);
-  let n = spanOf(hunk.header).start;
-  const rows: HTMLElement[] = [];
-  for (const line of hunk.lines) {
-    const at = line.kind === "removed" ? null : n++;
+  // A slice is only its part of the hunk: the rest is in another chapter.
+  const shown = hunkRows(hunk, entry.slice);
+  const elided = (n: number) => (n ? [h("div", { class: "ln-elided muted small", text: `⋯ ${n} more line${n === 1 ? "" : "s"} of this hunk` })] : []);
+  const rows: HTMLElement[] = [...elided(shown.above)];
+  for (const line of shown.rows) {
+    const at = line.n;
     const notes = at === null ? [] : notesAt(r, path, at);
     const flag = notes.find((x) => x.flag)?.flag ?? null;
     rows.push(
@@ -516,7 +522,13 @@ function renderHunk(r: Review, file: DiffFile, index: number): HTMLElement {
       );
     }
   }
-  return h("section", { class: "hunk" }, h("div", { class: "hunk-head" }, h("span", { text: d.lines }), h("span", { class: "muted", text: d.context })), ...rows);
+  rows.push(...elided(shown.below));
+  return h(
+    "section",
+    { class: "hunk" },
+    h("div", { class: "hunk-head" }, h("span", { text: entry.lines || d.lines }), h("span", { class: "muted", text: d.context }), entry.slice ? h("span", { class: "muted", text: "· part of a hunk" }) : ""),
+    ...rows,
+  );
 }
 
 function renderImage(r: Review, path: string, old: boolean, label: string): HTMLElement {
@@ -551,7 +563,7 @@ function renderMarkdownRun(r: Review, run: FileRun): HTMLElement {
     .map((w) => w.line);
   const tpl = document.createElement("template");
   // markdown-it with HTML off: every tag here is one it wrote.
-  tpl.innerHTML = renderMarkdown(text.join("\n"), changesOf(run.file, run.hunks.map((e) => e.index)), noted);
+  tpl.innerHTML = renderMarkdown(text.join("\n"), changesOf(run.file, run.hunks), noted);
   dressLinks(tpl.content);
   for (const span of tpl.content.querySelectorAll<HTMLElement>("[data-local-src]")) {
     const at = resolveRepoPath(run.path, span.dataset.localSrc!);
@@ -564,7 +576,7 @@ function renderMarkdownRun(r: Review, run: FileRun): HTMLElement {
     const into = el.querySelector(":scope > .md-note-host") ?? el;
     into.prepend(h("button", { class: "md-note-btn", text: "Note ›", onClick: () => setMdMode(r.name, run.path, "diff") }));
   }
-  const key = `${r.name}|${run.path}|${run.hunks.map((e) => e.index).join(",")}`;
+  const key = `${r.name}|${run.path}|${run.hunks.map((e) => e.key).join(",")}`;
   return h("div", { class: "md-doc" }, ...foldUnchanged([...tpl.content.children] as HTMLElement[], unfolded.has(key), () => { unfolded.add(key); render(); }));
 }
 
@@ -592,7 +604,7 @@ function renderRuns(r: Review, runs: FileRun[]): HTMLElement[] {
         ? [renderBinary(r, run.file)]
         : md && mode === "rendered"
           ? [renderMarkdownRun(r, run)]
-          : run.hunks.map((e) => renderHunk(r, run.file, e.index))),
+          : run.hunks.map((e) => renderHunk(r, run.file, e))),
     );
   });
 }

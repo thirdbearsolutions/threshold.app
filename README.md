@@ -40,7 +40,7 @@ the event was written against. The kinds:
 | kind | from | what it is |
 | --- | --- | --- |
 | `brief` | agent | What the change is and what it implies. Opens the review and names the repo. |
-| `bundle` | agent | The narrative: chapters of hunks in the order that explains the change. |
+| `bundle` | agent | The narrative: chapters of hunks, or parts of hunks, in the order that explains the change. |
 | `note` | either | A comment, on a line, a chapter or the whole review. An agent's note with a `flag` marks a line before anyone has read it. |
 | `reply` | agent | An answer to a note. |
 | `revised` | agent | The code changed; the diff under review moves. With `"restart":true`, the agent re-sent the review in place. |
@@ -68,7 +68,10 @@ diff:
   plain per-file view git would give you. Toggle between them. Threshold
   checks that every hunk is in a chapter and shows the count in red when
   one is missing. It will not open on a narrative that leaves something
-  out, so you can't approve hunks you weren't shown.
+  out, so you can't approve hunks you weren't shown. When git has put two
+  unrelated changes in one hunk, the agent can split it by new-file line
+  (`"lines": [first, last]` on the hunk reference) and give each chapter
+  its part; every changed line still has to be in some chapter.
 - **Flags.** The agent marks the lines that matter as `attention` (the
   load-bearing line), `caution` (the risky one) or `context` (looks odd,
   is not). A flag whose quoted text no longer matches its line is

@@ -177,6 +177,7 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
    content rather than as a divider. Sticks under the file band, so the
    two together say where in which file you are. */
 .hunk-header { display: flex; align-items: baseline; gap: 10px; height: var(--hunk-head); font-family: var(--mono); font-size: var(--fs-sm); color: var(--muted); padding: 5px 12px 0 64px; background: var(--hunk-bg); border-bottom: 1px solid var(--code-line); position: sticky; top: var(--band); z-index: 2; white-space: nowrap; overflow: hidden; }
+.hunk-elided { font-family: var(--mono); font-size: var(--fs-sm); padding: 3px 12px 3px 64px; background: var(--hunk-bg); border-bottom: 1px solid var(--code-line); font-style: italic; }
 .hunk-lines { color: var(--text); flex: 0 0 auto; }
 .hunk-context { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .hunk-meta { display: flex; gap: 7px; flex: 0 0 auto; font-size: var(--fs-xs); }

@@ -10,7 +10,7 @@
 //
 // Free of the DOM so it is tested on its own.
 
-import type { DiffFile, HunkRef } from "./api";
+import type { DiffFile, Hunk, HunkRef, LineKind } from "./api";
 
 export interface HunkEntry {
   /** Index of the hunk within its file. */
@@ -23,6 +23,9 @@ export interface HunkEntry {
   context: string;
   added: number;
   removed: number;
+  /** Only the changes at these new-file lines: part of a hunk a chapter
+   *  split off (see [`hunkRows`]). */
+  slice?: [number, number];
 }
 
 export interface FileRun {
@@ -59,15 +62,56 @@ export function describeHunk(header: string): { lines: string; context: string }
   return { lines: `was ${range(Number(m[1]), count(m[2]))}`, context };
 }
 
-export function entryOf(file: DiffFile, index: number): HunkEntry {
+/** One line of a hunk as a page draws it. `n` is its new-file line
+ *  number (null when removed); `at` is where it sits: `n`, or for a
+ *  removed line the new-file line just below it. */
+export interface HunkRow { kind: LineKind; content: string; n: number | null; at: number }
+
+/** Unchanged lines shown around a slice, as git shows around a hunk. */
+const SLICE_CONTEXT = 3;
+
+/** The rows of a hunk a page shows, and how many of its lines are left
+ *  out above and below. Without a slice, all of it. With one, its changes
+ *  at new-file lines [first, last], everything between them, and up to
+ *  three unchanged lines either side, stopping at a change the slice
+ *  doesn't take: that one belongs to another chapter. Matches where the
+ *  core places a removed line, so the page shows what coverage counts. */
+export function hunkRows(hunk: Hunk, slice?: [number, number]): { rows: HunkRow[]; above: number; below: number } {
+  const start = /\+(\d+)/.exec(hunk.header);
+  let n = start ? Number(start[1]) : 1;
+  const all: HunkRow[] = hunk.lines.map((l) => {
+    const row = { kind: l.kind, content: l.content, n: l.kind === "removed" ? null : n, at: n };
+    if (l.kind !== "removed") n++;
+    return row;
+  });
+  if (!slice) return { rows: all, above: 0, below: 0 };
+  const [a, b] = slice;
+  const taken = (r: HunkRow) => r.kind !== "context" && a <= r.at && r.at <= b;
+  let first = all.findIndex(taken);
+  if (first < 0) return { rows: [], above: all.length, below: 0 };
+  let last = all.length - 1;
+  while (!taken(all[last])) last--;
+  for (let k = 0; k < SLICE_CONTEXT && first > 0 && all[first - 1].kind === "context"; k++) first--;
+  for (let k = 0; k < SLICE_CONTEXT && last < all.length - 1 && all[last + 1].kind === "context"; k++) last++;
+  return { rows: all.slice(first, last + 1), above: first, below: all.length - 1 - last };
+}
+
+export function entryOf(file: DiffFile, index: number, slice?: [number, number]): HunkEntry {
   const hunk = file.hunks[index];
   let added = 0;
   let removed = 0;
-  for (const l of hunk.lines) {
+  const { rows } = hunkRows(hunk, slice);
+  for (const l of rows) {
     if (l.kind === "added") added++;
     else if (l.kind === "removed") removed++;
   }
-  return { index, key: hunkKey(pathOf(file), index), ...describeHunk(hunk.header), added, removed };
+  const key = hunkKey(pathOf(file), index) + (slice ? `@${slice[0]}-${slice[1]}` : "");
+  const where = describeHunk(hunk.header);
+  if (!slice) return { index, key, ...where, added, removed };
+  const ats = rows.filter((r) => r.kind !== "context").map((r) => r.at);
+  const lo = Math.min(...ats);
+  const hi = Math.max(...ats);
+  return { index, key, lines: lo === hi ? `L${lo}` : `L${lo}–${hi}`, context: where.context, added, removed, slice };
 }
 
 function run(file: DiffFile, hunks: HunkEntry[]): FileRun {
@@ -81,20 +125,23 @@ function run(file: DiffFile, hunks: HunkEntry[]): FileRun {
 }
 
 /** A chapter's hunks as runs of one file each, in the chapter's order.
- *  A reference to a hunk not in the diff is left out, as the page does. */
+ *  A reference to a hunk not in the diff, or a slice with no change of
+ *  its hunk in it, is left out, as the page does. */
 export function runsOf(refs: HunkRef[], files: DiffFile[]): FileRun[] {
   const out: FileRun[] = [];
   for (const ref of refs) {
     const file = files.find((f) => pathOf(f) === ref.file);
     const i = file ? file.hunks.findIndex((hk) => hk.header === ref.header) : -1;
     if (!file || i < 0) continue;
+    if (ref.lines && hunkRows(file.hunks[i], ref.lines).rows.length === 0) continue;
+    const entry = entryOf(file, i, ref.lines);
     const last = out[out.length - 1];
     if (last && last.file === file) {
-      last.hunks.push(entryOf(file, i));
-      last.added += last.hunks[last.hunks.length - 1].added;
-      last.removed += last.hunks[last.hunks.length - 1].removed;
+      last.hunks.push(entry);
+      last.added += entry.added;
+      last.removed += entry.removed;
     } else {
-      out.push(run(file, [entryOf(file, i)]));
+      out.push(run(file, [entry]));
     }
   }
   return out;
@@ -103,4 +150,16 @@ export function runsOf(refs: HunkRef[], files: DiffFile[]): FileRun[] {
 /** A whole file as one run: the Files view's page. */
 export function fileRun(file: DiffFile): FileRun {
   return run(file, file.hunks.map((_, i) => entryOf(file, i)));
+}
+
+/** How much a list of hunk references covers, in words: "3 hunks",
+ *  "1 hunk and 2 parts of hunks". For the section of what no chapter
+ *  claims, which after a split can hold parts of a hunk. */
+export function countRefs(refs: HunkRef[]): string {
+  const parts = refs.filter((r) => r.lines).length;
+  const whole = refs.length - parts;
+  const say = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  if (!parts) return say(whole, "hunk", "hunks");
+  const p = say(parts, "part of a hunk", "parts of hunks");
+  return whole ? `${say(whole, "hunk", "hunks")} and ${p}` : p;
 }

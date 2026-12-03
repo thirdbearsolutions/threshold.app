@@ -10,7 +10,7 @@ import { gapsAround, layout, open as openGap, sizeOf, spanOf, STEP, type Gap, ty
 import { DraftMemory } from "./drafts";
 import { openThreads, repeatedFlags, resolutionOf, splitAtRestart } from "./threads";
 import { arrange, projectName, projectsIn, type InboxView } from "./inbox";
-import { fileRun, pathOf, runsOf, type FileRun, type HunkEntry } from "./outline";
+import { countRefs, fileRun, hunkRows, pathOf, runsOf, type FileRun, type HunkEntry } from "./outline";
 import { ScrollMemory } from "./scroll";
 import { changesOf, isMarkdown, proseText, renderMarkdown, renderProse, renderProseInline, resolveRepoPath } from "./markdown";
 import { foldUnchanged } from "./mdfold";
@@ -1412,7 +1412,7 @@ function renderMarkdownRun(run: FileRun): HTMLElement {
     .map(placeOf)
     .filter((at): at is NonNullable<typeof at> => !!at && at.file === run.path && at.status !== "outdated")
     .map((at) => at.line);
-  const html = renderMarkdown(text.join("\n"), changesOf(run.file, run.hunks.map((e) => e.index)), noted);
+  const html = renderMarkdown(text.join("\n"), changesOf(run.file, run.hunks), noted);
   const doc = h("div", {
     class: "md-doc",
     onClick: (e) => {
@@ -1446,7 +1446,7 @@ function renderMarkdownRun(run: FileRun): HTMLElement {
     const into = el.querySelector(":scope > .md-note-host") ?? el;
     into.prepend(h("button", { class: "md-note-btn", "data-line": el.dataset.noteLine!, title: "Show the note in the diff", text: "Note ›" }));
   }
-  const runKey = `${contextKey(run.path)}|${run.hunks.map((e) => e.index).join(",")}`;
+  const runKey = `${contextKey(run.path)}|${run.hunks.map((e) => e.key).join(",")}`;
   doc.append(...foldUnchanged([...tpl.content.children] as HTMLElement[], state.mdUnfolded.has(runKey), () => { state.mdUnfolded.add(runKey); render(); }));
   return doc;
 }
@@ -1466,8 +1466,13 @@ function renderHunkRefs(refs: HunkRef[]): HTMLElement[] {
       { class: "file-run", "data-run": String(k) },
       renderFileBand(run),
       ...(showsRendered(run) ? [renderMarkdownRun(run)] : run.hunks.map((entry, j) => {
-        const joinedAbove = run.hunks[j - 1]?.index === entry.index - 1;
-        const joinedBelow = run.hunks[j + 1]?.index === entry.index + 1;
+        // A slice of a hunk shows its own few lines of context and opens
+        // no gaps: the code beside it is the rest of its hunk.
+        if (entry.slice) return h("div", { class: "hunk-block" }, renderHunk(run.file, entry));
+        const prev = run.hunks[j - 1];
+        const next = run.hunks[j + 1];
+        const joinedAbove = !!prev && !prev.slice && prev.index === entry.index - 1;
+        const joinedBelow = !!next && !next.slice && next.index === entry.index + 1;
         return h(
           "div",
           { class: "hunk-block" },
@@ -1608,7 +1613,7 @@ function renderNarrative(): HTMLElement {
           h(
             "div",
             {},
-            h("div", { class: "chapter-title", text: `Not in any chapter — ${b.coverage.unbundled.length} hunk${b.coverage.unbundled.length === 1 ? "" : "s"}` }),
+            h("div", { class: "chapter-title", text: `Not in any chapter — ${countRefs(b.coverage.unbundled)}` }),
             h("div", { class: "chapter-summary", text: "Claude's narrative does not account for these. Read them here, or switch to Files to see the change whole." }),
           ),
         ),
@@ -1771,10 +1776,12 @@ function renderHunk(file: DiffFile, entry: HunkEntry): HTMLElement {
   if (file.binary) return renderBinary(file, entry);
   const path = pathOf(file);
   const hunk = file.hunks[entry.index];
-  // The new-file line number, tracked across the hunk so an annotation
-  // refers to a line the agent can actually find. Removed lines have no
-  // new-file number and are not annotatable.
-  let lineNo = spanOf(hunk.header).start;
+  // Each line with its new-file number, so an annotation refers to a line
+  // the agent can actually find. Removed lines have none and are not
+  // annotatable. A slice is only its part of the hunk.
+  const { rows, above, below } = hunkRows(hunk, entry.slice);
+  const elided = (n: number, where: string) =>
+    n ? [h("div", { class: "hunk-elided muted", text: `⋯ ${n} more line${n === 1 ? "" : "s"} of this hunk ${where}` })] : [];
   return h(
     "div",
     // Addressable, so the navigator can jump to it and say which one is
@@ -1792,10 +1799,16 @@ function renderHunk(file: DiffFile, entry: HunkEntry): HTMLElement {
         { class: "hunk-meta" },
         h("span", { class: "file-stat added", text: `+${entry.added}` }),
         h("span", { class: "file-stat removed", text: `−${entry.removed}` }),
-        h("span", { class: "hunk-pos", text: `${entry.index + 1}/${file.hunks.length}` }),
+        h("span", {
+          class: "hunk-pos",
+          text: `${entry.index + 1}/${file.hunks.length}${entry.slice ? " · part" : ""}`,
+          title: entry.slice ? "Part of this hunk: the rest is in another chapter" : undefined,
+        }),
       ),
     ),
-    ...hunk.lines.flatMap((line) => renderLine(path, line.kind, line.content, line.kind === "removed" ? null : lineNo++)),
+    ...elided(above, "above"),
+    ...rows.flatMap((line) => renderLine(path, line.kind, line.content, line.n)),
+    ...elided(below, "below"),
   );
 }
 
@@ -2153,7 +2166,7 @@ function renderToc(): HTMLElement | string {
                 "span",
                 { class: "toc-body" },
                 h("span", { class: "toc-label", text: "Not in any chapter" }),
-                h("span", { class: "toc-meta" }, h("span", { text: `${state.bundle.coverage.unbundled.length} hunks` })),
+                h("span", { class: "toc-meta" }, h("span", { text: countRefs(state.bundle.coverage.unbundled) })),
               ),
             ),
             state.activeChapter === chapters.length ? renderOutline(runsOf(state.bundle.coverage.unbundled, state.files), true) : "",

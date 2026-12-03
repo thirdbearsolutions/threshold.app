@@ -240,6 +240,22 @@ mod tests {
         }
 
         #[test]
+        fn a_bundle_slice_the_log_reader_would_drop_is_refused() {
+            let tmp = tempfile::tempdir().unwrap();
+            let log = tmp.path().join("r.jsonl");
+            let l = log.to_str().unwrap();
+            let bundle = |lines: &str| format!(r#"{{"kind":"bundle","chapters":[{{"title":"a","hunks":[{{"file":"m.rs","header":"@@ -1 +1 @@","lines":{lines}}}]}}]}}"#);
+            for bad in ["[7,6]", "\"6-7\"", "[6]", "[6.5,7]", "[-1,2]"] {
+                assert_eq!(run(&["append", l, &bundle(bad)]).status.code(), Some(2), "{bad}");
+            }
+            assert!(!log.exists() || lines(&log).is_empty(), "nothing written");
+            assert!(run(&["append", l, &bundle("[6,7]")]).status.success());
+            let got = threshold_core::read_session(&log);
+            let threshold_core::Body::Bundle { chapters } = &got[0].body else { panic!("a bundle") };
+            assert_eq!(chapters[0].hunks[0].lines, Some([6, 7]), "and what it writes reads back as a slice");
+        }
+
+        #[test]
         fn writing_never_moves_the_cursor_so_wait_still_finds_an_earlier_note() {
             let tmp = tempfile::tempdir().unwrap();
             let log = tmp.path().join("r.jsonl");

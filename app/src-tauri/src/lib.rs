@@ -871,11 +871,11 @@ pub(crate) fn run_checks(path: &PathBuf, revision: Option<String>) {
                 revision.clone(),
                 "bundle_incomplete",
                 format!(
-                    "{} of {} hunks are not in any chapter. The reviewer sees them in an \"unbundled\" section and the narrative does not open by default. Push a corrected bundle covering every hunk.",
-                    cov.unbundled.len(),
+                    "{} of {} hunks are not wholly in a chapter. The reviewer sees what is left out in an \"unbundled\" section and the narrative does not open by default. Push a corrected bundle covering every hunk, or every line of a hunk you split.",
+                    cov.total - cov.claimed,
                     cov.total
                 ),
-                cov.unbundled.iter().map(|h| format!("{} {}", h.file, h.header)).collect(),
+                cov.unbundled.iter().map(hunk_ref_label).collect(),
             );
         }
         if !cov.phantom.is_empty() {
@@ -884,13 +884,22 @@ pub(crate) fn run_checks(path: &PathBuf, revision: Option<String>) {
                 revision,
                 "bundle_phantom_hunks",
                 format!(
-                    "{} hunk reference{} in the bundle are not in this diff, so the narrative describes a different revision.",
+                    "{} hunk reference{} in the bundle are not in this diff (or name lines with no change in them), so the narrative describes a different revision.",
                     cov.phantom.len(),
                     if cov.phantom.len() == 1 { "" } else { "s" }
                 ),
-                cov.phantom.iter().map(|h| format!("{} {}", h.file, h.header)).collect(),
+                cov.phantom.iter().map(hunk_ref_label).collect(),
             );
         }
+    }
+}
+
+/// A hunk reference as a diagnostic names it: file and header, and the
+/// lines when it is a slice.
+fn hunk_ref_label(h: &threshold_core::HunkRef) -> String {
+    match h.lines {
+        None => format!("{} {}", h.file, h.header),
+        Some([a, b]) => format!("{} {} lines {a}-{b}", h.file, h.header),
     }
 }
 

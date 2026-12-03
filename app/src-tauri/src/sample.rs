@@ -143,7 +143,7 @@ pub(crate) fn create(root: &Path, inbox: &Path, stamp: &str) -> Result<PathBuf, 
         let path = f.new_path.clone().or_else(|| f.old_path.clone()).unwrap_or_default();
         let at = CHAPTERS.iter().position(|(_, _, files)| files.contains(&path.as_str())).ok_or(format!("{path} is in no chapter"))?;
         for h in &f.hunks {
-            chapters[at].hunks.push(HunkRef { file: path.clone(), header: h.header.clone() });
+            chapters[at].hunks.push(HunkRef::whole(path.clone(), h.header.clone()));
         }
     }
 

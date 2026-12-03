@@ -2,6 +2,12 @@
 
 What changed in Threshold, newest first, for anyone deciding whether to update.
 
+## 2026-12-03
+
+### Added
+
+- When two unrelated changes sit a few lines apart, your agent can now put each in its own chapter, even though git shows them as one hunk. Each chapter shows only its part, with a little surrounding code, and Threshold still checks that every changed line is in some chapter.
+
 ## 2026-12-01
 
 ### Fixed

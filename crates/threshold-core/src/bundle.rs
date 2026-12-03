@@ -20,16 +20,59 @@ use serde::{Deserialize, Serialize};
 
 use crate::diff::DiffFile;
 
-/// A reference to one hunk of one file.
+/// A reference to one hunk of one file, or to part of one.
 ///
 /// A hunk header (`@@ -1,2 +3,4 @@ ...`) is unique within a file for a
 /// given revision and is already parsed, so it serves as the identifier
 /// without inventing one and without depending on positional indexes that
 /// shift the moment anything is reordered.
+///
+/// `lines` narrows the reference to the changes at new-file lines
+/// `[first, last]`, inclusive, so two unrelated changes git put in one
+/// hunk can sit in the chapters they belong to. A removed line is at the
+/// new-file line it sat just above (see [`change_positions`]).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct HunkRef {
     pub file: String,
     pub header: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lines: Option<[u32; 2]>,
+}
+
+impl HunkRef {
+    /// The whole hunk.
+    pub fn whole(file: impl Into<String>, header: impl Into<String>) -> Self {
+        HunkRef { file: file.into(), header: header.into(), lines: None }
+    }
+
+    fn same_hunk(&self, other: &HunkRef) -> bool {
+        self.file == other.file && self.header == other.header
+    }
+
+    /// Whether the change at new-file position `at` is one this names.
+    fn takes(&self, at: u32) -> bool {
+        self.lines.is_none_or(|[a, b]| a <= at && at <= b)
+    }
+}
+
+/// Where each added or removed line of a hunk is, in order: its new-file
+/// line number, or for a removed line, the number of the new-file line it
+/// sat just above. That is the line a reader sees the removal next to.
+pub fn change_positions(hunk: &crate::diff::Hunk) -> Vec<u32> {
+    use crate::diff::LineKind;
+    let mut n = crate::diff::new_start(&hunk.header);
+    let mut out = Vec::new();
+    for line in &hunk.lines {
+        match line.kind {
+            LineKind::Removed => out.push(n),
+            LineKind::Added => {
+                out.push(n);
+                n += 1;
+            }
+            LineKind::Context => n += 1,
+        }
+    }
+    out
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -44,7 +87,8 @@ pub struct Chapter {
 /// What a bundle claims, measured against the diff actually under review.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Coverage {
-    /// Hunks in the diff that some chapter claims.
+    /// Hunks in the diff every change of which some chapter claims, whole
+    /// or in slices.
     pub claimed: usize,
     /// Every hunk in the diff.
     pub total: usize,
@@ -66,27 +110,71 @@ impl Coverage {
 
 /// Every hunk in `files`, in diff order.
 pub fn hunk_refs(files: &[DiffFile]) -> Vec<HunkRef> {
+    hunks_of(files).into_iter().map(|(r, _)| r).collect()
+}
+
+fn hunks_of(files: &[DiffFile]) -> Vec<(HunkRef, &crate::diff::Hunk)> {
     files
         .iter()
         .flat_map(|f| {
             // A deleted file has no new_path; fall back so its hunks are
             // still addressable rather than silently unreferenceable.
             let path = f.new_path.clone().or_else(|| f.old_path.clone()).unwrap_or_default();
-            f.hunks.iter().map(move |h| HunkRef { file: path.clone(), header: h.header.clone() })
+            f.hunks.iter().map(move |h| (HunkRef::whole(path.clone(), h.header.clone()), h))
         })
         .collect()
 }
 
-/// Audit `chapters` against the diff.
+/// Audit `chapters` against the diff, line by line: a hunk is claimed
+/// once every change in it is, whether by one reference to the whole hunk
+/// or by slices of it in several chapters.
 pub fn coverage(files: &[DiffFile], chapters: &[Chapter]) -> Coverage {
-    let actual = hunk_refs(files);
+    let actual = hunks_of(files);
     let claimed: Vec<&HunkRef> = chapters.iter().flat_map(|c| c.hunks.iter()).collect();
 
-    let unbundled: Vec<HunkRef> =
-        actual.iter().filter(|h| !claimed.contains(h)).cloned().collect();
+    let mut unbundled = Vec::new();
+    let mut whole = 0;
+    for (hunk, body) in &actual {
+        let refs: Vec<&&HunkRef> = claimed.iter().filter(|r| r.same_hunk(hunk)).collect();
+        let at = change_positions(body);
+        let left: Vec<u32> = at.iter().copied().filter(|&p| !refs.iter().any(|r| r.takes(p))).collect();
+        if refs.is_empty() || (left.len() == at.len() && !at.is_empty()) {
+            // Nobody claims any of it: name the hunk, as before slices.
+            unbundled.push(hunk.clone());
+        } else if left.is_empty() {
+            whole += 1;
+        } else {
+            // What the slices leave, as slices of its own: each run of
+            // unclaimed changes, from its first position to its last.
+            let mut run: Option<[u32; 2]> = None;
+            for &p in &at {
+                if left.contains(&p) {
+                    run = Some(match run {
+                        Some([a, _]) => [a, p],
+                        None => [p, p],
+                    });
+                } else if let Some(r) = run.take() {
+                    unbundled.push(HunkRef { lines: Some(r), ..hunk.clone() });
+                }
+            }
+            if let Some(r) = run {
+                unbundled.push(HunkRef { lines: Some(r), ..hunk.clone() });
+            }
+        }
+    }
+
+    // Claimed but not in the diff: a hunk that isn't there, or a slice
+    // that names none of its hunk's changes. Either way the narrative is
+    // describing a different revision.
     let phantom: Vec<HunkRef> = claimed
         .iter()
-        .filter(|h| !actual.contains(h))
+        .filter(|r| match actual.iter().find(|(h, _)| r.same_hunk(h)) {
+            None => true,
+            Some((_, body)) => match r.lines {
+                None => false,
+                Some([a, b]) => a > b || !change_positions(body).iter().any(|&p| r.takes(p)),
+            },
+        })
         .map(|h| (*h).clone())
         // A chapter listing the same missing hunk twice is one problem,
         // not two.
@@ -97,12 +185,7 @@ pub fn coverage(files: &[DiffFile], chapters: &[Chapter]) -> Coverage {
             acc
         });
 
-    Coverage {
-        claimed: actual.len() - unbundled.len(),
-        total: actual.len(),
-        unbundled,
-        phantom,
-    }
+    Coverage { claimed: whole, total: actual.len(), unbundled, phantom }
 }
 
 #[cfg(test)]
@@ -138,7 +221,7 @@ index 3..4 100644
     }
 
     fn href(file: &str, header: &str) -> HunkRef {
-        HunkRef { file: file.into(), header: header.into() }
+        HunkRef::whole(file, header)
     }
 
     #[test]
@@ -225,5 +308,82 @@ index 3..4 100644
         let c = coverage(&f, &chapters);
         assert_eq!((c.claimed, c.total), (3, 3));
         assert!(c.is_complete());
+    }
+
+    /// Two unrelated changes git put in one hunk: an addition at new line 2
+    /// and a rewrite at new lines 6..7 (one removed, two added).
+    const ADJACENT: &str = "\
+diff --git a/m.rs b/m.rs
+index 1..2 100644
+--- a/m.rs
++++ b/m.rs
+@@ -1,6 +1,8 @@ mod m
+ one
++amount
+ three
+ four
+ five
+-old state
++state a
++state b
+ seven
+";
+
+    fn sliced(lines: [u32; 2]) -> HunkRef {
+        HunkRef { lines: Some(lines), ..href("m.rs", "@@ -1,6 +1,8 @@ mod m") }
+    }
+
+    #[test]
+    fn a_removed_line_sits_at_the_new_line_below_it() {
+        let f = parse_unified_diff(ADJACENT);
+        assert_eq!(change_positions(&f[0].hunks[0]), vec![2, 6, 6, 7]);
+    }
+
+    #[test]
+    fn slices_in_two_chapters_cover_one_hunk() {
+        let f = parse_unified_diff(ADJACENT);
+        let chapters = vec![
+            Chapter { title: "amounts".into(), summary: String::new(), hunks: vec![sliced([1, 3])] },
+            Chapter { title: "states".into(), summary: String::new(), hunks: vec![sliced([6, 7])] },
+        ];
+        let c = coverage(&f, &chapters);
+        assert_eq!((c.claimed, c.total), (1, 1));
+        assert!(c.is_complete(), "{c:?}");
+    }
+
+    #[test]
+    fn what_a_slice_leaves_is_reported_as_a_slice() {
+        // The split must not let part of a hunk drop out unseen.
+        let f = parse_unified_diff(ADJACENT);
+        let chapters = vec![Chapter { title: "amounts".into(), summary: String::new(), hunks: vec![sliced([2, 2])] }];
+        let c = coverage(&f, &chapters);
+        assert_eq!((c.claimed, c.total), (0, 1));
+        assert_eq!(c.unbundled, vec![sliced([6, 7])]);
+        assert!(!c.is_complete());
+
+        // A slice that only takes the removal leaves the two additions.
+        let chapters = vec![Chapter { title: "x".into(), summary: String::new(), hunks: vec![sliced([1, 2]), sliced([6, 6])] }];
+        assert_eq!(coverage(&f, &chapters).unbundled, vec![sliced([7, 7])]);
+    }
+
+    #[test]
+    fn a_slice_with_no_changes_in_it_is_phantom() {
+        let f = parse_unified_diff(ADJACENT);
+        let whole = href("m.rs", "@@ -1,6 +1,8 @@ mod m");
+        for bad in [sliced([3, 5]), sliced([40, 50]), sliced([7, 6])] {
+            let chapters = vec![Chapter { title: "x".into(), summary: String::new(), hunks: vec![whole.clone(), bad.clone()] }];
+            let c = coverage(&f, &chapters);
+            assert_eq!(c.phantom, vec![bad], "the whole hunk still counts");
+            assert_eq!(c.claimed, 1);
+        }
+    }
+
+    #[test]
+    fn a_reference_without_lines_reads_and_writes_as_before() {
+        let r: HunkRef = serde_json::from_str(r#"{"file":"a.rs","header":"@@ -1 +1 @@"}"#).unwrap();
+        assert_eq!(r.lines, None);
+        assert_eq!(serde_json::to_string(&r).unwrap(), r#"{"file":"a.rs","header":"@@ -1 +1 @@"}"#);
+        let r: HunkRef = serde_json::from_str(r#"{"file":"a.rs","header":"@@ -1 +1 @@","lines":[3,9]}"#).unwrap();
+        assert_eq!(r.lines, Some([3, 9]));
     }
 }

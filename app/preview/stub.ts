@@ -2,7 +2,7 @@
 // browser (npm run dev:preview), against preview/fixture.ts. For design work:
 // nothing is written anywhere, and every command answers from the fixture.
 
-import { chapters, DOC, DOC_PATH, events, files, REPO, REVIEW, reviews } from "./fixture";
+import { chapters, DOC, DOC_PATH, events, files, REPO, REVIEW, reviews, splitParam } from "./fixture";
 import { restartedAt, splitAtRestart } from "../src/threads";
 
 const path = (f: { new_path: string | null; old_path: string | null }) => f.new_path ?? f.old_path ?? "";
@@ -45,7 +45,10 @@ const handlers: Record<string, (a: any) => unknown> = {
   load_place: () => ({ review: REVIEW, scroll: {}, chapter: {}, mode: {}, read: {}, ui: {} }),
   save_place: () => null,
   load_diff: () => ({ files, summary, source: "main...HEAD", pin: { base: "3f9e1c2b7a", head: "a71d0b4e19" }, digest: "9c1d" }),
-  load_bundle: () => ({ chapters, coverage: { claimed: allHunks.length, total: allHunks.length, unbundled: [], phantom: [] } }),
+  // ?split=gap: the imports part of covers.py's hunk is in no chapter.
+  load_bundle: () => splitParam === "gap"
+    ? { chapters, coverage: { claimed: allHunks.length - 1, total: allHunks.length, unbundled: [{ ...chapters[0].hunks[0], lines: [1, 3] }], phantom: [] } }
+    : { chapters, coverage: { claimed: allHunks.length, total: allHunks.length, unbundled: [], phantom: [] } },
   chapter_states: (a) => (a.chapters as string[]).map((_, i) => {
     const fs = new Set(chapters[i]?.hunks.map((h) => h.file));
     const on = notes.filter((n) => fs.has(n.file));

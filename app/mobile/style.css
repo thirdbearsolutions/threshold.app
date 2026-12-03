@@ -106,6 +106,7 @@ button:disabled { opacity: .45; }
 .file-path { flex: 1; min-width: 0; word-break: break-all; }
 .hunk { margin-bottom: 8px; }
 .hunk-head { display: flex; gap: 10px; padding: 4px 16px; font-family: var(--mono); font-size: 13px; background: var(--bg-2); border-bottom: 1px solid var(--line); }
+.ln-elided { padding: 3px 16px 3px calc(3.2em + 8px); font-family: var(--mono); font-style: italic; }
 /* 15px minimum, wrapped rather than scrolled sideways: a sideways scroll
    inside a page that turns sideways is a fight the reader always loses. */
 .ln { display: flex; font-family: var(--mono); font-size: 15px; line-height: 1.45; }
