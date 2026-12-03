@@ -2210,4 +2210,56 @@ mod tests {
         assert_eq!(three.base, oid(p, "main~1"));
         assert_ne!(two.base, three.base, "the distinction must survive resolution");
     }
+
+    /// scripts/release.sh --check, on this checkout and on a copy whose
+    /// website download has drifted from the app's version.
+    #[cfg(unix)]
+    #[test]
+    fn the_release_check_catches_a_website_download_that_drifted_from_the_app() {
+        use std::process::Command;
+        // The check runs site.js, which takes node.
+        if Command::new("node").arg("--version").output().is_err() {
+            eprintln!("skipped: no node");
+            return;
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let check = |root: &std::path::Path| {
+            let out = Command::new("bash")
+                .arg(root.join("scripts/release.sh"))
+                .arg("--check")
+                .output()
+                .unwrap();
+            (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned()
+                + &String::from_utf8_lossy(&out.stderr))
+        };
+        let (code, said) = check(&root);
+        assert_eq!(code, Some(0), "{said}");
+        assert!(said.contains("releases/download/v"), "{said}");
+
+        let tmp = tempfile::tempdir().unwrap();
+        for f in ["scripts/release.sh", "app/src-tauri/tauri.conf.json", "app/package.json", "Cargo.toml", "website/js/site.js"] {
+            let to = tmp.path().join(f);
+            std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+            std::fs::copy(root.join(f), &to).unwrap();
+        }
+        assert_eq!(check(tmp.path()).0, Some(0));
+        let site = tmp.path().join("website/js/site.js");
+        let text = std::fs::read_to_string(&site).unwrap();
+        std::fs::write(&site, text.replacen("version: \"", "version: \"9", 1)).unwrap();
+        let (code, said) = check(tmp.path());
+        assert_eq!(code, Some(1));
+        assert!(said.contains("website/js/site.js says 9"), "{said}");
+        // The link the page really builds, not just text in the file.
+        std::fs::write(&site, text.clone() + "\nTHRESHOLD.builds[\"mac-arm64\"] = \"downloads/x.dmg\";\n").unwrap();
+        let (code, said) = check(tmp.path());
+        assert_eq!(code, Some(1));
+        assert!(said.contains("downloads/x.dmg"), "{said}");
+        std::fs::write(&site, &text).unwrap();
+        let cargo = tmp.path().join("Cargo.toml");
+        let manifest = std::fs::read_to_string(&cargo).unwrap();
+        std::fs::write(&cargo, manifest.replacen("\nversion = \"", "\nversion = \"7", 1)).unwrap();
+        let (code, said) = check(tmp.path());
+        assert_eq!(code, Some(1));
+        assert!(said.contains("Cargo.toml says 7"), "{said}");
+    }
 }

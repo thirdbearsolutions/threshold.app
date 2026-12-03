@@ -6,12 +6,18 @@ const THRESHOLD = {
   // Builds. A null url means no build yet: "Build from source" while the
   // repository is public, "Coming soon" otherwise.
   builds: {
-    "mac-arm64": "downloads/Threshold_0.1.0_aarch64.dmg",
+    "mac-arm64": null,
     "mac-x64": null,
     "linux": null,
     "windows": null,
   },
 };
+// The Mac build is a file on the repository's GitHub release for this
+// version, published by scripts/release.sh, which also checks that the
+// version above matches the app's.
+THRESHOLD.builds["mac-arm64"] =
+  "https://github.com/thirdbearsolutions/threshold.app/releases/download/v" +
+  THRESHOLD.version + "/Threshold_" + THRESHOLD.version + "_aarch64.dmg";
 
 function detectPlatform() {
   const ua = navigator.userAgent.toLowerCase();
@@ -83,7 +89,27 @@ function wireDownloads() {
   document.querySelectorAll("[data-version]").forEach((el) => (el.textContent = THRESHOLD.version));
 }
 
+// Until the release for this version has its .dmg, the Mac card says
+// "Build from source" rather than offering a link that 404s. Only a clear
+// "not there" from GitHub changes it; a failed or rate-limited lookup
+// leaves the link alone.
+async function checkRelease() {
+  const url = THRESHOLD.builds["mac-arm64"];
+  const m = url && /github\.com\/([^/]+\/[^/]+)\/releases\/download\/([^/]+)\/([^/]+)$/.exec(url);
+  if (!m || typeof fetch !== "function") return;
+  try {
+    const res = await fetch(`https://api.github.com/repos/${m[1]}/releases/tags/${m[2]}`);
+    const missing = res.status === 404 ||
+      (res.ok && !((await res.json()).assets || []).some((a) => a.name === m[3]));
+    if (missing) {
+      THRESHOLD.builds["mac-arm64"] = null;
+      wireDownloads();
+    }
+  } catch (e) {}
+}
+
 document.addEventListener("DOMContentLoaded", () => {
   wireDownloads();
   wireRepo();
+  checkRelease();
 });

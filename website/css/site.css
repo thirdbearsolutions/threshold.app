@@ -186,6 +186,28 @@ kbd { font-family: var(--mono); font-size: 12px; border: 1px solid var(--line); 
   .app .body { grid-template-columns: 1fr; }
   .app .rail { display: none; }
   .top nav a:not(.btn) { display: none; }
+  /* Grid items shrink to the column instead of widening the page; the
+     mock diff scrolls inside its window. */
+  .hero .wrap > *, .cols > *, .app .body > * { min-width: 0; }
+  .app .diff { overflow-x: auto; }
+  .repo { flex-wrap: wrap; }
+  .repo .url { overflow-wrap: anywhere; }
+  .repo .btn { margin-left: 0; }
+}
+/* The guide's article never widens the page, at any width. */
+.guide > * { min-width: 0; }
+
+@media (max-width: 560px) {
+  .dl-grid, .steps, .grid3 { grid-template-columns: 1fr; }
+  .repo .url { font-size: 14px; }
+}
+
+@media (max-width: 400px) {
+  .doc table { font-size: 13.5px; }
+  .doc td, .doc th { overflow-wrap: anywhere; }
+  .top .wrap { gap: 12px; }
+  .top nav { gap: 10px; }
+  .top nav a[data-repo] { display: none; }
 }
 
 /* Git-order file list */
