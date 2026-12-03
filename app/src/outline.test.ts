@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { DiffFile, DiffLine } from "./api.ts";
-import { countRefs, describeHunk, fileRun, hunkRows, runsOf } from "./outline.ts";
+import { countRefs, describeHunk, fileRun, firstLine, hunkRows, runsOf } from "./outline.ts";
 
 const lines = (added: number, removed: number, context = 1): DiffLine[] => [
   ...Array.from({ length: context }, () => ({ kind: "context" as const, content: "" })),
@@ -131,4 +131,11 @@ test("what no chapter claims is counted in hunks and parts of hunks", () => {
   assert.equal(countRefs([h, h]), "2 hunks");
   assert.equal(countRefs([{ ...h, lines: [6, 7] }]), "1 part of a hunk");
   assert.equal(countRefs([h, { ...h, lines: [6, 7] }, { ...h, lines: [9, 9] }]), "1 hunk, 2 parts");
+});
+
+test("a removal with nothing left on the new side sits below the line git names", () => {
+  assert.equal(firstLine("@@ -5,2 +4,0 @@"), 5);
+  assert.equal(firstLine("@@ -0,0 +1,3 @@"), 1);
+  assert.equal(firstLine("@@ -1,3 +0,0 @@"), 1);
+  assert.equal(firstLine("@@ -7 +7 @@"), 7);
 });

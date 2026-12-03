@@ -256,6 +256,34 @@ mod tests {
             assert_eq!(chapters[0].hunks[0].lines, Some([6, 7]), "and what it writes reads back as a slice");
         }
 
+        /// The same, on a machine with no JSON checker at all: no
+        /// osascript, node or python, only the shell's own tools.
+        #[test]
+        fn a_bundle_slice_is_checked_without_node_or_python() {
+            let tmp = tempfile::tempdir().unwrap();
+            let bin = tmp.path().join("bin");
+            std::fs::create_dir(&bin).unwrap();
+            for dir in ["/usr/bin", "/bin"] {
+                for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                    let name = e.file_name();
+                    let n = name.to_string_lossy();
+                    if n.starts_with("node") || n.starts_with("python") || n == "osascript" || bin.join(&name).exists() {
+                        continue;
+                    }
+                    let _ = std::os::unix::fs::symlink(e.path(), bin.join(&name));
+                }
+            }
+            let log = tmp.path().join("r.jsonl");
+            let l = log.to_str().unwrap();
+            let run = |event: &str| Command::new("sh").arg(SCRIPT).args(["append", l, event]).env("PATH", &bin).output().unwrap();
+            let bundle = |lines: &str| format!(r#"{{"kind":"bundle","chapters":[{{"title":"a","hunks":[{{"file":"m.rs","header":"@@ -1 +1 @@","lines":{lines}}}]}}]}}"#);
+            for bad in ["[7,6]", "\"6-7\"", "[6]", "[6.5,7]", "[-1,2]", "[3.0,4]", "[4294967296,4294967297]"] {
+                assert_eq!(run(&bundle(bad)).status.code(), Some(2), "{bad}");
+            }
+            assert!(!log.exists() || lines(&log).is_empty(), "nothing written");
+            assert!(run(&bundle("[6, 7]")).status.success());
+        }
+
         #[test]
         fn writing_never_moves_the_cursor_so_wait_still_finds_an_earlier_note() {
             let tmp = tempfile::tempdir().unwrap();

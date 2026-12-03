@@ -63,6 +63,15 @@ export interface Rewrite {
 }
 
 /** The changes made by `hunks` of `file`, or all of them. */
+/** Where a hunk's first line is: outline.ts's `firstLine`, repeated so
+ *  this module stays importable on its own (git's `+N,0` names the line
+ *  above a removal, so it sits at N + 1). */
+function firstLine(header: string): number {
+  const m = /\+(\d+)(?:,(\d+))?/.exec(header);
+  if (!m) return 1;
+  return Number(m[1]) + (m[2] === "0" ? 1 : 0);
+}
+
 export function changesOf(file: DiffFile, hunks?: (number | { index: number; slice?: [number, number] })[]): Changes {
   const changed = new Set<number>();
   const removedBefore = new Map<number, number>();
@@ -76,8 +85,7 @@ export function changesOf(file: DiffFile, hunks?: (number | { index: number; sli
   for (const { index: i, slice } of which) {
     const hunk = file.hunks[i];
     if (!hunk) continue;
-    const m = /\+(\d+)/.exec(hunk.header);
-    let n = m ? Number(m[1]) : 1;
+    let n = firstLine(hunk.header);
     let removed: string[] = [];
     // The rewrite the added lines being read belong to, if any.
     let rewriting: Rewrite | null = null;

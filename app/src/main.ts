@@ -1514,7 +1514,7 @@ function renderFileBand(run: FileRun): HTMLElement {
         ? [h("span", { text: "binary" })]
         : [
             run.hunks.some((e) => e.slice)
-              ? h("span", { class: "file-band-part", text: countRefs(run.hunks.map((e) => ({ file: run.path, header: "", lines: e.slice }))) })
+              ? h("span", { class: "file-band-part", text: `${countRefs(run.hunks.map((e) => ({ file: run.path, header: "", lines: e.slice })))} of ${total} hunk${total === 1 ? "" : "s"}` })
               : shown < total ? h("span", { class: "file-band-part", text: `${shown} of ${total} hunks` }) : h("span", { text: `${total} hunk${total === 1 ? "" : "s"}` }),
             h("span", { class: "file-stat added", text: `+${run.added}` }),
             h("span", { class: "file-stat removed", text: `−${run.removed}` }),
@@ -2238,8 +2238,18 @@ function renderDiagnostic(d: SessionEvent): HTMLElement {
 
 /** Notes not tied to a line, plus revisions, in order. */
 /** Which chapter holds a file, by the hunks it covers. */
-function chapterOfFile(file: string): number {
-  return (state.bundle?.chapters ?? []).findIndex((c) => c.hunks.some((hk) => hk.file === file));
+/** The chapter that draws `line` of `file`: the one whose hunk, or part
+ *  of a hunk, shows it; else the first that names the file at all. */
+function chapterOfFile(file: string, line?: number | null): number {
+  const chs = state.bundle?.chapters ?? [];
+  if (line != null) {
+    const i = chs.findIndex((c) => runsOf(c.hunks, state.files).some((run) => run.path === file && run.hunks.some((e) => {
+      const hunk = run.file.hunks[e.index];
+      return !!hunk && hunkRows(hunk, e.slice).rows.some((r) => r.n === line);
+    })));
+    if (i >= 0) return i;
+  }
+  return chs.findIndex((c) => c.hunks.some((hk) => hk.file === file));
 }
 
 /** Take the review pane to where a thread is anchored.
@@ -2258,7 +2268,7 @@ function jumpToAnchor(note: SessionEvent): void {
   if (!at) return;
   // A note sits on a source line, which only the diff has.
   if (mdMode(at.file) === "rendered") setMdMode(at.file, "diff");
-  const i = chapterOfFile(at.file);
+  const i = chapterOfFile(at.file, at.line);
   if (state.view2 === "narrative" && i >= 0) jumpToChapter(i);
   else {
     const f = state.files.findIndex((x) => fileKey(x) === at.file);

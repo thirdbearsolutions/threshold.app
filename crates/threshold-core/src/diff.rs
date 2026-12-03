@@ -208,6 +208,13 @@ pub fn parse_unified_diff(text: &str) -> Vec<DiffFile> {
             let mut hunk_lines = Vec::new();
             while i < lines.len() && !lines[i].starts_with("@@") && !lines[i].starts_with("diff --git ") {
                 let line = lines[i];
+                // git's "\ No newline at end of file" says something about
+                // the line before it. It is not a line of either file, and
+                // counting it would number every line after it one too high.
+                if line.starts_with('\\') {
+                    i += 1;
+                    continue;
+                }
                 let (kind, content) = if let Some(c) = line.strip_prefix('+') {
                     additions += 1;
                     (LineKind::Added, c.to_string())
@@ -344,5 +351,24 @@ mod tests {
     #[test]
     fn an_empty_diff_yields_no_files() {
         assert!(parse_unified_diff("").is_empty());
+    }
+
+    #[test]
+    fn no_newline_at_end_of_file_is_not_a_line() {
+        let f = parse_unified_diff("\
+diff --git a/x b/x
+index 1..2 100644
+--- a/x
++++ b/x
+@@ -1,2 +1,2 @@
+ keep
+-old
+\\ No newline at end of file
++new
+\\ No newline at end of file
+");
+        let kinds: Vec<_> = f[0].hunks[0].lines.iter().map(|l| (l.kind, l.content.as_str())).collect();
+        assert_eq!(kinds, vec![(LineKind::Context, "keep"), (LineKind::Removed, "old"), (LineKind::Added, "new")]);
+        assert_eq!(crate::bundle::change_positions(&f[0].hunks[0]), vec![2, 2]);
     }
 }

@@ -67,6 +67,15 @@ export function describeHunk(header: string): { lines: string; context: string }
  *  removed line the new-file line just below it. */
 export interface HunkRow { kind: LineKind; content: string; n: number | null; at: number }
 
+/** The new-file line a hunk's first line is at. git's `+N,0` (nothing
+ *  left on the new side) names the line above the removal, so the
+ *  removed lines sit at N + 1. Matches the core's `first_line`. */
+export function firstLine(header: string): number {
+  const m = /\+(\d+)(?:,(\d+))?/.exec(header);
+  if (!m) return 1;
+  return Number(m[1]) + (m[2] === "0" ? 1 : 0);
+}
+
 /** Unchanged lines shown around a slice, as git shows around a hunk. */
 const SLICE_CONTEXT = 3;
 
@@ -77,8 +86,7 @@ const SLICE_CONTEXT = 3;
  *  doesn't take: that one belongs to another chapter. Matches where the
  *  core places a removed line, so the page shows what coverage counts. */
 export function hunkRows(hunk: Hunk, slice?: [number, number]): { rows: HunkRow[]; above: number; below: number } {
-  const start = /\+(\d+)/.exec(hunk.header);
-  let n = start ? Number(start[1]) : 1;
+  let n = firstLine(hunk.header);
   const all: HunkRow[] = hunk.lines.map((l) => {
     const row = { kind: l.kind, content: l.content, n: l.kind === "removed" ? null : n, at: n };
     if (l.kind !== "removed") n++;

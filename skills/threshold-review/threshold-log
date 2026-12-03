@@ -93,7 +93,7 @@ check_event() {
     why=$(node -e "var E = process.argv[1], r = ''; $JS_CHECK process.stdout.write(r)" "$1" 2>/dev/null) || why="the event could not be checked"
   elif command -v python3 >/dev/null 2>&1; then
     why=$(python3 -c '
-import json, sys
+import json, re, sys
 try:
     v = json.loads(sys.argv[1])
 except ValueError:
@@ -103,7 +103,7 @@ elif not isinstance(v.get("kind"), str): print("the event needs a \"kind\"")
 elif any(k in v for k in ("seq", "at_ms", "from")): print("leave out seq, at_ms and from; they are filled in")
 elif v["kind"] == "resolved" and not (type(v.get("thread")) is int and v["thread"] >= 1): print("a resolved event needs \"thread\": the seq of a note in the thread, as a whole number")
 elif v["kind"] == "revised" and not (isinstance(v.get("to"), str) and type(v.get("restart", False)) is bool): print("a revised event needs \"to\": the revision as a string, and \"restart\", if given, must be true or false")
-elif v["kind"] == "bundle" and isinstance(v.get("chapters"), list) and any(isinstance(h, dict) and "lines" in h and not (isinstance(h["lines"], list) and len(h["lines"]) == 2 and all(type(n) is int and 0 <= n <= 4294967295 for n in h["lines"]) and h["lines"][0] <= h["lines"][1]) for c in v["chapters"] if isinstance(c, dict) and isinstance(c.get("hunks"), list) for h in c["hunks"]): print("a hunk in a bundle takes \"lines\" only as [first, last]: two whole new-file line numbers, first no greater than last")
+elif v["kind"] == "bundle" and (len(re.findall(r"\"lines\"\s*:", sys.argv[1])) != len(re.findall(r"\"lines\"\s*:\s*\[\s*[0-9]{1,10}\s*,\s*[0-9]{1,10}\s*\]", sys.argv[1])) or isinstance(v.get("chapters"), list) and any(isinstance(h, dict) and "lines" in h and not (isinstance(h["lines"], list) and len(h["lines"]) == 2 and all(type(n) is int and 0 <= n <= 4294967295 for n in h["lines"]) and h["lines"][0] <= h["lines"][1]) for c in v["chapters"] if isinstance(c, dict) and isinstance(c.get("hunks"), list) for h in c["hunks"])): print("a hunk in a bundle takes \"lines\" only as [first, last]: two whole new-file line numbers, first no greater than last")
 ' "$1" 2>/dev/null) || why="the event could not be checked"
   else
     case "$1" in
@@ -114,6 +114,14 @@ elif v["kind"] == "bundle" and isinstance(v.get("chapters"), list) and any(isins
         why=""
         printf '%s' "$1" | grep -Eq '"to"[[:space:]]*:[[:space:]]*"' || why="a revised event needs \"to\": the revision as a string, and \"restart\", if given, must be true or false"
         if printf '%s' "$1" | grep -q '"restart"' && ! printf '%s' "$1" | grep -Eq '"restart"[[:space:]]*:[[:space:]]*(true|false)[[:space:]]*[,}]'; then why="a revised event needs \"to\": the revision as a string, and \"restart\", if given, must be true or false"; fi ;;
+      *'"bundle"'*'"lines"'*)
+        # Every "lines" must be [first, last], two whole numbers, first no
+        # greater than last; the reader drops the whole bundle otherwise.
+        why="a hunk in a bundle takes \"lines\" only as [first, last]: two whole new-file line numbers, first no greater than last"
+        all=$(printf '%s' "$1" | grep -Eo '"lines"[[:space:]]*:' | wc -l)
+        good=$(printf '%s' "$1" | grep -Eo '"lines"[[:space:]]*:[[:space:]]*\[[[:space:]]*[0-9]{1,10}[[:space:]]*,[[:space:]]*[0-9]{1,10}[[:space:]]*\]' \
+          | tr -dc '0-9,\n' | awk -F, '$1 + 0 <= $2 + 0 && $2 + 0 <= 4294967295' | wc -l)
+        [ "$all" -eq "$good" ] && why="" ;;
       *'"kind"'*) why="" ;;
       *) why="the event needs a \"kind\"" ;;
     esac

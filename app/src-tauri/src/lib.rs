@@ -1297,9 +1297,9 @@ fn chapter_states(app: AppHandle, chapters: Vec<String>, files: Vec<Vec<String>>
     chapter_states_at(&path, revision.as_deref(), &chapters, &files, &hunks.unwrap_or_default())
 }
 
-/// `hunks` is each chapter's hunk references, when known: a flag on a
-/// line of a hunk the chapter takes only in parts counts only for the
-/// chapter whose part shows it.
+/// `hunks` is each chapter's hunk references, when known: a flag inside
+/// a hunk counts only for the chapters that draw its line, so a flag in
+/// one part of a split hunk counts only where that part is.
 pub(crate) fn chapter_states_at(path: &Path, revision: Option<&str>, chapters: &[String], files: &[Vec<String>], hunks: &[Vec<threshold_core::HunkRef>]) -> Vec<ChapterState> {
     // Marks, notes and flags from before a re-send are about the review
     // the agent replaced, so they don't count toward this one.
@@ -1316,7 +1316,7 @@ pub(crate) fn chapter_states_at(path: &Path, revision: Option<&str>, chapters: &
         .map(|(i, c)| {
             let mut st = threshold_core::chapter_state(&events, c);
             let refs = hunks.get(i).map(Vec::as_slice).unwrap_or(&[]);
-            let here: Vec<_> = anchors.iter().filter(|a| !threshold_core::in_another_part(&diff, refs, &a.file, a.line)).cloned().collect();
+            let here: Vec<_> = anchors.iter().filter(|a| !!refs.is_empty() && threshold_core::not_shown_in(&diff, refs, &a.file, a.line)).cloned().collect();
             let (a, caution, ctx) = threshold_core::flag_counts(&events, &here, files.get(i).map(Vec::as_slice).unwrap_or(&[]));
             st.attention = a;
             st.caution = caution;

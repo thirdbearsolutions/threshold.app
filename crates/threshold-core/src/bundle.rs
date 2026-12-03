@@ -55,12 +55,55 @@ impl HunkRef {
     }
 }
 
+/// The new-file line a hunk's first line is at. git's `+N,0` (nothing
+/// left on the new side) names the line *above* the removal, so the
+/// removed lines sit just below it, at N + 1.
+fn first_line(header: &str) -> u32 {
+    let start = crate::diff::new_start(header);
+    let empty = header
+        .split_once('+')
+        .and_then(|(_, rest)| rest.split_whitespace().next())
+        .and_then(|r| r.split_once(','))
+        .is_some_and(|(_, count)| count == "0");
+    if empty { start + 1 } else { start }
+}
+
+/// The new-file numbers of the lines a part of a hunk shows: its changes
+/// at `[a, b]`, everything between them, and up to three unchanged lines
+/// either side, stopping at a change it doesn't take. The same rule as
+/// the page's `hunkRows`, so a tally counts what is drawn.
+fn shown_lines(hunk: &crate::diff::Hunk, [a, b]: [u32; 2]) -> Vec<u32> {
+    use crate::diff::LineKind;
+    let mut n = first_line(&hunk.header);
+    let rows: Vec<(LineKind, Option<u32>, u32)> = hunk
+        .lines
+        .iter()
+        .map(|l| {
+            let row = (l.kind, (l.kind != LineKind::Removed).then_some(n), n);
+            if l.kind != LineKind::Removed {
+                n += 1;
+            }
+            row
+        })
+        .collect();
+    let taken = |r: &(LineKind, Option<u32>, u32)| r.0 != LineKind::Context && a <= r.2 && r.2 <= b;
+    let Some(mut first) = rows.iter().position(taken) else { return vec![] };
+    let mut last = rows.iter().rposition(taken).unwrap_or(first);
+    for _ in 0..3 {
+        if first > 0 && rows[first - 1].0 == LineKind::Context { first -= 1 }
+    }
+    for _ in 0..3 {
+        if last + 1 < rows.len() && rows[last + 1].0 == LineKind::Context { last += 1 }
+    }
+    rows[first..=last].iter().filter_map(|r| r.1).collect()
+}
+
 /// Where each added or removed line of a hunk is, in order: its new-file
 /// line number, or for a removed line, the number of the new-file line it
 /// sat just above. That is the line a reader sees the removal next to.
 pub fn change_positions(hunk: &crate::diff::Hunk) -> Vec<u32> {
     use crate::diff::LineKind;
-    let mut n = crate::diff::new_start(&hunk.header);
+    let mut n = first_line(&hunk.header);
     let mut out = Vec::new();
     for line in &hunk.lines {
         match line.kind {
@@ -108,13 +151,12 @@ impl Coverage {
     }
 }
 
-/// Whether new-file line `line` of `file` is in a hunk that `refs` (one
-/// chapter's) takes only in parts, none of which shows that line: the
-/// line belongs to another chapter's part. A part shows its changes and
-/// up to three unchanged lines either side. Lines outside any hunk, and
-/// hunks the chapter takes whole or not at all, are not this function's
-/// business, so a chapter's tallies stay by file as before.
-pub fn in_another_part(files: &[DiffFile], refs: &[HunkRef], file: &str, line: u32) -> bool {
+/// Whether new-file line `line` of `file` sits in a hunk that `refs`
+/// (one chapter's) doesn't show it in: a hunk the chapter doesn't name,
+/// or one it takes only in parts, none of which draws that line. A line
+/// outside every hunk isn't decided here, so a chapter's tallies stay by
+/// file for it, as before.
+pub fn not_shown_in(files: &[DiffFile], refs: &[HunkRef], file: &str, line: u32) -> bool {
     let Some(f) = files.iter().find(|f| f.new_path.as_deref().or(f.old_path.as_deref()) == Some(file)) else {
         return false;
     };
@@ -125,10 +167,10 @@ pub fn in_another_part(files: &[DiffFile], refs: &[HunkRef], file: &str, line: u
             continue;
         }
         let mine: Vec<&HunkRef> = refs.iter().filter(|r| r.file == file && r.header == hunk.header).collect();
-        if mine.is_empty() || mine.iter().any(|r| r.lines.is_none()) {
+        if mine.iter().any(|r| r.lines.is_none()) {
             return false;
         }
-        return !mine.iter().any(|r| r.lines.is_some_and(|[a, b]| a.saturating_sub(3) <= line && line <= b + 3));
+        return !mine.iter().any(|r| r.lines.is_some_and(|l| shown_lines(hunk, l).contains(&line)));
     }
     false
 }
@@ -160,8 +202,14 @@ pub fn coverage(files: &[DiffFile], chapters: &[Chapter]) -> Coverage {
     let mut unbundled = Vec::new();
     let mut whole = 0;
     for (hunk, body) in &actual {
-        let refs: Vec<&&HunkRef> = claimed.iter().filter(|r| r.same_hunk(hunk)).collect();
         let at = change_positions(body);
+        // A part that takes none of the hunk's changes claims nothing of
+        // it (it is phantom, below), even when the hunk has no lines at
+        // all, as a binary file's doesn't.
+        let refs: Vec<&&HunkRef> = claimed
+            .iter()
+            .filter(|r| r.same_hunk(hunk) && (r.lines.is_none() || at.iter().any(|&p| r.takes(p))))
+            .collect();
         let left: Vec<u32> = at.iter().copied().filter(|&p| !refs.iter().any(|r| r.takes(p))).collect();
         if refs.is_empty() || (left.len() == at.len() && !at.is_empty()) {
             // Nobody claims any of it: name the hunk, as before slices.
@@ -417,11 +465,33 @@ index 1..2 100644
         let f = parse_unified_diff(ADJACENT);
         let amounts = [sliced([1, 3])];
         let states = [sliced([6, 7])];
-        assert!(in_another_part(&f, &amounts, "m.rs", 7), "the state line is the other part's");
-        assert!(!in_another_part(&f, &states, "m.rs", 7));
-        assert!(!in_another_part(&f, &amounts, "m.rs", 2));
-        assert!(!in_another_part(&f, &[href("m.rs", "@@ -1,6 +1,8 @@ mod m")], "m.rs", 7), "a whole hunk takes every line");
-        assert!(!in_another_part(&f, &amounts, "m.rs", 40), "outside the hunk, by file as before");
-        assert!(!in_another_part(&f, &amounts, "other.rs", 7));
+        assert!(not_shown_in(&f, &amounts, "m.rs", 7), "the state line is the other part's");
+        assert!(!not_shown_in(&f, &states, "m.rs", 7));
+        assert!(!not_shown_in(&f, &amounts, "m.rs", 2));
+        assert!(!not_shown_in(&f, &[href("m.rs", "@@ -1,6 +1,8 @@ mod m")], "m.rs", 7), "a whole hunk takes every line");
+        assert!(!not_shown_in(&f, &amounts, "m.rs", 40), "outside the hunk, by file as before");
+        assert!(!not_shown_in(&f, &amounts, "other.rs", 7));
+        // Only what the part draws: its changes and up to three unchanged
+        // lines, stopping at the other part's change.
+        assert!(not_shown_in(&f, &amounts, "m.rs", 6), "line 6 is after the other part's removal");
+        assert!(not_shown_in(&f, &[sliced([3, 5])], "m.rs", 4), "a part with no change draws nothing");
+        assert!(not_shown_in(&f, &[], "m.rs", 7), "a chapter that doesn't name the hunk");
+    }
+
+    #[test]
+    fn a_removal_with_nothing_left_sits_below_the_line_git_names() {
+        // git's +4,0 names the line above the removal.
+        let f = parse_unified_diff("diff --git a/r b/r\nindex 1..2 100644\n--- a/r\n+++ b/r\n@@ -5,2 +4,0 @@\n-x\n-y\n");
+        assert_eq!(change_positions(&f[0].hunks[0]), vec![5, 5]);
+    }
+
+    #[test]
+    fn a_part_of_a_binary_hunk_claims_nothing() {
+        let f = parse_unified_diff("diff --git a/p.png b/p.png\nindex 1..2 100644\nBinary files a/p.png and b/p.png differ\n");
+        let part = HunkRef { lines: Some([1, 1]), ..hunk_refs(&f)[0].clone() };
+        let c = coverage(&f, &[Chapter { title: "x".into(), summary: String::new(), hunks: vec![part.clone()] }]);
+        assert_eq!((c.claimed, c.total), (0, 1));
+        assert_eq!(c.unbundled, hunk_refs(&f));
+        assert_eq!(c.phantom, vec![part]);
     }
 }
