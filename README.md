@@ -221,6 +221,19 @@ replaces any copy.
 and whether the installed skill is this checkout's.
 The log is `~/Library/Logs/threshold-auto-install.log`.
 
+## Releasing
+
+The website's Download button fetches the `.dmg` from this repository's
+GitHub release for the version in `app/src-tauri/tauri.conf.json`
+(`v0.1.0` and so on). To release, set the same version there, in
+`app/package.json` and in `website/js/site.js`, build with
+`npm run app:build` in `app/` on a Mac, and run `scripts/release.sh`. It
+creates the release, tagged at HEAD, or replaces the `.dmg` on one that
+already exists. `scripts/release.sh --check` says whether the three
+versions agree and the website points at the releases; `--published`
+also asks GitHub whether the download works; `--dry-run` says what
+publishing would do.
+
 ## Your phone
 
 Threshold can serve its reviews to your phone over Tailscale, so an agent

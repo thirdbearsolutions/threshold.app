@@ -6,12 +6,18 @@ const THRESHOLD = {
   // Builds. A null url means no build yet: "Build from source" while the
   // repository is public, "Coming soon" otherwise.
   builds: {
-    "mac-arm64": "downloads/Threshold_0.1.0_aarch64.dmg",
+    "mac-arm64": null,
     "mac-x64": null,
     "linux": null,
     "windows": null,
   },
 };
+// The Mac build is a file on the repository's GitHub release for this
+// version, published by scripts/release.sh, which also checks that the
+// version above matches the app's.
+THRESHOLD.builds["mac-arm64"] =
+  "https://github.com/thirdbearsolutions/threshold.app/releases/download/v" +
+  THRESHOLD.version + "/Threshold_" + THRESHOLD.version + "_aarch64.dmg";
 
 function detectPlatform() {
   const ua = navigator.userAgent.toLowerCase();

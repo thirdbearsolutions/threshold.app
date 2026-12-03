@@ -2,6 +2,12 @@
 
 What changed in Threshold, newest first, for anyone deciding whether to update.
 
+## 2026-12-03
+
+### Changed
+
+- The Mac download on the website now comes from Threshold's releases page on GitHub, tagged at the source it was built from, so you can see exactly which version you're getting.
+
 ## 2026-12-01
 
 ### Fixed
