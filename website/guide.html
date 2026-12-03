@@ -97,6 +97,7 @@ cp skills/threshold-review/SKILL.md skills/threshold-review/threshold-log ~/.cla
     <h3>Narrative or files</h3>
     <p>The <b>narrative</b> is the agent's chapters, in the order that explains the change: the idea first, the mechanical call-site edits last, labelled as such. The <b>files</b> view is the plain per-file diff git would give you. Toggle between them whenever you like.</p>
     <p>Threshold checks that every hunk is in some chapter and shows the count, <code>13 of 13 hunks in a chapter</code>. If any are missing, the count turns red, the missing hunks get a section of their own, and the narrative won't open as the agent's story at all.</p>
+    <p>When git has put two unrelated changes in one hunk, because they sit a few lines apart, the agent can split it and give each chapter its part. A part shows its own changes with a few unchanged lines around them, says <code>part</code> beside the hunk's number, and notes how many lines of the hunk are left out above and below. Every changed line of a split hunk still has to be in some chapter; one that isn't is listed in the missing section as a part of a hunk.</p>
 
     <h3>Flags</h3>
     <p>Before you've read anything, the agent can mark the lines it thinks matter:</p>
@@ -188,7 +189,7 @@ and tell me what you couldn't work out from the code.</code></pre>
     <table>
       <tr><th>kind</th><th>from</th><th>what it is</th></tr>
       <tr><td><code>brief</code></td><td>agent</td><td>What the change is and what it implies. Opens the review and names the repo.</td></tr>
-      <tr><td><code>bundle</code></td><td>agent</td><td>The narrative: chapters of hunks in the order that explains the change.</td></tr>
+      <tr><td><code>bundle</code></td><td>agent</td><td>The narrative: chapters of hunks in the order that explains the change. A hunk can be split between chapters by line.</td></tr>
       <tr><td><code>note</code></td><td>either</td><td>A comment on a line, a chapter or the whole review. An agent's note with a <code>flag</code> marks a line.</td></tr>
       <tr><td><code>reply</code></td><td>agent</td><td>An answer to a note.</td></tr>
       <tr><td><code>revised</code></td><td>agent</td><td>The code changed; the diff under review moves. With <code>"restart": true</code>, the agent re-sent the review, and what came before is history.</td></tr>

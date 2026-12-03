@@ -236,3 +236,15 @@ if (typeof location !== "undefined" && new URLSearchParams(location.search).has(
   events.push({ ...events[1], seq: n(), at_ms: at() });
   events.push({ ...events[3], seq: n(), at_ms: at(), text: "Still the irreversible one, but it now runs only after the batch is confirmed." });
 }
+
+// ?split: git put the covers.py import tidy-up and the key rename in one
+// hunk, and the narrative splits it, putting each part in the chapter it
+// belongs to. ?split=gap leaves the imports out, to see a part of a hunk
+// that no chapter claims.
+export const splitParam = typeof location !== "undefined" ? new URLSearchParams(location.search).get("split") : null;
+if (splitParam != null) {
+  chapters[0].hunks[0] = { ...hunk("stacks/covers.py"), lines: [4, 9] } as any;
+  if (splitParam !== "gap") {
+    chapters.push({ title: "Tidying the imports", summary: "`os` and `settings` are no longer used here; `storage` is.", hunks: [{ ...hunk("stacks/covers.py"), lines: [1, 3] } as any] });
+  }
+}

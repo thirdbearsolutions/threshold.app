@@ -871,11 +871,11 @@ pub(crate) fn run_checks(path: &PathBuf, revision: Option<String>) {
                 revision.clone(),
                 "bundle_incomplete",
                 format!(
-                    "{} of {} hunks are not in any chapter. The reviewer sees them in an \"unbundled\" section and the narrative does not open by default. Push a corrected bundle covering every hunk.",
-                    cov.unbundled.len(),
+                    "{} of {} hunks are not wholly in a chapter. The reviewer sees what is left out in an \"unbundled\" section and the narrative does not open by default. Push a corrected bundle covering every hunk, or every line of a hunk you split.",
+                    cov.total - cov.claimed,
                     cov.total
                 ),
-                cov.unbundled.iter().map(|h| format!("{} {}", h.file, h.header)).collect(),
+                cov.unbundled.iter().map(hunk_ref_label).collect(),
             );
         }
         if !cov.phantom.is_empty() {
@@ -884,13 +884,22 @@ pub(crate) fn run_checks(path: &PathBuf, revision: Option<String>) {
                 revision,
                 "bundle_phantom_hunks",
                 format!(
-                    "{} hunk reference{} in the bundle are not in this diff, so the narrative describes a different revision.",
+                    "{} hunk reference{} in the bundle are not in this diff (or name lines with no change in them), so the narrative describes a different revision.",
                     cov.phantom.len(),
                     if cov.phantom.len() == 1 { "" } else { "s" }
                 ),
-                cov.phantom.iter().map(|h| format!("{} {}", h.file, h.header)).collect(),
+                cov.phantom.iter().map(hunk_ref_label).collect(),
             );
         }
+    }
+}
+
+/// A hunk reference as a diagnostic names it: file and header, and the
+/// lines when it is a slice.
+fn hunk_ref_label(h: &threshold_core::HunkRef) -> String {
+    match h.lines {
+        None => format!("{} {}", h.file, h.header),
+        Some([a, b]) => format!("{} {} lines {a}-{b}", h.file, h.header),
     }
 }
 
@@ -1279,29 +1288,36 @@ fn line_anchors(app: AppHandle) -> Vec<threshold_core::Anchor> {
 /// chapter is made of; the log records a flag's file and nothing about
 /// chapters.
 #[tauri::command]
-fn chapter_states(app: AppHandle, chapters: Vec<String>, files: Vec<Vec<String>>) -> Vec<ChapterState> {
+fn chapter_states(app: AppHandle, chapters: Vec<String>, files: Vec<Vec<String>>, hunks: Option<Vec<Vec<threshold_core::HunkRef>>>) -> Vec<ChapterState> {
     let Some(path) = session_path_for(&app) else {
         let empty = || ChapterState { mark: None, notes: 0, unanswered: 0, attention: 0, caution: 0, context: 0 };
         return chapters.iter().map(|_| empty()).collect();
     };
     let revision = app.state::<SessionState>().revision.lock().unwrap().clone();
-    chapter_states_at(&path, revision.as_deref(), &chapters, &files)
+    chapter_states_at(&path, revision.as_deref(), &chapters, &files, &hunks.unwrap_or_default())
 }
 
-pub(crate) fn chapter_states_at(path: &Path, revision: Option<&str>, chapters: &[String], files: &[Vec<String>]) -> Vec<ChapterState> {
+/// `hunks` is each chapter's hunk references, when known: a flag inside
+/// a hunk counts only for the chapters that draw its line, so a flag in
+/// one part of a split hunk counts only where that part is.
+pub(crate) fn chapter_states_at(path: &Path, revision: Option<&str>, chapters: &[String], files: &[Vec<String>], hunks: &[Vec<threshold_core::HunkRef>]) -> Vec<ChapterState> {
     // Marks, notes and flags from before a re-send are about the review
     // the agent replaced, so they don't count toward this one.
     let events = threshold_core::current_view(&threshold_core::read_session(path));
     // Flags are counted where they are drawn, which is where the anchors
     // put them: a contents list promising a mark the gutter does not show
     // sends the reviewer hunting for it.
-    let anchors = rendered_at(path, revision).map(|(repo, events, pin, diff)| anchors_for(&repo, &events, pin.as_ref(), &diff)).unwrap_or_default();
+    let (anchors, diff) = rendered_at(path, revision)
+        .map(|(repo, events, pin, diff)| (anchors_for(&repo, &events, pin.as_ref(), &diff), diff))
+        .unwrap_or_default();
     chapters
         .iter()
         .enumerate()
         .map(|(i, c)| {
             let mut st = threshold_core::chapter_state(&events, c);
-            let (a, caution, ctx) = threshold_core::flag_counts(&events, &anchors, files.get(i).map(Vec::as_slice).unwrap_or(&[]));
+            let refs = hunks.get(i).map(Vec::as_slice).unwrap_or(&[]);
+            let here: Vec<_> = anchors.iter().filter(|a| !!refs.is_empty() && threshold_core::not_shown_in(&diff, refs, &a.file, a.line)).cloned().collect();
+            let (a, caution, ctx) = threshold_core::flag_counts(&events, &here, files.get(i).map(Vec::as_slice).unwrap_or(&[]));
             st.attention = a;
             st.caution = caution;
             st.context = ctx;

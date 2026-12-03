@@ -111,7 +111,9 @@ export interface SessionEvent {
   reason?: string | null;
 }
 
-export interface HunkRef { file: string; header: string }
+/** A hunk, or with `lines` only its changes at new-file lines
+ *  [first, last]: a slice, so one hunk can sit in several chapters. */
+export interface HunkRef { file: string; header: string; lines?: [number, number] }
 export interface Chapter { title: string; summary: string; hunks: HunkRef[] }
 export interface Coverage {
   claimed: number;
@@ -219,8 +221,8 @@ export interface ChapterState {
 
 export const markChapter = (chapter: string, mark: Mark) =>
   invoke<SessionEvent[]>("mark_chapter", { chapter, mark });
-export const chapterStates = (chapters: string[], files: string[][]) =>
-  invoke<ChapterState[]>("chapter_states", { chapters, files });
+export const chapterStates = (chapters: string[], files: string[][], hunks: HunkRef[][]) =>
+  invoke<ChapterState[]>("chapter_states", { chapters, files, hunks });
 
 export const sessionEvents = () => invoke<SessionEvent[]>("session_events");
 export const hasSession = () => invoke<boolean>("has_session");

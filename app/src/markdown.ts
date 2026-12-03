@@ -63,7 +63,16 @@ export interface Rewrite {
 }
 
 /** The changes made by `hunks` of `file`, or all of them. */
-export function changesOf(file: DiffFile, hunks?: number[]): Changes {
+/** Where a hunk's first line is: outline.ts's `firstLine`, repeated so
+ *  this module stays importable on its own (git's `+N,0` names the line
+ *  above a removal, so it sits at N + 1). */
+function firstLine(header: string): number {
+  const m = /\+(\d+)(?:,(\d+))?/.exec(header);
+  if (!m) return 1;
+  return Number(m[1]) + (m[2] === "0" ? 1 : 0);
+}
+
+export function changesOf(file: DiffFile, hunks?: (number | { index: number; slice?: [number, number] })[]): Changes {
   const changed = new Set<number>();
   const removedBefore = new Map<number, number>();
   const removedText = new Map<number, string[]>();
@@ -72,16 +81,21 @@ export function changesOf(file: DiffFile, hunks?: number[]): Changes {
     removedBefore.set(n, (removedBefore.get(n) ?? 0) + lines.length);
     removedText.set(n, [...(removedText.get(n) ?? []), ...lines]);
   };
-  const which = hunks ?? file.hunks.map((_, i) => i);
-  for (const i of which) {
+  const which = (hunks ?? file.hunks.map((_, i) => i)).map((x) => (typeof x === "number" ? { index: x } : x));
+  for (const { index: i, slice } of which) {
     const hunk = file.hunks[i];
     if (!hunk) continue;
-    const m = /\+(\d+)/.exec(hunk.header);
-    let n = m ? Number(m[1]) : 1;
+    let n = firstLine(hunk.header);
     let removed: string[] = [];
     // The rewrite the added lines being read belong to, if any.
     let rewriting: Rewrite | null = null;
-    for (const line of hunk.lines) {
+    for (const raw of hunk.lines) {
+      // A change outside this run's slice of the hunk belongs to another
+      // chapter: its added lines read as unchanged here, and its removed
+      // lines aren't this page's to mark.
+      const outside = !!slice && raw.kind !== "context" && (n < slice[0] || n > slice[1]);
+      if (outside && raw.kind === "removed") continue;
+      const line = outside ? { ...raw, kind: "context" as const } : raw;
       if (line.kind === "removed") {
         removed.push(line.content);
         rewriting = null;

@@ -35,6 +35,17 @@ test("changes are counted in new-side lines, and removals keyed to the line afte
   assert.deepEqual([...c.removedBefore], [[4, 2]]);
 });
 
+test("a slice of a hunk marks only its own changes", () => {
+  const f = file("@@ -1,5 +1,5 @@", [[" ", "a"], ["+", "A2"], [" ", "b"], ["-", "c"], ["+", "C"], [" ", "e"]]);
+  const first = changesOf(f, [{ index: 0, slice: [1, 2] }]);
+  assert.deepEqual([...first.changed], [2]);
+  assert.deepEqual([...first.removedBefore], []);
+  assert.deepEqual(first.rewrites, []);
+  const second = changesOf(f, [{ index: 0, slice: [4, 4] }]);
+  assert.deepEqual([...second.changed], [4]);
+  assert.deepEqual(second.rewrites.map((r) => [r.from, r.to, r.old]), [[4, 4, ["c"]]]);
+});
+
 test("a changed paragraph is marked and an untouched one is not", () => {
   const src = "# Title\n\nFirst para.\n\nSecond para.\n";
   const html = renderMarkdown(src, { changed: new Set([5]), removedBefore: new Map() });
