@@ -2217,6 +2217,11 @@ mod tests {
     #[test]
     fn the_release_check_catches_a_website_download_that_drifted_from_the_app() {
         use std::process::Command;
+        // The check runs site.js, which takes node.
+        if Command::new("node").arg("--version").output().is_err() {
+            eprintln!("skipped: no node");
+            return;
+        }
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let check = |root: &std::path::Path| {
             let out = Command::new("bash")
@@ -2248,7 +2253,7 @@ mod tests {
         std::fs::write(&site, text.clone() + "\nTHRESHOLD.builds[\"mac-arm64\"] = \"downloads/x.dmg\";\n").unwrap();
         let (code, said) = check(tmp.path());
         assert_eq!(code, Some(1));
-        assert!(said.contains("downloads/x.dmg") || said.contains("doesn't point its download"), "{said}");
+        assert!(said.contains("downloads/x.dmg"), "{said}");
         std::fs::write(&site, &text).unwrap();
         let cargo = tmp.path().join("Cargo.toml");
         let manifest = std::fs::read_to_string(&cargo).unwrap();

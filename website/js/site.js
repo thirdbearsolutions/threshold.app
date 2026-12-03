@@ -89,7 +89,27 @@ function wireDownloads() {
   document.querySelectorAll("[data-version]").forEach((el) => (el.textContent = THRESHOLD.version));
 }
 
+// Until the release for this version has its .dmg, the Mac card says
+// "Build from source" rather than offering a link that 404s. Only a clear
+// "not there" from GitHub changes it; a failed or rate-limited lookup
+// leaves the link alone.
+async function checkRelease() {
+  const url = THRESHOLD.builds["mac-arm64"];
+  const m = url && /github\.com\/([^/]+\/[^/]+)\/releases\/download\/([^/]+)\/([^/]+)$/.exec(url);
+  if (!m || typeof fetch !== "function") return;
+  try {
+    const res = await fetch(`https://api.github.com/repos/${m[1]}/releases/tags/${m[2]}`);
+    const missing = res.status === 404 ||
+      (res.ok && !((await res.json()).assets || []).some((a) => a.name === m[3]));
+    if (missing) {
+      THRESHOLD.builds["mac-arm64"] = null;
+      wireDownloads();
+    }
+  } catch (e) {}
+}
+
 document.addEventListener("DOMContentLoaded", () => {
   wireDownloads();
   wireRepo();
+  checkRelease();
 });

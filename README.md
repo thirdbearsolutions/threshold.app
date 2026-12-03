@@ -225,24 +225,23 @@ The log is `~/Library/Logs/threshold-auto-install.log`.
 
 The website's Download button fetches the `.dmg` from this repository's
 GitHub release for the version in `app/src-tauri/tauri.conf.json`
-(`v0.1.0` and so on), so publish the release before deploying the site.
-To release:
+(`v0.1.0` and so on). Until that release has its `.dmg`, the button
+says "Build from source" instead. To release:
 
 1. Set the same version in `app/src-tauri/tauri.conf.json`,
    `app/package.json`, `Cargo.toml` and `website/js/site.js`, and merge
    that to `main` on GitHub.
-2. On a Mac with Apple silicon, from a clean checkout of that commit, run
-   `npm run app:build` in `app/`.
-3. Run `scripts/release.sh`, with the GitHub CLI (`gh`) signed in. It
-   creates the release, tagged at HEAD. A release that already exists is
-   only given a new `.dmg` when it's tagged at HEAD too; a build from a
-   later commit needs a new version.
-4. Deploy the website (it is static; `website/vercel.json`).
+2. On a Mac with Apple silicon, in a clean checkout of that commit, with
+   the GitHub CLI (`gh`) signed in, run `scripts/release.sh`. It builds
+   the `.dmg` from HEAD and publishes it on a new release tagged at HEAD.
+   A version is published once: if its tag is elsewhere or its release
+   already has the `.dmg`, it stops and asks for a new version.
+3. Deploy the website (it is static; `website/vercel.json`).
 
 `scripts/release.sh --check` says whether the four versions agree and the
-website's download is this version's release; `--published` also asks
-GitHub whether the download works; `--dry-run` says what publishing would
-do.
+website's download is this version's release (it needs node);
+`--published` also asks GitHub whether the download works; `--dry-run`
+says what publishing would do.
 
 ## Your phone
 
