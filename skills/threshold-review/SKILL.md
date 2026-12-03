@@ -221,7 +221,9 @@ down the hunk: an unchanged (space) or `+` line takes the next number, a
 `-` line takes none. A removed line counts as being at the number of the
 next line that isn't removed (the line the reader sees it next to), so a
 part that takes `24` also takes lines removed just above new line 24. A
-removal at the very end of the hunk counts one past the hunk's last line.
+removal at the very end of the hunk counts one past the hunk's last line,
+and when the header reads `+N,0` (nothing left on the new side, as with
+`-U0`), git's `N` is the line above, so its removals count at `N + 1`.
 A range may include unchanged lines, and parts may overlap; only the
 changes in it matter.
 

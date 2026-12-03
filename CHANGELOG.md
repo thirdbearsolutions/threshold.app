@@ -14,6 +14,7 @@ What changed in Threshold, newest first, for anyone deciding whether to update.
 
 ### Fixed
 
+- When a change edits the last line of a file that has no final newline, the lines after git's "No newline at end of file" note are no longer numbered one too high, so notes and flags on them land on the right line.
 - The website's download section and user guide now fit a phone screen. Before, the download cards and code samples ran off the right edge.
 
 ## 2026-12-01
