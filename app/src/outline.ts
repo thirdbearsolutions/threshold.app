@@ -153,13 +153,13 @@ export function fileRun(file: DiffFile): FileRun {
 }
 
 /** How much a list of hunk references covers, in words: "3 hunks",
- *  "1 hunk and 2 parts of hunks". For the section of what no chapter
+ *  "1 part of a hunk", "1 hunk, 2 parts". For the section of what no chapter
  *  claims, which after a split can hold parts of a hunk. */
 export function countRefs(refs: HunkRef[]): string {
   const parts = refs.filter((r) => r.lines).length;
   const whole = refs.length - parts;
   const say = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
   if (!parts) return say(whole, "hunk", "hunks");
-  const p = say(parts, "part of a hunk", "parts of hunks");
-  return whole ? `${say(whole, "hunk", "hunks")} and ${p}` : p;
+  if (!whole) return say(parts, "part of a hunk", "parts of hunks");
+  return `${say(whole, "hunk", "hunks")}, ${say(parts, "part", "parts")}`;
 }

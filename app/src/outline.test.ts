@@ -130,5 +130,5 @@ test("what no chapter claims is counted in hunks and parts of hunks", () => {
   const h = { file: "m.rs", header: "@@ -1 +1 @@" };
   assert.equal(countRefs([h, h]), "2 hunks");
   assert.equal(countRefs([{ ...h, lines: [6, 7] }]), "1 part of a hunk");
-  assert.equal(countRefs([h, { ...h, lines: [6, 7] }, { ...h, lines: [9, 9] }]), "1 hunk and 2 parts of hunks");
+  assert.equal(countRefs([h, { ...h, lines: [6, 7] }, { ...h, lines: [9, 9] }]), "1 hunk, 2 parts");
 });

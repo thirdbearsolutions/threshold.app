@@ -488,8 +488,8 @@ function renderHunk(r: Review, file: DiffFile, entry: HunkEntry): HTMLElement {
   const d = describeHunk(hunk.header);
   // A slice is only its part of the hunk: the rest is in another chapter.
   const shown = hunkRows(hunk, entry.slice);
-  const elided = (n: number) => (n ? [h("div", { class: "ln-elided muted small", text: `⋯ ${n} more line${n === 1 ? "" : "s"} of this hunk` })] : []);
-  const rows: HTMLElement[] = [...elided(shown.above)];
+  const elided = (n: number, where: string) => (n ? [h("div", { class: "ln-elided muted small", text: `⋯ ${n} more line${n === 1 ? "" : "s"} of this hunk ${where}` })] : []);
+  const rows: HTMLElement[] = [...elided(shown.above, "above")];
   for (const line of shown.rows) {
     const at = line.n;
     const notes = at === null ? [] : notesAt(r, path, at);
@@ -522,7 +522,7 @@ function renderHunk(r: Review, file: DiffFile, entry: HunkEntry): HTMLElement {
       );
     }
   }
-  rows.push(...elided(shown.below));
+  rows.push(...elided(shown.below, "below"));
   return h(
     "section",
     { class: "hunk" },

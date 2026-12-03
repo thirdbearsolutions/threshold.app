@@ -245,11 +245,12 @@ mod tests {
             let log = tmp.path().join("r.jsonl");
             let l = log.to_str().unwrap();
             let bundle = |lines: &str| format!(r#"{{"kind":"bundle","chapters":[{{"title":"a","hunks":[{{"file":"m.rs","header":"@@ -1 +1 @@","lines":{lines}}}]}}]}}"#);
-            for bad in ["[7,6]", "\"6-7\"", "[6]", "[6.5,7]", "[-1,2]"] {
+            // Each of these the log reader would drop, and the bundle with it.
+            for bad in ["[7,6]", "\"6-7\"", "[6]", "[6.5,7]", "[-1,2]", "[3.0,4]", "[1e20,1e21]", "[4294967296,4294967297]"] {
                 assert_eq!(run(&["append", l, &bundle(bad)]).status.code(), Some(2), "{bad}");
             }
             assert!(!log.exists() || lines(&log).is_empty(), "nothing written");
-            assert!(run(&["append", l, &bundle("[6,7]")]).status.success());
+            assert!(run(&["append", l, &bundle("[6, 7]")]).status.success());
             let got = threshold_core::read_session(&log);
             let threshold_core::Body::Bundle { chapters } = &got[0].body else { panic!("a bundle") };
             assert_eq!(chapters[0].hunks[0].lines, Some([6, 7]), "and what it writes reads back as a slice");

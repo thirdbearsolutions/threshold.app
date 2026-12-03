@@ -1513,7 +1513,9 @@ function renderFileBand(run: FileRun): HTMLElement {
       ...(run.file.binary
         ? [h("span", { text: "binary" })]
         : [
-            shown < total ? h("span", { class: "file-band-part", text: `${shown} of ${total} hunks` }) : h("span", { text: `${total} hunk${total === 1 ? "" : "s"}` }),
+            run.hunks.some((e) => e.slice)
+              ? h("span", { class: "file-band-part", text: countRefs(run.hunks.map((e) => ({ file: run.path, header: "", lines: e.slice }))) })
+              : shown < total ? h("span", { class: "file-band-part", text: `${shown} of ${total} hunks` }) : h("span", { text: `${total} hunk${total === 1 ? "" : "s"}` }),
             h("span", { class: "file-stat added", text: `+${run.added}` }),
             h("span", { class: "file-stat removed", text: `−${run.removed}` }),
           ]),
@@ -1804,7 +1806,7 @@ function renderHunk(file: DiffFile, entry: HunkEntry): HTMLElement {
         h("span", {
           class: "hunk-pos",
           text: `${entry.index + 1}/${file.hunks.length}${entry.slice ? " · part" : ""}`,
-          title: entry.slice ? "Part of this hunk: the rest is in another chapter" : undefined,
+          title: entry.slice ? "Part of a hunk split between chapters" : undefined,
         }),
       ),
     ),
@@ -2141,7 +2143,7 @@ function renderToc(): HTMLElement | string {
             h(
               "span",
               { class: "toc-meta" },
-              h("span", { text: `${ch.hunks.length} hunk${ch.hunks.length === 1 ? "" : "s"}` }),
+              h("span", { text: countRefs(ch.hunks) }),
               h("span", { class: "file-stat added", text: `+${runs.reduce((n, r) => n + r.added, 0)}` }),
               h("span", { class: "file-stat removed", text: `−${runs.reduce((n, r) => n + r.removed, 0)}` }),
               st?.unanswered ? h("span", { class: "toc-open", text: `${st.unanswered} unanswered`, title: "Notes on this chapter with no reply yet" }) : "",

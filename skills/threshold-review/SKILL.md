@@ -216,14 +216,21 @@ inclusive.
 {"file":"src/amounts.py","header":"@@ -1,6 +1,40 @@","lines":[24,40]}
 ```
 
-A removed line counts as being at the new-file line just below it (the
-line the reader sees it next to), so a part that takes `24` also takes
-lines removed just above new line 24. The reviewer sees each part with a
-few unchanged lines around it, marked as part of a hunk. Coverage counts
-changed lines for a split hunk: a change no part takes is listed as
-"not in any chapter", and a part whose lines hold no change is reported
-like a hunk that isn't in the diff. `threshold-log` refuses a `lines`
-that isn't two whole numbers, first no greater than last.
+To number the lines, start from the `+N` in the hunk's header and count
+down the hunk: an unchanged (space) or `+` line takes the next number, a
+`-` line takes none. A removed line counts as being at the number of the
+next line that isn't removed (the line the reader sees it next to), so a
+part that takes `24` also takes lines removed just above new line 24. A
+removal at the very end of the hunk counts one past the hunk's last line.
+A range may include unchanged lines, and parts may overlap; only the
+changes in it matter.
+
+The reviewer sees each part with a few unchanged lines around it, marked
+as part of a hunk. Coverage counts changed lines for a split hunk: a
+change no part takes is listed as "not in any chapter", and a part whose
+range holds no change is reported like a hunk that isn't in the diff.
+`threshold-log` refuses a `lines` that isn't two whole numbers, first no
+greater than last.
 
 A bundle is tied to its revision. **After a `revised` event, send a new
 one**, or the reviewer is reading a narrative about code that has
