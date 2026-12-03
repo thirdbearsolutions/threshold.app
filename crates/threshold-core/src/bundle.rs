@@ -108,6 +108,31 @@ impl Coverage {
     }
 }
 
+/// Whether new-file line `line` of `file` is in a hunk that `refs` (one
+/// chapter's) takes only in parts, none of which shows that line: the
+/// line belongs to another chapter's part. A part shows its changes and
+/// up to three unchanged lines either side. Lines outside any hunk, and
+/// hunks the chapter takes whole or not at all, are not this function's
+/// business, so a chapter's tallies stay by file as before.
+pub fn in_another_part(files: &[DiffFile], refs: &[HunkRef], file: &str, line: u32) -> bool {
+    let Some(f) = files.iter().find(|f| f.new_path.as_deref().or(f.old_path.as_deref()) == Some(file)) else {
+        return false;
+    };
+    for hunk in &f.hunks {
+        let start = crate::diff::new_start(&hunk.header);
+        let len = hunk.lines.iter().filter(|l| l.kind != crate::diff::LineKind::Removed).count() as u32;
+        if line < start || line >= start + len {
+            continue;
+        }
+        let mine: Vec<&HunkRef> = refs.iter().filter(|r| r.file == file && r.header == hunk.header).collect();
+        if mine.is_empty() || mine.iter().any(|r| r.lines.is_none()) {
+            return false;
+        }
+        return !mine.iter().any(|r| r.lines.is_some_and(|[a, b]| a.saturating_sub(3) <= line && line <= b + 3));
+    }
+    false
+}
+
 /// Every hunk in `files`, in diff order.
 pub fn hunk_refs(files: &[DiffFile]) -> Vec<HunkRef> {
     hunks_of(files).into_iter().map(|(r, _)| r).collect()
@@ -385,5 +410,18 @@ index 1..2 100644
         assert_eq!(serde_json::to_string(&r).unwrap(), r#"{"file":"a.rs","header":"@@ -1 +1 @@"}"#);
         let r: HunkRef = serde_json::from_str(r#"{"file":"a.rs","header":"@@ -1 +1 @@","lines":[3,9]}"#).unwrap();
         assert_eq!(r.lines, Some([3, 9]));
+    }
+
+    #[test]
+    fn a_line_in_another_chapters_part_is_not_this_chapters() {
+        let f = parse_unified_diff(ADJACENT);
+        let amounts = [sliced([1, 3])];
+        let states = [sliced([6, 7])];
+        assert!(in_another_part(&f, &amounts, "m.rs", 7), "the state line is the other part's");
+        assert!(!in_another_part(&f, &states, "m.rs", 7));
+        assert!(!in_another_part(&f, &amounts, "m.rs", 2));
+        assert!(!in_another_part(&f, &[href("m.rs", "@@ -1,6 +1,8 @@ mod m")], "m.rs", 7), "a whole hunk takes every line");
+        assert!(!in_another_part(&f, &amounts, "m.rs", 40), "outside the hunk, by file as before");
+        assert!(!in_another_part(&f, &amounts, "other.rs", 7));
     }
 }

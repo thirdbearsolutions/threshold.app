@@ -218,7 +218,9 @@ async function refreshChapterStates(): Promise<void> {
   // Each chapter's files, so flags can be tallied per chapter: the log
   // knows which file a flag is on and nothing about chapters.
   const files = chs.map((c) => [...new Set(c.hunks.map((hk) => hk.file))]);
-  state.chapterStates = chs.length ? await chapterStates(chs.map((c) => c.title), files) : [];
+  // And their hunks, so a flag in one part of a split hunk counts only
+  // for the chapter that shows that part.
+  state.chapterStates = chs.length ? await chapterStates(chs.map((c) => c.title), files, chs.map((c) => c.hunks)) : [];
 }
 
 // Every composer's unsent text, by key. See drafts.ts for the rule;

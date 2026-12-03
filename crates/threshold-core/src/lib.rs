@@ -18,7 +18,7 @@ mod facts;
 mod session;
 
 pub use anchor::{map_line, pin_when, resolve as resolve_anchors, Anchor, AnchorStatus};
-pub use bundle::{coverage, hunk_refs, Chapter, Coverage, HunkRef};
+pub use bundle::{coverage, hunk_refs, in_another_part, Chapter, Coverage, HunkRef};
 pub use diff::{line_at, parse_unified_diff, DiffFile, DiffLine, FileStatus, Hunk, LineKind};
 pub use inbox::{inbox_dir, list as list_reviews, resolve_name as resolve_review_name, set_archived, waiting, ReviewNameError, ReviewSummary, INBOX_SUBPATH};
 pub use log::{append as append_decision, load as load_decisions, now_ms, Decision, Verdict};

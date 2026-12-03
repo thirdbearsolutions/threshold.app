@@ -51,7 +51,11 @@ const handlers: Record<string, (a: any) => unknown> = {
     : { chapters, coverage: { claimed: allHunks.length, total: allHunks.length, unbundled: [], phantom: [] } },
   chapter_states: (a) => (a.chapters as string[]).map((_, i) => {
     const fs = new Set(chapters[i]?.hunks.map((h) => h.file));
-    const on = notes.filter((n) => fs.has(n.file));
+    // As the app does: a flag in a part of a split hunk counts only for
+    // the chapter showing that part (the fixture splits only covers.py).
+    const parts = (chapters[i]?.hunks ?? []).filter((h: any) => h.lines) as any[];
+    const elsewhere = (n: any) => parts.length > 0 && parts.every((h) => h.file === n.file) && !parts.some((h) => h.lines[0] - 3 <= n.line && n.line <= h.lines[1] + 3);
+    const on = notes.filter((n) => fs.has(n.file) && !elsewhere(n));
     return { mark: i === 0 && !resent ? "ok" : null, notes: on.filter((n) => !n.flag).length, unanswered: 0,
       attention: on.filter((n) => n.flag === "attention").length, caution: on.filter((n) => n.flag === "caution").length, context: on.filter((n) => n.flag === "context").length };
   }),

@@ -1288,29 +1288,36 @@ fn line_anchors(app: AppHandle) -> Vec<threshold_core::Anchor> {
 /// chapter is made of; the log records a flag's file and nothing about
 /// chapters.
 #[tauri::command]
-fn chapter_states(app: AppHandle, chapters: Vec<String>, files: Vec<Vec<String>>) -> Vec<ChapterState> {
+fn chapter_states(app: AppHandle, chapters: Vec<String>, files: Vec<Vec<String>>, hunks: Option<Vec<Vec<threshold_core::HunkRef>>>) -> Vec<ChapterState> {
     let Some(path) = session_path_for(&app) else {
         let empty = || ChapterState { mark: None, notes: 0, unanswered: 0, attention: 0, caution: 0, context: 0 };
         return chapters.iter().map(|_| empty()).collect();
     };
     let revision = app.state::<SessionState>().revision.lock().unwrap().clone();
-    chapter_states_at(&path, revision.as_deref(), &chapters, &files)
+    chapter_states_at(&path, revision.as_deref(), &chapters, &files, &hunks.unwrap_or_default())
 }
 
-pub(crate) fn chapter_states_at(path: &Path, revision: Option<&str>, chapters: &[String], files: &[Vec<String>]) -> Vec<ChapterState> {
+/// `hunks` is each chapter's hunk references, when known: a flag on a
+/// line of a hunk the chapter takes only in parts counts only for the
+/// chapter whose part shows it.
+pub(crate) fn chapter_states_at(path: &Path, revision: Option<&str>, chapters: &[String], files: &[Vec<String>], hunks: &[Vec<threshold_core::HunkRef>]) -> Vec<ChapterState> {
     // Marks, notes and flags from before a re-send are about the review
     // the agent replaced, so they don't count toward this one.
     let events = threshold_core::current_view(&threshold_core::read_session(path));
     // Flags are counted where they are drawn, which is where the anchors
     // put them: a contents list promising a mark the gutter does not show
     // sends the reviewer hunting for it.
-    let anchors = rendered_at(path, revision).map(|(repo, events, pin, diff)| anchors_for(&repo, &events, pin.as_ref(), &diff)).unwrap_or_default();
+    let (anchors, diff) = rendered_at(path, revision)
+        .map(|(repo, events, pin, diff)| (anchors_for(&repo, &events, pin.as_ref(), &diff), diff))
+        .unwrap_or_default();
     chapters
         .iter()
         .enumerate()
         .map(|(i, c)| {
             let mut st = threshold_core::chapter_state(&events, c);
-            let (a, caution, ctx) = threshold_core::flag_counts(&events, &anchors, files.get(i).map(Vec::as_slice).unwrap_or(&[]));
+            let refs = hunks.get(i).map(Vec::as_slice).unwrap_or(&[]);
+            let here: Vec<_> = anchors.iter().filter(|a| !threshold_core::in_another_part(&diff, refs, &a.file, a.line)).cloned().collect();
+            let (a, caution, ctx) = threshold_core::flag_counts(&events, &here, files.get(i).map(Vec::as_slice).unwrap_or(&[]));
             st.attention = a;
             st.caution = caution;
             st.context = ctx;

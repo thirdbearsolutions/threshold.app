@@ -280,7 +280,8 @@ async fn chapters(_: Paired, State(ctx): State<Ctx>, UrlPath(name): UrlPath<Stri
                 f
             })
             .collect();
-        let states = crate::chapter_states_at(&path, revision.as_deref(), &titles, &files);
+        let hunks: Vec<Vec<threshold_core::HunkRef>> = chapters.iter().map(|c| c.hunks.clone()).collect();
+        let states = crate::chapter_states_at(&path, revision.as_deref(), &titles, &files, &hunks);
         Ok(titles.into_iter().zip(states).map(|(title, state)| ChapterRow { title, state }).collect())
     })
     .await?;

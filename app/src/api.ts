@@ -221,8 +221,8 @@ export interface ChapterState {
 
 export const markChapter = (chapter: string, mark: Mark) =>
   invoke<SessionEvent[]>("mark_chapter", { chapter, mark });
-export const chapterStates = (chapters: string[], files: string[][]) =>
-  invoke<ChapterState[]>("chapter_states", { chapters, files });
+export const chapterStates = (chapters: string[], files: string[][], hunks: HunkRef[][]) =>
+  invoke<ChapterState[]>("chapter_states", { chapters, files, hunks });
 
 export const sessionEvents = () => invoke<SessionEvent[]>("session_events");
 export const hasSession = () => invoke<boolean>("has_session");
