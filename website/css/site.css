@@ -186,6 +186,19 @@ kbd { font-family: var(--mono); font-size: 12px; border: 1px solid var(--line); 
   .app .body { grid-template-columns: 1fr; }
   .app .rail { display: none; }
   .top nav a:not(.btn) { display: none; }
+  /* Grid items shrink to the column instead of widening the page; the
+     mock diff scrolls inside its window. */
+  .hero .wrap > *, .cols > *, .app .body > *, .guide > * { min-width: 0; }
+  .app .diff { overflow-x: auto; }
+}
+/* The guide's article never widens the page on a desktop either. */
+.guide > * { min-width: 0; }
+
+@media (max-width: 560px) {
+  .dl-grid, .steps, .grid3 { grid-template-columns: 1fr; }
+  .repo { flex-wrap: wrap; }
+  .repo .url { font-size: 14px; overflow-wrap: anywhere; }
+  .repo .btn { margin-left: 0; }
 }
 
 /* Git-order file list */

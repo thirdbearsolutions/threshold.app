@@ -8,6 +8,10 @@ What changed in Threshold, newest first, for anyone deciding whether to update.
 
 - The Mac download on the website now comes from Threshold's releases page on GitHub, tagged at the source it was built from, so you can see exactly which version you're getting.
 
+### Fixed
+
+- The website's download section and user guide now fit a phone screen. Before, the download cards and code samples ran off the right edge.
+
 ## 2026-12-01
 
 ### Fixed

@@ -2232,7 +2232,7 @@ mod tests {
         assert!(said.contains("releases/download/v"), "{said}");
 
         let tmp = tempfile::tempdir().unwrap();
-        for f in ["scripts/release.sh", "app/src-tauri/tauri.conf.json", "app/package.json", "website/js/site.js"] {
+        for f in ["scripts/release.sh", "app/src-tauri/tauri.conf.json", "app/package.json", "Cargo.toml", "website/js/site.js"] {
             let to = tmp.path().join(f);
             std::fs::create_dir_all(to.parent().unwrap()).unwrap();
             std::fs::copy(root.join(f), &to).unwrap();
@@ -2244,9 +2244,17 @@ mod tests {
         let (code, said) = check(tmp.path());
         assert_eq!(code, Some(1));
         assert!(said.contains("website/js/site.js says 9"), "{said}");
-        std::fs::write(&site, text.replace("releases/download/", "downloads/")).unwrap();
+        // The link the page really builds, not just text in the file.
+        std::fs::write(&site, text.clone() + "\nTHRESHOLD.builds[\"mac-arm64\"] = \"downloads/x.dmg\";\n").unwrap();
         let (code, said) = check(tmp.path());
         assert_eq!(code, Some(1));
-        assert!(said.contains("doesn't point its download"), "{said}");
+        assert!(said.contains("downloads/x.dmg") || said.contains("doesn't point its download"), "{said}");
+        std::fs::write(&site, &text).unwrap();
+        let cargo = tmp.path().join("Cargo.toml");
+        let manifest = std::fs::read_to_string(&cargo).unwrap();
+        std::fs::write(&cargo, manifest.replacen("\nversion = \"", "\nversion = \"7", 1)).unwrap();
+        let (code, said) = check(tmp.path());
+        assert_eq!(code, Some(1));
+        assert!(said.contains("Cargo.toml says 7"), "{said}");
     }
 }
