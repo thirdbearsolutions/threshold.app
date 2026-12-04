@@ -1732,6 +1732,7 @@ pub fn run() {
             let settings = MenuItem::with_id(handle, "settings", "Settings…", true, Some("CmdOrCtrl+,"))?;
             let open_folder = MenuItem::with_id(handle, "open-folder", "Open Folder…", true, Some("CmdOrCtrl+O"))?;
             let tour = MenuItem::with_id(handle, "tour", "Take the Tour", true, None::<&str>)?;
+            let find = MenuItem::with_id(handle, "find", "Find in Review…", true, Some("CmdOrCtrl+S"))?;
             Menu::with_items(
                 handle,
                 &[
@@ -1779,6 +1780,8 @@ pub fn run() {
                             &P::copy(handle, None)?,
                             &P::paste(handle, None)?,
                             &P::select_all(handle, None)?,
+                            &P::separator(handle)?,
+                            &find,
                         ],
                     )?,
                     #[cfg(target_os = "macos")]
@@ -1799,6 +1802,7 @@ pub fn run() {
                 "settings" => { let _ = app.emit("open-settings", ()); }
                 "open-folder" => { let _ = app.emit("open-folder", ()); }
                 "tour" => { let _ = app.emit("start-tour", ()); }
+                "find" => { let _ = app.emit("find", ()); }
                 _ => {}
             }
         })

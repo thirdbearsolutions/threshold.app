@@ -945,6 +945,26 @@ button.link:hover { text-decoration: underline; }
 .tour-skip { background: none; border: 0; padding: 0; color: var(--muted); font: inherit; font-size: var(--fs-sm); cursor: pointer; }
 .tour-skip:hover { color: var(--text); }
 
+/* Find in the review: a bar over the reading pane, its hits listed below
+   it under their file or thread, and every match marked where it is. */
+.main-col { position: relative; }
+.find-bar { position: absolute; top: 8px; right: 12px; z-index: 30; width: min(760px, calc(100% - 24px)); background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: 0 8px 24px rgba(0, 0, 0, .18); }
+.find-row { display: flex; align-items: center; gap: 6px; padding: 6px 8px; flex-wrap: wrap; }
+.find-field { flex: 1 1 180px; min-width: 120px; padding: 5px 8px; font-size: var(--fs-sm); }
+.find-count { font-family: var(--mono); font-size: var(--fs-xs); color: var(--muted); min-width: 64px; text-align: right; white-space: nowrap; }
+.find-scope .toggle-btn { padding: 4px 8px; font-size: var(--fs-xs); }
+.find-token { display: flex; align-items: center; gap: 4px; font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; cursor: pointer; }
+.find-results { max-height: min(50vh, 420px); overflow: auto; border-top: 1px solid var(--line); padding: 4px 0; }
+.find-group-head { position: sticky; top: 0; background: var(--bg-2); font-family: var(--mono); font-size: var(--fs-2xs); color: var(--muted); padding: 4px 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.find-hit { display: flex; gap: 8px; align-items: baseline; width: 100%; text-align: left; padding: 3px 10px; font-size: var(--fs-xs); }
+.find-hit:hover { background: var(--bg-3); }
+.find-hit.current { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.find-line { flex: 0 0 auto; min-width: 34px; text-align: right; font-family: var(--mono); color: var(--dim); }
+.find-line.removed { color: var(--danger); }
+.find-text { font-family: var(--mono); white-space: pre; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.find-mark { background: color-mix(in srgb, #f2cc60 70%, transparent); color: inherit; border-radius: 2px; }
+.diff-line.find-current { box-shadow: inset 3px 0 0 var(--accent); }
+.diff-line.find-current .find-mark { background: #f2a33a; }
 /* Claude's questions: a list pinned above the conversation, a card where
    each was asked, and links between questions and threads. */
 .questions { flex: 0 0 auto; max-height: 34%; box-shadow: 0 1px 0 var(--line), 0 4px 8px -6px rgba(0, 0, 0, .25); overflow: auto; border-bottom: 1px solid var(--line); background: var(--bg-2); padding: 7px 12px; }

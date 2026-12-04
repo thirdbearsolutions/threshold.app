@@ -127,6 +127,17 @@ diff:
   opens in your browser, however you activate it; a path into the repo
   or an anchor does nothing. Threshold's own window never navigates
   anywhere.
+- **Finding.** **⌘S** (Edit ▸ Find in Review…) searches the whole
+  review: every line of the diff, and what has been said about it (the
+  brief, chapter summaries, notes, flags, replies and Claude's
+  questions), or either one
+  alone. **Whole token** matches an identifier on its own, so
+  `product_ids` doesn't find `visible_product_ids`; case counts only
+  when you type a capital. Hits are listed under their file or thread
+  and marked in the diff and the conversation (not inside a Markdown
+  file shown rendered); Enter steps to the next, which opens its line,
+  thread or chapter. The count is of lines and messages, not of
+  matches within them.
 - **The facts.** File and line counts, whether anything is deleted, and
   whether a test file is touched.
 - **Mark chapters** as you go, then **Approve** or **Reject**. A
@@ -369,7 +380,8 @@ app's scheme or anything git-option-shaped) and which pages the window
 may load (only Threshold's own).
 
 The UI's pure logic (the inbox, threads and when one is settled,
-Claude's questions and where each stands, drafts,
+Claude's questions and where each stands, finding a string or a
+whole token, drafts,
 Markdown rendering for files and for messages, which words of an edited
 passage changed, what a link does, the outline, and the scroll
 invariant: a region's position is a function of
