@@ -619,6 +619,14 @@ function sizeParts(added: number, removed: number): HTMLElement[] {
 
 /** Switch the whole review context: conversation, repo, revision, diff. */
 async function selectReview(r: ReviewSummary): Promise<void> {
+  // The find bar searched the review being left: it closes with it, and
+  // puts back the Markdown files it switched there.
+  if (find.open) {
+    for (const f of find.shownAsDiff) setMdMode(f, "rendered", false);
+    find.shownAsDiff.clear();
+    find.open = false;
+    find.current = -1;
+  }
   rememberPlace();
   state.activeReview = r.path;
   scroll.load(`${r.path}|`, state.place.scroll[r.path]);
@@ -1696,7 +1704,7 @@ function rootNotesAt(path: string, line: number): SessionEvent[] {
 /** One line of code with its gutter, annotations and composer. Shared by
  *  hunks and expanded context, so a line behaves identically however it
  *  came to be on screen. */
-function renderLine(path: string, kind: "added" | "removed" | "context", content: string, n: number | null, extra = ""): HTMLElement[] {
+function renderLine(path: string, kind: "added" | "removed" | "context", content: string, n: number | null, extra = "", pos?: { hunk: number; at: number }): HTMLElement[] {
   const prefix = kind === "added" ? "+" : kind === "removed" ? "-" : " ";
   const notes = n === null ? [] : rootNotesAt(path, n);
   // A flag that has drifted off its line is worse than no flag: it
@@ -1725,7 +1733,7 @@ function renderLine(path: string, kind: "added" | "removed" | "context", content
     ),
     findOn("code") ? h("span", { class: "diff-text" }, prefix, ...marked(content)) : h("span", { class: "diff-text", text: `${prefix}${content}` }),
   );
-  if (findOn("code") && isCurrentLine(path, kind, content, n)) row.classList.add("find-current");
+  if (findOn("code") && pos && isCurrentLine(path, kind, content, n, pos)) row.classList.add("find-current");
   const attached = notes.map((note) => renderInlineNote(note, placeOf(note)?.status === "outdated"));
   return [row, ...attached, ...(composing ? [renderComposer()] : [])];
 }
@@ -1817,7 +1825,7 @@ function renderHunk(file: DiffFile, entry: HunkEntry): HTMLElement {
       ),
     ),
     ...elided(above, "above"),
-    ...rows.flatMap((line) => renderLine(path, line.kind, line.content, line.n)),
+    ...rows.flatMap((line) => renderLine(path, line.kind, line.content, line.n, "", { hunk: entry.index, at: line.at })),
     ...elided(below, "below"),
   );
 }
@@ -2403,25 +2411,24 @@ function searchables(): Searchable<FindTarget>[] {
   if (find.scope !== "discussion") {
     // In the order the reader meets them: the narrative's, when that is
     // what is on screen, then anything it leaves out; else file order.
-    const order: [DiffFile, number][] = [];
+    // Row by row, so a hunk split between chapters is met part by part.
     const seen = new Set<string>();
-    const take = (f: DiffFile, i: number) => {
-      const k = `${fileKey(f)}#${i}`;
-      if (!seen.has(k)) { seen.add(k); order.push([f, i]); }
+    const take = (f: DiffFile, i: number, slice?: [number, number]) => {
+      const path = fileKey(f);
+      if (!path || f.binary) return;
+      for (const r of hunkRows(f.hunks[i], slice).rows) {
+        const k = `${path}#${i}#${r.kind}#${r.at}#${r.n}#${r.content}`;
+        if (seen.has(k)) continue;
+        seen.add(k);
+        out.push({ text: r.content, group: path, target: { kind: "line", file: path, hunk: i, line: r.n ?? r.at, n: r.n, content: r.content, removed: r.kind === "removed" } });
+      }
     };
     if (state.view2 === "narrative" && state.bundle) {
       for (const refs of [...state.bundle.chapters.map((c) => c.hunks), state.bundle.coverage.unbundled]) {
-        for (const run of runsOf(refs, state.files)) for (const e of run.hunks) take(run.file, e.index);
+        for (const run of runsOf(refs, state.files)) for (const e of run.hunks) take(run.file, e.index, e.slice);
       }
     }
     for (const f of state.files) f.hunks.forEach((_, i) => take(f, i));
-    for (const [f, i] of order) {
-      const path = fileKey(f);
-      if (!path || f.binary) continue;
-      for (const r of hunkRows(f.hunks[i]).rows) {
-        out.push({ text: r.content, group: path, target: { kind: "line", file: path, hunk: i, line: r.n ?? r.at, n: r.n, content: r.content, removed: r.kind === "removed" } });
-      }
-    }
   }
   if (find.scope !== "code" && state.session) {
     const brief = [...state.events].reverse().find((e) => e.kind === "brief");
@@ -2466,23 +2473,30 @@ function searchables(): Searchable<FindTarget>[] {
  *  row of the diff asks whether it is the current one. */
 let findMemo: { key: unknown[]; hits: Hit<FindTarget>[] } | null = null;
 function findHits(): Hit<FindTarget>[] {
-  const key = [findQuery(), find.scope, find.token, state.files, state.events, state.bundle, state.session];
+  const key = [findQuery(), find.scope, find.token, state.files, state.events, state.history, state.bundle, state.session, state.view2];
   if (findMemo && findMemo.key.length === key.length && findMemo.key.every((k, i) => k === key[i])) return findMemo.hits;
+  const before = findMemo?.hits[find.current];
   const hits = search(searchables(), findQuery(), find.token);
+  // The hit the bar is on stays the one it is on, wherever it now sits.
+  if (before) {
+    const id = JSON.stringify(before.target) + before.text;
+    find.current = hits.findIndex((h) => JSON.stringify(h.target) + h.text === id);
+  }
   findMemo = { key, hits };
   return hits;
 }
 
 /** Whether a row of the diff is the hit the find bar is on. */
-function isCurrentLine(path: string, kind: "added" | "removed" | "context", content: string, n: number | null): boolean {
+function isCurrentLine(path: string, kind: "added" | "removed" | "context", content: string, n: number | null, pos: { hunk: number; at: number }): boolean {
   const hit = findHits()[find.current];
   if (!hit || hit.target.kind !== "line") return false;
   const t = hit.target;
-  return t.file === path && t.content === content && t.removed === (kind === "removed") && (kind === "removed" || t.n === n);
+  // By hunk and place, so a line removed twice in one file is two hits.
+  return t.file === path && t.hunk === pos.hunk && t.content === content && t.removed === (kind === "removed") && (kind === "removed" ? t.line === pos.at : t.n === n);
 }
 
 function openFind(): void {
-  if (!state.repoPath) return;
+  if (!state.repoPath || drafts.composing) return;
   // It searches the review, so the review is what should be in view.
   if (state.activeReview) state.showInbox = false;
   find.open = true;
@@ -3735,7 +3749,7 @@ document.addEventListener("auxclick", onLinkEvent);
 window.addEventListener("keydown", (e) => {
   // ⌘S finds in the review. The menu item has the same shortcut, which
   // the Mac app gets first; this is for wherever it doesn't.
-  if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "s") {
+  if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && !e.isComposing && e.key.toLowerCase() === "s") {
     e.preventDefault();
     openFind();
     return;

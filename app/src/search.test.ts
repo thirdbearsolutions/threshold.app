@@ -22,6 +22,13 @@ test("a token search matches a whole identifier only", () => {
   assert.deepEqual(matchRanges("contractPathFor", "contractPath", true), []);
 });
 
+test("offsets stay true when a letter's lower case is longer, and letters beyond ASCII count", () => {
+  assert.deepEqual(matchRanges("İstanbul foo", "foo", false), [[9, 12]]);
+  assert.deepEqual(matchRanges("x İd id", "id", true), [[5, 7]]);
+  assert.deepEqual(matchRanges("café caf", "caf", true), [[5, 8]], "é is part of a word");
+  assert.deepEqual(matchRanges("éclair Éclair", "Éclair", false), [[7, 13]], "a capital beyond ASCII turns case on");
+});
+
 test("pieces cut text around its matches", () => {
   assert.deepEqual(pieces("a cover b", [[2, 7]]), [{ text: "a ", hit: false }, { text: "cover", hit: true }, { text: " b", hit: false }]);
   assert.deepEqual(pieces("cover", [[0, 5]]), [{ text: "cover", hit: true }]);

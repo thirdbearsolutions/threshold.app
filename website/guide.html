@@ -116,7 +116,7 @@ cp skills/threshold-review/SKILL.md skills/threshold-review/threshold-log ~/.cla
 
     <h3>Finding something</h3>
     <p>Press <b>⌘S</b> (or <b>Edit ▸ Find in Review…</b>) to search the whole review. It looks through every line of the diff and everything said about it: the brief, chapter summaries, notes, flags, replies and the agent's questions. <b>Code</b>, <b>Discussion</b> and <b>Both</b> choose where. Tick <b>Whole token</b> to match an identifier on its own, so <code>product_ids</code> doesn't also find <code>visible_product_ids</code>. Case is ignored unless you type a capital.</p>
-    <p>Matches are marked wherever they are on screen, and listed under their file or thread. Enter goes to the next one, opening its line, thread or chapter, and Shift+Enter to the one before. <b>List</b> shows the list again; Esc closes the bar.</p>
+    <p>Matches are listed under their file or thread, and marked in the diff and the conversation: not inside a Markdown file shown rendered (a step to one shows its source until you close the bar), and not where a match runs across bold or a link. The count is of lines and messages, not of every match within them. Enter goes to the next one, opening its line, thread or chapter, and Shift+Enter to the one before. <b>List</b> shows the list again; Esc closes the bar.</p>
     <h3>The facts</h3>
     <p>At the top: files and lines changed, whether anything is deleted, and whether a test file is touched.</p>
 

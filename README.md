@@ -127,8 +127,10 @@ diff:
   alone. **Whole token** matches an identifier on its own, so
   `product_ids` doesn't find `visible_product_ids`; case counts only
   when you type a capital. Hits are listed under their file or thread
-  and marked where they sit; Enter steps to the next, which opens its
-  line, thread or chapter.
+  and marked in the diff and the conversation (not inside a Markdown
+  file shown rendered); Enter steps to the next, which opens its line,
+  thread or chapter. The count is of lines and messages, not of
+  matches within them.
 - **The facts.** File and line counts, whether anything is deleted, and
   whether a test file is touched.
 - **Mark chapters** as you go, then **Approve** or **Reject**. A

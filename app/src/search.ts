@@ -4,7 +4,19 @@
 /** Characters an identifier is made of. A token match may not have one
  *  directly before or after it, so `product_ids` does not match inside
  *  `visible_product_ids`. */
-const IDENT = /[A-Za-z0-9_$]/;
+const IDENT = /[\p{L}\p{N}_$]/u;
+
+/** Lower case, one UTF-16 unit for one, so offsets into the result are
+ *  offsets into the text: a letter whose lower case is longer (İ) is
+ *  left as it is. */
+function fold(s: string): string {
+  let out = "";
+  for (const c of s) {
+    const l = c.toLowerCase();
+    out += l.length === c.length ? l : c;
+  }
+  return out;
+}
 
 /** Where `query` occurs in `text`, as [start, end) offsets, in order and
  *  never overlapping.
@@ -16,18 +28,21 @@ const IDENT = /[A-Za-z0-9_$]/;
  *  one) or after it (when it ends with one). */
 export function matchRanges(text: string, query: string, token: boolean): [number, number][] {
   if (!query) return [];
-  const exact = /[A-Z]/.test(query);
-  const hay = exact ? text : text.toLowerCase();
-  const needle = exact ? query : query.toLowerCase();
+  const exact = fold(query) !== query;
+  const hay = exact ? text : fold(text);
+  const needle = exact ? query : fold(query);
   const out: [number, number][] = [];
-  const startsIdent = IDENT.test(query[0]);
-  const endsIdent = IDENT.test(query[query.length - 1]);
+  const chars = [...query];
+  const startsIdent = IDENT.test(chars[0]);
+  const endsIdent = IDENT.test(chars[chars.length - 1]);
+  const before = (i: number) => [...text.slice(0, i)].pop() ?? "";
+  const after = (i: number) => [...text.slice(i, i + 2)][0] ?? "";
   let from = 0;
   for (;;) {
     const i = hay.indexOf(needle, from);
     if (i < 0) break;
     const end = i + needle.length;
-    const alone = !token || ((!startsIdent || i === 0 || !IDENT.test(text[i - 1])) && (!endsIdent || end === text.length || !IDENT.test(text[end])));
+    const alone = !token || ((!startsIdent || !IDENT.test(before(i))) && (!endsIdent || !IDENT.test(after(end))));
     if (alone) {
       out.push([i, end]);
       from = end;
