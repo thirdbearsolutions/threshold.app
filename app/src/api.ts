@@ -73,7 +73,7 @@ export interface SessionEvent {
   at_ms: number;
   from: Author;
   revision: string | null;
-  kind: "brief" | "note" | "reply" | "revised" | "verdict" | "bundle" | "diagnostic" | "pinned" | "resolved";
+  kind: "brief" | "note" | "reply" | "revised" | "verdict" | "bundle" | "diagnostic" | "pinned" | "resolved" | "question" | "settled";
   // brief
   title?: string;
   summary?: string;
@@ -88,8 +88,16 @@ export interface SessionEvent {
   mark?: Mark;
   /** Set when Claude flagged this line while pushing the review. */
   flag?: Flag | null;
-  // resolved: the note that opened the settled thread, or any message in it
-  thread?: number;
+  // resolved: the note that opened the settled thread, or any message in it.
+  // question: a message in the thread the question came up in.
+  thread?: number | null;
+  // question
+  options?: string[];
+  recommendation?: string | null;
+  // settled: the question, and the reviewer's note that answered it
+  question?: number;
+  resolved_by?: number | null;
+  withdrawn?: boolean;
   // revised
   to?: string;
   note?: string | null;
@@ -285,3 +293,4 @@ export const openExternal = (url: string) => invoke<void>("open_external", { url
 /** Settle a thread as the reviewer: the answer is accepted. `seen` is
  *  the last message of it on screen; refused if more has been said. */
 export const resolveThread = (thread: number, seen: number) => invoke<SessionEvent[]>("resolve_thread", { thread, seen });
+export const answerQuestion = (question: number, text: string) => invoke<SessionEvent[]>("answer_question", { question, text });

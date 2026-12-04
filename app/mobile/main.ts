@@ -1018,7 +1018,8 @@ async function replyTo(t: ThreadCard, box: HTMLTextAreaElement): Promise<void> {
   sending.add(key);
   render();
   try {
-    await api.note(t.review, text, { in_reply_to: t.root });
+    if (t.question) await api.answer(t.review, t.root, text);
+    else await api.note(t.review, text, { in_reply_to: t.root });
     forgetDraft(threadDraftKey(t));
     await loadThreads();
   } catch (e) { handle(e); }
@@ -1027,6 +1028,7 @@ async function replyTo(t: ThreadCard, box: HTMLTextAreaElement): Promise<void> {
 }
 
 function where(t: ThreadCard): string {
+  if (t.question) return `Q${t.question} · Claude's question`;
   if (t.file) return `${t.file.split("/").pop()}${t.line ? `:${t.line}` : ""}`;
   return t.chapter ?? "The whole change";
 }
@@ -1086,9 +1088,9 @@ function renderThreadCard(t: ThreadCard, kind: Whose): HTMLElement {
     h(
       "div",
       { class: "card-actions" },
-      h("button", { class: "send", text: sending.has(key) ? "Sending…" : "Reply", disabled: sending.has(key), onClick: () => void replyTo(t, box) }),
+      h("button", { class: "send", text: sending.has(key) ? "Sending…" : t.question ? "Answer" : "Reply", title: t.question ? `Answer Q${t.question}, which settles it` : undefined, disabled: sending.has(key), onClick: () => void replyTo(t, box) }),
       kind === "yours" ? h("button", { class: "ghost", text: "Seen", title: "Nothing more to say for now", onClick: () => markSeen(t) }) : "",
-      kind === "resolved" ? "" : h("button", { class: "ghost", text: "Resolve", title: "This thread is settled", disabled: sending.has(key), onClick: () => void resolveThread(t) }),
+      kind === "resolved" || t.question ? "" : h("button", { class: "ghost", text: "Resolve", title: "This thread is settled", disabled: sending.has(key), onClick: () => void resolveThread(t) }),
       h("button", { class: "ghost", text: "In review ›", onClick: () => void openAt(t) }),
     ),
   );

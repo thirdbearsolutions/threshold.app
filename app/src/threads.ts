@@ -125,6 +125,12 @@ export function splitAtRestart(events: SessionEvent[]): { view: SessionEvent[]; 
   for (const root of openThreads(events)) {
     if (root.seq < since) for (const e of threadOf(events, root.seq)) kept.add(e.seq);
   }
+  // So is a question of Claude's nobody has settled, with its thread.
+  for (const q of events) {
+    if (q.kind !== "question" || q.seq >= since) continue;
+    if (events.some((e) => e.kind === "settled" && e.question === q.seq && e.seq > q.seq)) continue;
+    for (const e of threadOf(events, q.seq)) kept.add(e.seq);
+  }
   if (!events.some((e) => e.seq >= since && e.kind === "brief")) {
     const brief = [...events].reverse().find((e) => e.kind === "brief");
     if (brief) kept.add(brief.seq);

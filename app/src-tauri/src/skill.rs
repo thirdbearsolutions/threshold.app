@@ -284,6 +284,72 @@ mod tests {
             assert!(run(&bundle("[6, 7]")).status.success());
         }
 
+        /// A PATH with the shell's own tools, without the named checkers.
+        fn path_without(tmp: &Path, skip: &[&str]) -> std::path::PathBuf {
+            let bin = tmp.join(format!("bin-{}", skip.join("-")));
+            std::fs::create_dir(&bin).unwrap();
+            for dir in ["/usr/local/bin", "/usr/bin", "/bin"] {
+                for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                    let name = e.file_name();
+                    let n = name.to_string_lossy();
+                    if skip.iter().any(|s| n.starts_with(s)) || bin.join(&name).exists() {
+                        continue;
+                    }
+                    let _ = std::os::unix::fs::symlink(e.path(), bin.join(&name));
+                }
+            }
+            bin
+        }
+
+        #[test]
+        fn a_question_or_settled_event_the_log_reader_would_drop_is_refused() {
+            let tmp = tempfile::tempdir().unwrap();
+            // node, then python with no node, then neither: each checker
+            // refuses what the reader would drop, and passes the rest.
+            let paths = [
+                (std::env::var_os("PATH").unwrap(), "node"),
+                (path_without(tmp.path(), &["node"]).into_os_string(), "python"),
+                (path_without(tmp.path(), &["node", "python", "osascript"]).into_os_string(), "shell"),
+            ];
+            for (i, (path, checker)) in paths.iter().enumerate() {
+                let log = tmp.path().join(format!("r{i}.jsonl"));
+                let l = log.to_str().unwrap();
+                let run = |event: &str| Command::new("sh").arg(SCRIPT).args(["append", l, event]).env("PATH", path).output().unwrap();
+                let mut bad = vec![
+                    r#"{"kind":"question"}"#,
+                    r#"{"kind":"question","title":""}"#,
+                    r#"{"kind":"settled","question":1}"#,
+                    r#"{"kind":"settled","question":"1","withdrawn":true}"#,
+                ];
+                // What only a JSON checker can tell.
+                if *checker != "shell" {
+                    bad.extend([
+                        r#"{"kind":"question","title":"x","options":"a"}"#,
+                        r#"{"kind":"question","title":"x","options":[1]}"#,
+                        r#"{"kind":"question","title":"x","thread":2.0}"#,
+                        r#"{"kind":"question","title":"two
+lines"}"#,
+                        r#"{"kind":"settled","question":1,"withdrawn":true,"resolved_by":2}"#,
+                        r#"{"kind":"settled","question":1,"resolved_by":2.5}"#,
+                    ]);
+                }
+                for e in bad {
+                    assert_eq!(run(e).status.code(), Some(2), "{checker}: {e}");
+                }
+                assert!(!log.exists() || lines(&log).is_empty(), "{checker}: nothing written");
+                for good in [
+                    r#"{"kind":"question","title":"Type the client?","options":["all","ids"],"recommendation":"ids","thread":1,"text":"why"}"#,
+                    r#"{"kind":"settled","question":1,"resolved_by":1}"#,
+                    r#"{"kind":"settled","question":1,"withdrawn":true}"#,
+                ] {
+                    assert!(run(good).status.success(), "{checker}: {good}");
+                }
+                let got = threshold_core::read_session(&log);
+                assert_eq!(got.len(), 3, "{checker}: every line reads back");
+                assert!(matches!(&got[0].body, threshold_core::Body::Question { options, thread: Some(1), .. } if options.len() == 2));
+            }
+        }
+
         #[test]
         fn writing_never_moves_the_cursor_so_wait_still_finds_an_earlier_note() {
             let tmp = tempfile::tempdir().unwrap();

@@ -2,6 +2,12 @@
 
 What changed in Threshold, newest first, for anyone deciding whether to update.
 
+## 2026-12-04
+
+### Added
+
+- When your agent needs a decision from you, it can now ask it as a numbered question (Q1, Q2…) instead of burying it in a reply. Open questions are listed above the conversation, each linked to the thread it came from, with the options, a recommendation and a box to answer it. Answered ones fold away.
+
 ## 2026-12-03
 
 ### Added

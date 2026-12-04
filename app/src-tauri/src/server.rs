@@ -332,6 +332,19 @@ async fn resolve(_: Bound, State(ctx): State<Ctx>, UrlPath(name): UrlPath<String
 }
 
 #[derive(Deserialize)]
+struct AnswerRequest {
+    question: u64,
+    text: String,
+}
+
+/// The reviewer answering one of Claude's questions, which settles it.
+async fn answer(_: Bound, State(ctx): State<Ctx>, UrlPath(name): UrlPath<String>, Json(req): Json<AnswerRequest>) -> ApiResult<Vec<Event>> {
+    let path = review_path(&ctx, &name)?;
+    let events = blocking(move || crate::append_answer(&path, revision_of(&path), req.question, req.text).map_err(ApiError::BadRequest)).await?;
+    Ok(Json(events))
+}
+
+#[derive(Deserialize)]
 struct VerdictRequest {
     verdict: String,
     #[serde(default)]
@@ -396,6 +409,10 @@ struct ThreadCard {
     flag: Option<threshold_core::Flag>,
     /// Who settled the thread, while nobody has said more since.
     resolved: Option<threshold_core::Author>,
+    /// Set when the thread is one of Claude's open questions: its number,
+    /// 3 for Q3. Replying answers it, and settles it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    question: Option<usize>,
     messages: Vec<Message>,
 }
 
@@ -442,11 +459,15 @@ fn threads_in(inbox: &std::path::Path) -> Threads {
             });
             out.fresh.push(FreshReview { review: name.clone(), title: r.title.clone(), project: project.clone(), summary: summary.unwrap_or_default(), flags, at_ms: r.last_at_ms });
         }
+        let questions = threshold_core::questions(&events);
+        let open_questions: Vec<u64> = questions.iter().filter(|q| q.settled.is_none()).map(|q| q.seq).collect();
         for root in &events {
             let (file, line, code, chapter, flag) = match &root.body {
                 Body::Note { in_reply_to: None, file, line, line_content, chapter, flag, .. } => (file.clone(), *line, line_content.clone(), chapter.clone(), *flag),
                 // A top-level message from Claude is a thread of its own.
                 Body::Reply { in_reply_to: None, .. } if root.from == threshold_core::Author::Agent => (None, None, None, None, None),
+                // So is one of Claude's questions, while nobody has settled it.
+                Body::Question { .. } if open_questions.contains(&root.seq) => (None, None, None, None, None),
                 _ => continue,
             };
             let thread = threshold_core::thread(&events, root.seq);
@@ -459,11 +480,35 @@ fn threads_in(inbox: &std::path::Path) -> Threads {
                 .iter()
                 .filter_map(|e| match &e.body {
                     Body::Note { text, .. } | Body::Reply { text, .. } => Some(Message { seq: e.seq, from: e.from, text: text.clone(), at_ms: e.at_ms }),
+                    Body::Question { .. } => {
+                        let n = questions.iter().find(|q| q.seq == e.seq).map_or(0, |q| q.number);
+                        Some(Message { seq: e.seq, from: e.from, text: question_text(n, &e.body), at_ms: e.at_ms })
+                    }
                     _ => None,
                 })
                 .collect();
-            out.threads.push(ThreadCard { review: name.clone(), title: r.title.clone(), project: project.clone(), root: root.seq, file, line, code, chapter, flag, resolved: threshold_core::resolution(&events, root.seq), messages });
+            out.threads.push(ThreadCard { review: name.clone(), title: r.title.clone(), project: project.clone(), root: root.seq, file, line, code, chapter, flag, resolved: threshold_core::resolution(&events, root.seq), question: questions.iter().find(|q| q.seq == root.seq).map(|q| q.number), messages });
         }
+    }
+    out
+}
+
+/// A question of Claude's as one Markdown message, for the phone's
+/// thread list: its number and title, then the rest.
+fn question_text(number: usize, body: &Body) -> String {
+    let Body::Question { title, text, options, recommendation, .. } = body else { return String::new() };
+    let mut out = format!("**Q{number}: {title}**");
+    if let Some(t) = text.as_deref().filter(|t| !t.trim().is_empty()) {
+        out.push_str(&format!("\n\n{t}"));
+    }
+    if !options.is_empty() {
+        out.push_str("\n");
+        for o in options {
+            out.push_str(&format!("\n- {}", o.replace('\n', " ")));
+        }
+    }
+    if let Some(r) = recommendation.as_deref().filter(|r| !r.trim().is_empty()) {
+        out.push_str(&format!("\n\nRecommended: {r}"));
     }
     out
 }
@@ -677,6 +722,7 @@ pub fn router(ctx: Ctx) -> Router {
         .route("/api/reviews/{name}/notes", post(note))
         .route("/api/reviews/{name}/marks", post(mark))
         .route("/api/reviews/{name}/resolved", post(resolve))
+        .route("/api/reviews/{name}/answer", post(answer))
         .route("/api/reviews/{name}/verdict", post(verdict))
         .route("/api/reviews/{name}/file", get(file_text))
         .route("/api/reviews/{name}/image", get(file_image))
@@ -889,6 +935,34 @@ mod tests {
         assert_eq!(status, StatusCode::UNAUTHORIZED);
         let (status, _) = call(&w, "GET", "/api/reviews/r.jsonl/image?path=a.txt", None, true, None).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "only images are served as images");
+    }
+
+    #[tokio::test]
+    async fn an_open_question_is_a_thread_on_the_phone_and_a_settled_one_is_not() {
+        let w = world();
+        let p = w.ctx.inbox.join("r.jsonl");
+        let ask = |title: &str| Body::Question { title: title.into(), text: Some("Two ways.".into()), options: vec!["all".into(), "ids".into()], recommendation: Some("ids".into()), thread: None };
+        let q1 = threshold_core::append_event(&p, Author::Agent, None, ask("Type the client?")).unwrap();
+        let q2 = threshold_core::append_event(&p, Author::Agent, None, ask("Admin?")).unwrap();
+        threshold_core::append_event(&p, Author::Agent, None, Body::Settled { question: q2.seq, resolved_by: None, withdrawn: true }).unwrap();
+        let (_, body) = call(&w, "GET", "/api/threads", None, true, None).await;
+        let threads = body["threads"].as_array().unwrap();
+        let roots: Vec<u64> = threads.iter().map(|t| t["root"].as_u64().unwrap()).collect();
+        assert_eq!(roots, vec![q1.seq]);
+        assert_eq!(threads[0]["messages"][0]["text"], "**Q1: Type the client?**\n\nTwo ways.\n\n- all\n- ids\n\nRecommended: ids");
+        assert_eq!(threads[0]["question"], 1);
+
+        // Answered from the phone, it settles and leaves the list.
+        let body = serde_json::json!({ "question": q1.seq, "text": "ids" });
+        let (status, _) = call(&w, "POST", "/api/reviews/r.jsonl/answer", Some(body.clone()), true, Some("another-mac")).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        let (status, _) = call(&w, "POST", "/api/reviews/r.jsonl/answer", Some(serde_json::json!({ "question": q2.seq + 1, "text": "x" })), true, Some(&w.machine)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "not a question");
+        let (status, _) = call(&w, "POST", "/api/reviews/r.jsonl/answer", Some(body), true, Some(&w.machine)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(threshold_core::open_questions(&threshold_core::read_session(&p)).is_empty());
+        let (_, body) = call(&w, "GET", "/api/threads", None, true, None).await;
+        assert!(body["threads"].as_array().unwrap().is_empty());
     }
 
     #[tokio::test]

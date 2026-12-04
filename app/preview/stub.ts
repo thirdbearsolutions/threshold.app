@@ -71,6 +71,14 @@ const handlers: Record<string, (a: any) => unknown> = {
     events.push({ seq: events.length + 1, at_ms: Date.now(), from: "human", revision: "main...HEAD", kind: "resolved", thread: a.thread });
     return events;
   },
+  answer_question: (a) => {
+    if (!events.some((e) => e.seq === a.question && e.kind === "question")) throw "there is no such question in this review";
+    if (!String(a.text ?? "").trim()) throw "an answer needs some text";
+    const note = events.length + 1;
+    events.push({ seq: note, at_ms: Date.now(), from: "human", revision: "main...HEAD", kind: "note", text: a.text, in_reply_to: a.question });
+    events.push({ seq: note + 1, at_ms: Date.now(), from: "human", revision: "main...HEAD", kind: "settled", question: a.question, resolved_by: note });
+    return events;
+  },
   file_image: () => { throw "The preview has no images."; },
   file_text: (a) => (a.file === DOC_PATH ? DOC.trimEnd().split("\n") : ""),
   // Nothing leaves the preview: what would have opened is listed on

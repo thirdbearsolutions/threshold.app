@@ -215,6 +215,21 @@ if (typeof location !== "undefined" && new URLSearchParams(location.search).has(
   events.push({ seq: 11, at_ms: at(), from: "human", revision: rev, kind: "resolved", thread: 9 });
 }
 
+// ?questions: Claude raised three decisions it needs. Q1 came up in the
+// thread about storage lookups, Q2 is about the whole change, and Q3 it
+// withdrew. The reviewer answered nothing yet.
+if (typeof location !== "undefined" && new URLSearchParams(location.search).has("questions")) {
+  const n = () => events.length + 1;
+  events.push({ seq: n(), at_ms: at(), from: "agent", revision: rev, kind: "question", thread: 8, title: "Cache the cover URL per page, or per book?",
+    text: "Both stay well under the page budget. They differ in what happens when a cover is replaced.",
+    options: ["**Per page:** one `storage.exists` per card, a replaced cover shows at once", "**Per book, for an hour:** fewer lookups, a replaced cover can take an hour to show"],
+    recommendation: "Per page. It is what the code does now, and nothing reported slow pages." });
+  events.push({ seq: n(), at_ms: at(), from: "agent", revision: rev, kind: "question", title: "Delete the local covers in this change, or a later one?",
+    options: ["In this change, as written", "Keep them for a week, then delete in a follow-up"], recommendation: "Keep them for a week. The upload can't be checked against a full set of covers before it runs." });
+  events.push({ seq: n(), at_ms: at(), from: "agent", revision: rev, kind: "question", title: "Rename `COVERS_DIR` while we're here?" });
+  events.push({ seq: n(), at_ms: at(), from: "agent", revision: rev, kind: "settled", question: events.length, withdrawn: true });
+}
+
 export const reviews = [
   { path: REVIEW, title: "Move book covers into storage", repo: REPO, revision: rev, decided: false, last_at_ms: t, events: 9, spoken: 8, archived: false },
   { path: "2026-10-28-091200-stacks.jsonl", title: "Rename Member.email_address to email", repo: REPO, revision: rev, decided: false, last_at_ms: t - 3_600_000, events: 4, spoken: 3, archived: false },
