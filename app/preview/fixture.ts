@@ -226,7 +226,7 @@ if (typeof location !== "undefined" && new URLSearchParams(location.search).has(
     recommendation: "Per page. It is what the code does now, and nothing reported slow pages." });
   events.push({ seq: n(), at_ms: at(), from: "agent", revision: rev, kind: "question", title: "Delete the local covers in this change, or a later one?",
     options: ["In this change, as written", "Keep them for a week, then delete in a follow-up"], recommendation: "Keep them for a week. The upload can't be checked against a full set of covers before it runs." });
-  events.push({ seq: n(), at_ms: at(), from: "agent", revision: rev, kind: "question", title: "Rename `COVERS_DIR` while we're here?" });
+  events.push({ seq: n(), at_ms: at(), from: "agent", revision: rev, kind: "question", title: "Rename COVERS_DIR while we're here?" });
   events.push({ seq: n(), at_ms: at(), from: "agent", revision: rev, kind: "settled", question: events.length, withdrawn: true });
 }
 

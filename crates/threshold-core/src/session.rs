@@ -439,15 +439,18 @@ pub struct QuestionState {
 /// Every question in the log, in order, numbered from 1.
 ///
 /// The latest `settled` event for a question is the one that counts. A
-/// `settled` naming something that is not a question is ignored.
+/// `settled` naming something that is not a question is ignored, and so
+/// is one whose `resolved_by` isn't a note from the reviewer: only the
+/// reviewer answers a question.
 pub fn questions(events: &[Event]) -> Vec<QuestionState> {
+    let answers = |seq: u64| events.iter().any(|e| e.seq == seq && e.from == Author::Human && matches!(e.body, Body::Note { .. }));
     events
         .iter()
         .filter(|e| matches!(e.body, Body::Question { .. }))
         .enumerate()
         .map(|(i, q)| {
             let settled = events.iter().filter(|e| e.seq > q.seq).rev().find_map(|e| match &e.body {
-                Body::Settled { question, resolved_by, withdrawn } if *question == q.seq => Some((e.seq, *resolved_by, *withdrawn)),
+                Body::Settled { question, resolved_by, withdrawn } if *question == q.seq && (*withdrawn || resolved_by.is_some_and(answers)) => Some((e.seq, *resolved_by, *withdrawn)),
                 _ => None,
             });
             QuestionState {
@@ -1626,6 +1629,14 @@ mod tests {
         assert_eq!(open_questions(&events).iter().map(|q| q.number).collect::<Vec<_>>(), vec![2]);
         // The reviewer's answer is in the question's own thread.
         assert_eq!(thread(&events, 2).iter().map(|e| e.seq).collect::<Vec<_>>(), vec![2, 4]);
+
+        // Only a note from the reviewer answers a question: not the
+        // agent's own words, nor a line that isn't there.
+        let mut more = events.clone();
+        more.push(line(r#"{"seq":9,"at_ms":1,"from":"agent","kind":"reply","text":"I'll decide","in_reply_to":3}"#));
+        more.push(line(r#"{"seq":10,"at_ms":1,"from":"agent","kind":"settled","question":3,"resolved_by":9}"#));
+        more.push(line(r#"{"seq":11,"at_ms":1,"from":"agent","kind":"settled","question":3,"resolved_by":99}"#));
+        assert_eq!(open_questions(&more).iter().map(|q| q.number).collect::<Vec<_>>(), vec![2]);
     }
 
     #[test]

@@ -55,10 +55,14 @@ test("Claude can settle a question by an answer given somewhere else", () => {
 test("the latest settled event counts, and one before the question does not", () => {
   const events = [ev(1, { kind: "settled", question: 2, withdrawn: true }), ev(2, { kind: "question", title: "q" })];
   assert.equal(questionsOf(events)[0].state, "open");
-  const more = [...events, ev(3, { kind: "settled", question: 2, withdrawn: true }), ev(4, { from: "human", kind: "settled", question: 2, resolved_by: 9 })];
-  // A note that isn't in the log: still answered, with nothing to link to.
+  const more = [...events, ev(3, { kind: "settled", question: 2, withdrawn: true }), ev(4, { from: "human", text: "yes" }), ev(5, { from: "human", kind: "settled", question: 2, resolved_by: 4 })];
   assert.equal(questionsOf(more)[0].state, "answered");
-  assert.equal(questionsOf(more)[0].answer, null);
+  assert.equal(questionsOf(more)[0].answer?.seq, 4);
+});
+
+test("only a note from the reviewer answers a question", () => {
+  const events = [ev(1, { kind: "question", title: "q" }), ev(2, { kind: "reply", text: "I'll pick" }), ev(3, { kind: "settled", question: 1, resolved_by: 2 }), ev(4, { kind: "settled", question: 1, resolved_by: 99 })];
+  assert.equal(questionsOf(events)[0].state, "open");
 });
 
 test("an open question survives a re-send, a settled one goes to history", () => {

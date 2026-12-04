@@ -1065,7 +1065,7 @@ function renderThreadCard(t: ThreadCard, kind: Whose): HTMLElement {
   const box = h("textarea", {
     rows: "2",
     "data-keep": `reply:${key}`,
-    placeholder: kind === "yours" ? "Reply to Claude…" : "Add to this thread…",
+    placeholder: t.question ? `Answer Q${t.question}. Sending it settles the question.` : kind === "yours" ? "Reply to Claude…" : "Add to this thread…",
     onInput: (e) => writeDraft(threadDraftKey(t), (e.target as HTMLTextAreaElement).value),
   });
   box.value = readDraft(threadDraftKey(t));

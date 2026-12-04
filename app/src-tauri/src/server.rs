@@ -497,7 +497,9 @@ fn threads_in(inbox: &std::path::Path) -> Threads {
 /// thread list: its number and title, then the rest.
 fn question_text(number: usize, body: &Body) -> String {
     let Body::Question { title, text, options, recommendation, .. } = body else { return String::new() };
-    let mut out = format!("**Q{number}: {title}**");
+    // The title is plain text, so nothing in it is read as Markdown.
+    let plain: String = title.chars().flat_map(|c| if "\\`*_[]<>#~|!".contains(c) { vec!['\\', c] } else { vec![c] }).collect();
+    let mut out = format!("**Q{number}: {plain}**");
     if let Some(t) = text.as_deref().filter(|t| !t.trim().is_empty()) {
         out.push_str(&format!("\n\n{t}"));
     }
@@ -942,14 +944,14 @@ mod tests {
         let w = world();
         let p = w.ctx.inbox.join("r.jsonl");
         let ask = |title: &str| Body::Question { title: title.into(), text: Some("Two ways.".into()), options: vec!["all".into(), "ids".into()], recommendation: Some("ids".into()), thread: None };
-        let q1 = threshold_core::append_event(&p, Author::Agent, None, ask("Type the client?")).unwrap();
+        let q1 = threshold_core::append_event(&p, Author::Agent, None, ask("Type the `client`?")).unwrap();
         let q2 = threshold_core::append_event(&p, Author::Agent, None, ask("Admin?")).unwrap();
         threshold_core::append_event(&p, Author::Agent, None, Body::Settled { question: q2.seq, resolved_by: None, withdrawn: true }).unwrap();
         let (_, body) = call(&w, "GET", "/api/threads", None, true, None).await;
         let threads = body["threads"].as_array().unwrap();
         let roots: Vec<u64> = threads.iter().map(|t| t["root"].as_u64().unwrap()).collect();
         assert_eq!(roots, vec![q1.seq]);
-        assert_eq!(threads[0]["messages"][0]["text"], "**Q1: Type the client?**\n\nTwo ways.\n\n- all\n- ids\n\nRecommended: ids");
+        assert_eq!(threads[0]["messages"][0]["text"], "**Q1: Type the \\`client\\`?**\n\nTwo ways.\n\n- all\n- ids\n\nRecommended: ids");
         assert_eq!(threads[0]["question"], 1);
 
         // Answered from the phone, it settles and leaves the list.

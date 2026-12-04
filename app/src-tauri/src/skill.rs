@@ -318,19 +318,26 @@ mod tests {
                 let mut bad = vec![
                     r#"{"kind":"question"}"#,
                     r#"{"kind":"question","title":""}"#,
+                    r#"{"kind":"question","title":"  "}"#,
+                    r#"{"kind":"question","title":"x","options":"a"}"#,
+                    r#"{"kind":"question","title":"x","thread":"3"}"#,
+                    r#"{"kind":"question","title":"x","thread":0}"#,
+                    r#"{"kind":"question","title":"x","thread":2.0}"#,
+                    r#"{"kind":"question","title":"x","text":5}"#,
+                    r#"{"kind":"question","title":"x","recommendation":["a"]}"#,
                     r#"{"kind":"settled","question":1}"#,
+                    r#"{"kind":"settled","resolved_by":2}"#,
                     r#"{"kind":"settled","question":"1","withdrawn":true}"#,
+                    r#"{"kind":"settled","question":1,"withdrawn":true,"resolved_by":2}"#,
                 ];
                 // What only a JSON checker can tell.
                 if *checker != "shell" {
                     bad.extend([
-                        r#"{"kind":"question","title":"x","options":"a"}"#,
                         r#"{"kind":"question","title":"x","options":[1]}"#,
-                        r#"{"kind":"question","title":"x","thread":2.0}"#,
-                        r#"{"kind":"question","title":"two
-lines"}"#,
-                        r#"{"kind":"settled","question":1,"withdrawn":true,"resolved_by":2}"#,
+                        r#"{"kind":"question","title":"x","options":null}"#,
+                        r#"{"kind":"question","title":"two\nlines"}"#,
                         r#"{"kind":"settled","question":1,"resolved_by":2.5}"#,
+                        r#"{"kind":"settled","question":1,"resolved_by":2,"withdrawn":null}"#,
                     ]);
                 }
                 for e in bad {
@@ -341,11 +348,12 @@ lines"}"#,
                     r#"{"kind":"question","title":"Type the client?","options":["all","ids"],"recommendation":"ids","thread":1,"text":"why"}"#,
                     r#"{"kind":"settled","question":1,"resolved_by":1}"#,
                     r#"{"kind":"settled","question":1,"withdrawn":true}"#,
+                    r#"{"kind":"question","title":"Again?","text":null,"recommendation":null,"thread":null}"#,
                 ] {
                     assert!(run(good).status.success(), "{checker}: {good}");
                 }
                 let got = threshold_core::read_session(&log);
-                assert_eq!(got.len(), 3, "{checker}: every line reads back");
+                assert_eq!(got.len(), 4, "{checker}: every line reads back");
                 assert!(matches!(&got[0].body, threshold_core::Body::Question { options, thread: Some(1), .. } if options.len() == 2));
             }
         }

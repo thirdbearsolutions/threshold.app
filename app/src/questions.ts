@@ -18,13 +18,17 @@ export interface Question {
 }
 
 /** Every question in the log, in order. The latest `settled` event for a
- *  question is the one that counts; one naming anything else is ignored. */
+ *  question is the one that counts; one naming anything but a question,
+ *  or answered by anything but a note from the reviewer, is ignored. */
 export function questionsOf(events: SessionEvent[]): Question[] {
   const bySeq = new Map(events.map((e) => [e.seq, e]));
   return events
     .filter((e) => e.kind === "question")
     .map((q, i) => {
-      const settled = [...events].reverse().find((e) => e.kind === "settled" && e.question === q.seq && e.seq > q.seq);
+      // Only the reviewer answers a question: a settled event naming
+      // anything but one of their notes doesn't count.
+      const answers = (seq: number | null | undefined) => seq != null && bySeq.get(seq)?.from === "human" && bySeq.get(seq)?.kind === "note";
+      const settled = [...events].reverse().find((e) => e.kind === "settled" && e.question === q.seq && e.seq > q.seq && (e.withdrawn || answers(e.resolved_by)));
       const answer = settled?.resolved_by != null ? bySeq.get(settled.resolved_by) ?? null : null;
       const source = q.thread != null && bySeq.has(q.thread) ? rootIn(bySeq, q.thread) : null;
       return {

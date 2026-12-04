@@ -1249,8 +1249,16 @@ fn answer_question(app: AppHandle, question: u64, text: String) -> Result<Vec<Ev
 
 pub(crate) fn append_answer(path: &Path, revision: Option<String>, question: u64, text: String) -> Result<Vec<Event>, String> {
     let events = threshold_core::read_session(path);
-    if !events.iter().any(|e| e.seq == question && matches!(e.body, Body::Question { .. })) {
+    let Some(q) = threshold_core::questions(&events).into_iter().find(|q| q.seq == question) else {
         return Err("there is no such question in this review".into());
+    };
+    // An answer to a question that was settled while it was being
+    // written would undo that; a decided review takes no answers.
+    if q.settled.is_some() {
+        return Err(if q.withdrawn { "Claude withdrew this question while you were answering it." } else { "This question was settled while you were answering it." }.into());
+    }
+    if threshold_core::current_verdict(&events).is_some() {
+        return Err("this review has been decided".into());
     }
     if text.trim().is_empty() {
         return Err("an answer needs some text".into());
@@ -1856,6 +1864,7 @@ mod tests {
         assert_eq!(events[2].from, Author::Human);
         assert!(matches!(events[3].body, Body::Settled { question: 1, resolved_by: Some(3), withdrawn: false }));
         assert!(threshold_core::open_questions(&events).is_empty());
+        assert!(crate::append_answer(&log, None, 1, "again".into()).is_err(), "a settled question takes no second answer");
     }
 
     #[test]

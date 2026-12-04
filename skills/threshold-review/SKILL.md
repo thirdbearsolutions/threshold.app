@@ -428,9 +428,10 @@ above Approve.
   the work; a question you can answer by reading the code isn't one.
 
 **Refer to a question by its number**, "Q2" or "Q2 (delete the covers
-now?)", never by `seq`. The number is its place among the `question`
-lines in the log, counting from 1, so you can work it out from what you
-wrote: your first question is Q1.
+now?)", never by `seq`. `append` prints it when you ask one
+(`wrote seq 12, question Q2`). It is the question's place among all the
+`question` lines in the log, counting from 1, and it doesn't change
+when the review is re-sent.
 
 The reviewer answers a question in one of two ways:
 
@@ -447,11 +448,17 @@ The reviewer answers a question in one of two ways:
 ```
 
 `question` is the question's `seq`, `resolved_by` the `seq` of the
-reviewer's note that answered it. If a question no longer matters
-(you found the answer in the code, or the change no longer needs it),
-withdraw it with `{"kind":"settled","question":12,"withdrawn":true}`,
-and say why in a reply. Only settle a question by a note that really
-answers it; when in doubt, ask in the thread. The latest `settled`
+reviewer's note that answered it, and then reply to that note saying
+what you will do. Only a note from the reviewer can answer a question:
+a `settled` that points at anything else (your own reply, a line that
+isn't there) is ignored and the question stays open. If a question no
+longer matters (you found the answer in the code, or the change no
+longer needs it), withdraw it with
+`{"kind":"settled","question":12,"withdrawn":true}`, and say why in a
+reply to the question. Only settle a question by a note that really
+answers it; when in doubt, ask in the question's thread. The reviewer
+can also write in that thread without settling it, to ask you
+something back: answer them there. The latest `settled`
 line for a question is the one that counts. A question still open when
 the review is re-sent stays in view, as an open thread does.
 

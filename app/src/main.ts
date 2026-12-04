@@ -2382,6 +2382,12 @@ async function answer(q: Question, key: string): Promise<void> {
   render();
 }
 
+/** Claude's messages in an open question the reviewer hasn't seen. A
+ *  settled one isn't waiting on anyone, so it never reads as new. */
+function questionUnread(q: Question): number {
+  return q.state === "open" ? unreadIn(q.event.seq) : 0;
+}
+
 /** Where a question stands, in a few words. */
 function questionStatus(q: Question): string {
   if (q.state === "withdrawn") return "withdrawn";
@@ -2422,9 +2428,12 @@ function renderQuestionsPanel(): HTMLElement | "" {
   if (!qs.length) return "";
   const open = state.decided ? [] : qs.filter((q) => q.state === "open");
   const settled = qs.filter((q) => !open.includes(q));
+  // An open question gets where it came up and an answer box. A settled
+  // one is a single line; opening it shows the answer.
   const row = (q: Question) => {
     const seq = q.event.seq;
     const key = `answer:${seq}`;
+    const isOpen = q.state === "open" && !state.decided;
     return h(
       "div",
       { class: `question-row ${q.state}`, "data-question": String(seq) },
@@ -2432,18 +2441,19 @@ function renderQuestionsPanel(): HTMLElement | "" {
         "div",
         { class: "question-row-top" },
         h("button", { class: "q-name", text: qName(q), title: "Open this question", onClick: () => openChatThread(seq) }),
-        h("button", { class: "q-title", text: q.event.title ?? "", title: "Open this question", onClick: () => openChatThread(seq) }),
-        unreadIn(seq) ? h("span", { class: "unread-dot" }) : "",
+        h("button", { class: "q-title", text: q.event.title ?? "", title: q.event.title ?? "Open this question", onClick: () => openChatThread(seq) }),
+        questionUnread(q) ? h("span", { class: "unread-dot" }) : "",
+        isOpen ? "" : h("span", { class: `q-state ${q.state}`, text: questionStatus(q) }),
       ),
-      h(
-        "div",
-        { class: "question-row-meta" },
-        sourceLink(q),
-        q.state === "open" ? "" : h("span", { class: `q-state ${q.state}`, text: questionStatus(q) }),
-        answerLink(q),
-        q.state === "open" && answering !== seq ? h("button", { class: "btn ghost small", text: "Answer", title: `Answer ${qName(q)} here, which settles it`, onClick: () => { answering = seq; drafts.focus(key); render(); } }) : "",
-      ),
-      q.state === "open" && answering === seq
+      isOpen
+        ? h(
+            "div",
+            { class: "question-row-meta" },
+            sourceLink(q),
+            answering !== seq ? h("button", { class: "btn ghost small", text: "Answer", title: `Answer ${qName(q)} here, which settles it`, onClick: () => { answering = seq; drafts.focus(key); render(); } }) : "",
+          )
+        : "",
+      isOpen && answering === seq
         ? composer(key, `Answer ${qName(q)}. Enter sends it and settles the question; Esc to cancel.`, 2, () => void answer(q, key), () => { answering = null; render(); })
         : "",
     );
@@ -2474,7 +2484,7 @@ function renderQuestionsPanel(): HTMLElement | "" {
 
 /** A question where it was asked, in the channel's flow. */
 function questionCard(q: Question): HTMLElement {
-  const unread = unreadIn(q.event.seq);
+  const unread = questionUnread(q);
   return h(
     "button",
     { class: `chat-card question-card ${q.state}${unread ? " unread" : ""}`, "data-thread": String(q.event.seq), title: "Open this question", onClick: () => openChatThread(q.event.seq) },
@@ -2522,7 +2532,7 @@ function renderQuestionThread(q: Question): HTMLElement {
       "div",
       { class: "chat-head thread" },
       h("button", { class: "btn ghost small", text: "← All", title: "Back to every conversation (Esc in the reply box)", onClick: closeChatThread }),
-      h("span", { class: "chat-thread-where", text: `${qName(q)} · Claude's question` }),
+      h("span", { class: "chat-thread-where", text: qName(q), title: q.event.title ?? "" }),
       sourceLink(q),
     ),
     h(
@@ -2546,6 +2556,14 @@ function renderQuestionThread(q: Question): HTMLElement {
       q.state === "open" && !state.decided
         ? composer(key, `Answer ${qName(q)}. Enter sends it and settles the question.`, 3, () => void answer(q, key), closeChatThread)
         : replyComposer(key, root, events, "Reply. Enter to send, Esc for all threads.", closeChatThread),
+      // To ask something back before deciding, without settling it.
+      q.state === "open" && !state.decided
+        ? h("button", {
+            class: "btn ghost small q-ask-back",
+            text: "Send as a reply instead (doesn't settle it)",
+            onClick: () => void send(key, { parent: events[events.length - 1].seq }).then(() => markRead(root.seq)),
+          })
+        : "",
     ),
   );
 }
@@ -2562,7 +2580,8 @@ function renderChannel(): HTMLElement {
   const roots = state.events.filter((e) => e.kind === "note" && e.in_reply_to == null);
   const conversations = roots.filter(isConversation);
   const pointers = roots.filter((r) => !isConversation(r));
-  const unreadRoots = conversations.filter((r) => unreadIn(r.seq) > 0);
+  // Claude's open questions are unread until opened, like its replies.
+  const unreadRoots = [...conversations, ...openQuestionList().map((q) => q.event)].sort((a, b) => a.seq - b.seq).filter((r) => unreadIn(r.seq) > 0);
   const waiting = conversations.filter((r) => waitingOnClaude(r.seq));
 
   const card = (e: SessionEvent) => {
