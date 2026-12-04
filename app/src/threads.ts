@@ -125,6 +125,18 @@ export function splitAtRestart(events: SessionEvent[]): { view: SessionEvent[]; 
   for (const root of openThreads(events)) {
     if (root.seq < since) for (const e of threadOf(events, root.seq)) kept.add(e.seq);
   }
+  // So is a question of Claude's that was still open at the re-send,
+  // with its thread, answered since or not. A settled event only counts
+  // when it withdraws the question or names a note from the reviewer,
+  // as in questions.ts and the core crate.
+  const bySeq = new Map(events.map((e) => [e.seq, e]));
+  const counts = (e: SessionEvent) => e.withdrawn || (e.resolved_by != null && bySeq.get(e.resolved_by)?.from === "human" && bySeq.get(e.resolved_by)?.kind === "note");
+  for (const q of events) {
+    if (q.kind !== "question" || q.seq >= since) continue;
+    const settled = [...events].reverse().find((e) => e.kind === "settled" && e.question === q.seq && e.seq > q.seq && counts(e));
+    if (settled && settled.seq < since) continue;
+    for (const e of threadOf(events, q.seq)) kept.add(e.seq);
+  }
   if (!events.some((e) => e.seq >= since && e.kind === "brief")) {
     const brief = [...events].reverse().find((e) => e.kind === "brief");
     if (brief) kept.add(brief.seq);

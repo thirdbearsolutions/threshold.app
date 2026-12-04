@@ -65,6 +65,8 @@ fn root_of(events: &[Event], seq: u64) -> Option<u64> {
     let parent = |s: u64| {
         events.iter().find(|e| e.seq == s).and_then(|e| match &e.body {
             Body::Note { in_reply_to, .. } | Body::Reply { in_reply_to, .. } => Some(*in_reply_to),
+            // A question heads a thread of its own.
+            Body::Question { .. } => Some(None),
             _ => None,
         })
     };
@@ -332,7 +334,7 @@ impl Push {
 
 /// Whether `e` is the agent saying something the reviewer is waiting on.
 pub fn worth_announcing(e: &Event) -> bool {
-    e.from == Author::Agent && matches!(e.body, Body::Brief { .. } | Body::Reply { .. } | Body::Revised { .. } | Body::Note { .. })
+    e.from == Author::Agent && matches!(e.body, Body::Brief { .. } | Body::Reply { .. } | Body::Revised { .. } | Body::Note { .. } | Body::Question { .. })
 }
 
 /// What has been announced, by review file name: the highest seq covered.
@@ -401,10 +403,15 @@ impl Announced {
                     Body::Brief { title, summary, .. } => format!("New review: {}", excerpt(if summary.is_empty() { title } else { summary }, 140)),
                     Body::Revised { note, to, restart } => format!("{}: {}", if *restart { "Re-sent" } else { "Revised" }, excerpt(note.as_deref().unwrap_or(to), 140)),
                     Body::Note { text, .. } | Body::Reply { text, .. } => format!("Claude: {}", excerpt(text, 140)),
+                    Body::Question { title, .. } => {
+                        let n = threshold_core::questions(&events).iter().find(|q| q.seq == e.seq).map_or(0, |q| q.number);
+                        format!("Claude asks Q{n}: {}", excerpt(title, 140))
+                    }
                     _ => "Claude is waiting on you.".into(),
                 };
                 let thread = match &e.body {
                     Body::Note { .. } | Body::Reply { .. } => root_of(&events, e.seq),
+                    Body::Question { .. } => Some(e.seq),
                     _ => None,
                 };
                 due.push(Notice { title: r.title.clone(), body, review: name.clone(), thread });
@@ -568,6 +575,15 @@ mod tests {
         threshold_core::append_event(&p, Author::Agent, None, Body::Reply { text: "and this".into(), in_reply_to: Some(5) }).unwrap();
         let n = Announced::load(data.path(), inbox.path()).due(inbox.path(), Duration::ZERO);
         assert_eq!(n[0].thread, Some(3), "an answer to a reply is still that thread");
+
+        let ask = Body::Question { title: "Type the client?".into(), text: None, options: vec![], recommendation: None, thread: Some(3) };
+        let q = threshold_core::append_event(&p, Author::Agent, None, ask).unwrap();
+        let n = Announced::load(data.path(), inbox.path()).due(inbox.path(), Duration::ZERO);
+        assert_eq!(n[0].body, "Claude asks Q1: Type the client?", "a question is news, by its number");
+        assert_eq!(n[0].thread, Some(q.seq), "and opens on the question");
+        threshold_core::append_event(&p, Author::Agent, None, Body::Reply { text: "more on it".into(), in_reply_to: Some(q.seq) }).unwrap();
+        let n = Announced::load(data.path(), inbox.path()).due(inbox.path(), Duration::ZERO);
+        assert_eq!(n[0].thread, Some(q.seq), "a reply under a question opens the question");
     }
 
     #[test]
