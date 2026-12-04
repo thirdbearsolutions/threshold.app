@@ -1144,10 +1144,45 @@ fn post_note(
     line_content: Option<String>,
     chapter: Option<String>,
     in_reply_to: Option<u64>,
+    attachments: Option<Vec<threshold_core::Attachment>>,
 ) -> Result<Vec<Event>, String> {
     let path = session_path_for(&app).ok_or("this review has no session log to post into")?;
     let revision = app.state::<SessionState>().revision.lock().unwrap().clone();
-    append_note(&path, revision, NoteArgs { text, file, line, line_content, chapter, in_reply_to })
+    append_note(&path, revision, NoteArgs { text, file, line, line_content, chapter, in_reply_to, attachments: attachments.unwrap_or_default() })
+}
+
+/// Save an image the reviewer dropped or pasted into a composer, into
+/// the review's assets folder, ready to go with the note they send.
+#[tauri::command]
+fn save_attachment(app: AppHandle, data: String, media_type: String) -> Result<threshold_core::Attachment, String> {
+    use base64::Engine;
+    let path = session_path_for(&app).ok_or("this review has no session log")?;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(data.as_bytes()).map_err(|_| "that image could not be read".to_string())?;
+    threshold_core::save_attachment(&path, &bytes, &media_type)
+}
+
+/// An attachment of this review, as a data: URL to show. Only a file in
+/// the review's own assets folder is read, whatever path a log names.
+#[tauri::command]
+fn attachment_image(app: AppHandle, path: String) -> Result<String, String> {
+    let log = session_path_for(&app).ok_or("this review has no session log")?;
+    attachment_data_url(&log, &path)
+}
+
+pub(crate) fn attachment_data_url(log: &Path, path: &str) -> Result<String, String> {
+    use base64::Engine;
+    if !threshold_core::is_attachment_of(log, path) {
+        return Err(format!("{path} is not in this review's attachments folder"));
+    }
+    let mime = match Path::new(path).extension().and_then(|e| e.to_str()).unwrap_or("") {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        _ => return Err(format!("{path} is not an image Threshold shows")),
+    };
+    let bytes = std::fs::read(path).map_err(|e| format!("reading {path}: {e}"))?;
+    Ok(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
 }
 
 /// What a human note says and where it is anchored.
@@ -1164,20 +1199,28 @@ pub(crate) struct NoteArgs {
     pub chapter: Option<String>,
     #[serde(default)]
     pub in_reply_to: Option<u64>,
+    /// Images saved with `save_attachment`, each in this review's assets.
+    #[serde(default)]
+    pub attachments: Vec<threshold_core::Attachment>,
 }
 
 pub(crate) fn append_note(path: &Path, revision: Option<String>, note: NoteArgs) -> Result<Vec<Event>, String> {
-    let NoteArgs { text, file, line, line_content, chapter, in_reply_to } = note;
-    if text.trim().is_empty() {
+    let NoteArgs { text, file, line, line_content, chapter, in_reply_to, attachments } = note;
+    // A picture can say it all, but a note still needs something to show.
+    if text.trim().is_empty() && attachments.is_empty() {
         return Err("a note needs some text".into());
     }
-    threshold_core::append_event(
+    if let Some(a) = attachments.iter().find(|a| !threshold_core::is_attachment_of(path, &a.path)) {
+        return Err(format!("{} is not in this review's attachments folder", a.path));
+    }
+    threshold_core::append_attached(
         path,
         Author::Human,
         revision,
         // The reviewer never sets a flag: it marks what Claude wanted
         // looked at, and a human note is already the thing being looked at.
         Body::Note { text, file, line, line_content, chapter, in_reply_to, flag: None },
+        attachments,
     )
     .map_err(|e| format!("writing to the session log: {e}"))?;
     Ok(threshold_core::read_session(path))
@@ -1790,6 +1833,8 @@ pub fn run() {
             active_review,
             post_note,
             resolve_thread,
+            save_attachment,
+            attachment_image,
             line_anchors,
             file_text,
             file_image,
