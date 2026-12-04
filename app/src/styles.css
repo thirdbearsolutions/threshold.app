@@ -1000,3 +1000,6 @@ button.link:hover { text-decoration: underline; }
 .msg-image.broken.loading { min-width: 60px; justify-content: center; }
 .lightbox { display: flex; align-items: center; justify-content: center; cursor: zoom-out; z-index: 100; }
 .lightbox img { max-width: 92vw; max-height: 92vh; box-shadow: 0 12px 40px rgba(0, 0, 0, .5); background: #fff; }
+.image-chip.saving { width: auto; padding: 0 8px; align-items: center; font-family: var(--mono); font-size: var(--fs-2xs); color: var(--muted); }
+.lightbox-close { position: fixed; top: 16px; right: 16px; }
+.inline-note > .msg-images { margin: 6px 0 0; }

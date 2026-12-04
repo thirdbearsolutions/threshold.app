@@ -1174,7 +1174,7 @@ pub(crate) fn attachment_data_url(log: &Path, path: &str) -> Result<String, Stri
     if !threshold_core::is_attachment_of(log, path) {
         return Err(format!("{path} is not in this review's attachments folder"));
     }
-    let mime = match Path::new(path).extension().and_then(|e| e.to_str()).unwrap_or("") {
+    let mime = match Path::new(path).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase().as_str() {
         "png" => "image/png",
         "jpg" | "jpeg" => "image/jpeg",
         "gif" => "image/gif",

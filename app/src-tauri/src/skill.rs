@@ -369,6 +369,9 @@ mod tests {
                 r#"{"kind":"reply","text":"x","attachments":"/a.png"}"#,
                 r#"{"kind":"reply","text":"x","attachments":[{"path":"/a.png"}]}"#,
                 r#"{"kind":"reply","text":"x","attachments":[{"path":"rel.png","media_type":"image/png"}]}"#,
+                r#"{"kind":"reply","text":"x","attachments":[{"path":"/etc/passwd","media_type":"image/png"}]}"#,
+                r#"{"kind":"reply","text":"x","attachments":[{"path":"/r.assets/../../x.png","media_type":"image/png"}]}"#,
+                r#"{"kind":"reply","text":"x","attachments":[{"path":"/r.assets/a.svg","media_type":"image/svg+xml"}]}"#,
             ] {
                 assert_eq!(run(&["append", l, bad]).status.code(), Some(2), "{bad}");
             }

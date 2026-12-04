@@ -442,16 +442,18 @@ async function send(
   draftKey: string,
   at: { file?: string | null; line?: number | null; content?: string | null; chapter?: string | null; parent?: number | null } = {},
 ): Promise<boolean> {
+  // An image still being saved goes with this message, not the next.
+  await savingImages.get(imageKey(draftKey));
   const taken = drafts.take(draftKey);
   const text = taken.trim();
-  const images = pendingImages.get(draftKey) ?? [];
+  const images = pendingImages.get(imageKey(draftKey)) ?? [];
   if (!text && !images.length) {
     drafts.putBack(draftKey, taken);
     return false;
   }
   try {
     state.events = visibleEvents(await postNote(text, at.file ?? null, at.line ?? null, at.content ?? null, at.chapter ?? null, at.parent ?? null, images.map((x) => x.a)));
-    pendingImages.delete(draftKey);
+    pendingImages.delete(imageKey(draftKey));
     await refreshChapterStates();
   } catch (e) {
     // Put it back: a failed send must not cost the reviewer what they wrote.
@@ -470,11 +472,25 @@ async function send(
  *  key. Saved into the review's assets as they arrive; the note names
  *  them when it is sent. */
 const pendingImages = new Map<string, { a: Attachment; url: string }[]>();
+/** Saves still under way, by the same key: a send waits for them. */
+const savingImages = new Map<string, Promise<void>>();
+/** A composer's key for its images: they belong to one review. */
+const imageKey = (key: string) => `${state.activeReview ?? ""}|${key}`;
 const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
 /** Save the images among `files` and hold them for the composer `key`. */
-async function addImages(key: string, files: File[]): Promise<void> {
+function addImages(key: string, files: File[]): Promise<void> {
+  const k = imageKey(key);
+  const run = (savingImages.get(k) ?? Promise.resolve()).then(() => saveImages(key, k, files));
+  const done = run.finally(() => { if (savingImages.get(k) === done) savingImages.delete(k); render(); });
+  savingImages.set(k, done);
+  render();
+  return done;
+}
+
+async function saveImages(key: string, k: string, files: File[]): Promise<void> {
   const images = files.filter((f) => f.type.startsWith("image/"));
+  if (!images.length) state.error = "Only images can go with a message: PNG, JPEG, GIF or WebP.";
   for (const f of images) {
     if (!IMAGE_TYPES.includes(f.type)) {
       state.error = `${f.name || "That image"} is ${f.type}; only PNG, JPEG, GIF and WebP images can be attached.`;
@@ -488,16 +504,15 @@ async function addImages(key: string, files: File[]): Promise<void> {
         r.readAsDataURL(f);
       });
       const a = await saveAttachment(url.slice(url.indexOf(",") + 1), f.type);
-      const list = pendingImages.get(key) ?? [];
+      const list = pendingImages.get(k) ?? [];
       if (!list.some((x) => x.a.path === a.path)) list.push({ a, url });
-      pendingImages.set(key, list);
+      pendingImages.set(k, list);
       imageCache.set(a.path, url);
     } catch (e) {
       state.error = String(e);
     }
   }
   drafts.focus(key);
-  render();
 }
 
 /** A textarea bound to a named draft, and the images waiting to go with
@@ -505,8 +520,10 @@ async function addImages(key: string, files: File[]): Promise<void> {
  *  applies; nothing here sets them. With `images`, an image dropped or
  *  pasted into it goes with the message. */
 function composer(key: string, placeholder: string, rows: number, onSubmit: () => void, onCancel: () => void, images = true): HTMLElement {
+  // Any file is taken in hand, so the browser doesn't open it; one that
+  // isn't an image is refused out loud.
   const take = (e: Event, files: FileList | null | undefined) => {
-    const list = [...(files ?? [])].filter((f) => f.type.startsWith("image/"));
+    const list = [...(files ?? [])];
     if (!list.length) return;
     e.preventDefault();
     void addImages(key, list);
@@ -535,8 +552,9 @@ function composer(key: string, placeholder: string, rows: number, onSubmit: () =
     onDragLeave: images ? () => field.classList.remove("drop-target") : undefined,
     onDrop: images ? (e) => { field.classList.remove("drop-target"); take(e, (e as DragEvent).dataTransfer?.files); } : undefined,
   });
-  const waiting = images ? pendingImages.get(key) ?? [] : [];
-  if (!waiting.length) return h("div", { class: "composer-wrap" }, field);
+  const waiting = images ? pendingImages.get(imageKey(key)) ?? [] : [];
+  const saving = images && savingImages.has(imageKey(key));
+  if (!waiting.length && !saving) return h("div", { class: "composer-wrap" }, field);
   return h(
     "div",
     { class: "composer-wrap" },
@@ -553,10 +571,11 @@ function composer(key: string, placeholder: string, rows: number, onSubmit: () =
             class: "image-chip-x",
             text: "×",
             title: "Don't send this image",
-            onClick: () => { pendingImages.set(key, waiting.filter((x) => x.a.path !== a.path)); drafts.focus(key); render(); },
+            onClick: () => { pendingImages.set(imageKey(key), waiting.filter((x) => x.a.path !== a.path)); drafts.focus(key); render(); },
           }),
         ),
       ),
+      saving ? h("span", { class: "image-chip saving", text: "saving…" }) : "",
     ),
   );
 }
@@ -566,11 +585,12 @@ function composer(key: string, placeholder: string, rows: number, onSubmit: () =
 function saysText(e: SessionEvent): string {
   const n = e.attachments?.length ?? 0;
   const words = proseText(e.text ?? "");
-  return words || (n ? `🖼 ${n} image${n === 1 ? "" : "s"}` : "");
+  const pics = n ? `🖼 ${n} image${n === 1 ? "" : "s"}` : "";
+  return words && pics ? `${words} · ${pics}` : words || pics;
 }
 
 /** Each image's data: URL once loaded, by path, or why it couldn't be. */
-const imageCache = new Map<string, string | "loading" | { error: string }>();
+const imageCache = new Map<string, string | "loading" | { error: string; at: number }>();
 
 /** The images on a message, as thumbnails that open full size. */
 function renderAttachments(e: SessionEvent): HTMLElement | "" {
@@ -579,19 +599,25 @@ function renderAttachments(e: SessionEvent): HTMLElement | "" {
     "div",
     { class: "msg-images" },
     ...e.attachments.map((a) => {
-      const got = imageCache.get(a.path);
+      let got = imageCache.get(a.path);
+      // A failed load is tried again a little later: the agent may write
+      // its reply before it has copied the file in.
+      if (typeof got === "object" && Date.now() - got.at > 10_000) {
+        imageCache.delete(a.path);
+        got = undefined;
+      }
       if (got === undefined) {
         imageCache.set(a.path, "loading");
         attachmentImage(a.path)
           .then((url) => imageCache.set(a.path, url))
-          .catch((err) => imageCache.set(a.path, { error: String(err) }))
+          .catch((err) => imageCache.set(a.path, { error: String(err), at: Date.now() }))
           .finally(render);
       }
       if (typeof got === "string" && got !== "loading") {
         return h("button", { class: "msg-image", title: `${a.path}\nOpen full size`, onClick: () => { state.lightbox = got; render(); } }, h("img", { src: got, alt: "attached image" }));
       }
       // Missing or unreadable says so, with where it was meant to be.
-      return h("span", { class: `msg-image broken${got === "loading" || got === undefined ? " loading" : ""}`, title: typeof got === "object" ? got.error : a.path, text: got === "loading" || got === undefined ? "…" : `image not found: ${a.path.split("/").pop()}` });
+      return h("span", { class: `msg-image broken${got === "loading" || got === undefined ? " loading" : ""}`, title: typeof got === "object" ? got.error : a.path, text: got === "loading" || got === undefined ? "…" : `${/not in this review/.test(got.error) ? "not in this review's images" : "image not found"}: ${a.path.split("/").pop()}` });
     }),
   );
 }
@@ -600,7 +626,12 @@ function renderAttachments(e: SessionEvent): HTMLElement | "" {
 function renderLightbox(): HTMLElement | "" {
   if (!state.lightbox) return "";
   const close = () => { state.lightbox = null; render(); };
-  return h("div", { class: "modal-backdrop lightbox", onClick: close, title: "Close (Esc)" }, h("img", { src: state.lightbox, alt: "attached image" }));
+  return h(
+    "div",
+    { class: "modal-backdrop lightbox", role: "dialog", "aria-modal": "true", "aria-label": "Attached image", onClick: close, title: "Close (Esc)" },
+    h("img", { src: state.lightbox, alt: "attached image" }),
+    h("button", { class: "btn small lightbox-close", text: "Close", "data-autofocus": "1", onClick: close }),
+  );
 }
 
 /** Reviews waiting on a decision. Archived ones have been put away. */
@@ -1267,8 +1298,8 @@ function renderInlineNote(note: SessionEvent, stale = false): HTMLElement {
         ? h("span", { class: `who flag ${note.flag}`, text: `${flagGlyph(note.flag)} ${FLAG_WORD[note.flag] ?? ""}` })
         : h("span", { class: `who ${note.from === "agent" ? "agent" : "human"}`, text: note.from === "agent" ? "claude" : "you" }),
       prose(note.text ?? "", "note-text"),
-      renderAttachments(note),
     ),
+    renderAttachments(note),
     latest
       ? h(
           "div",
@@ -3308,6 +3339,8 @@ function render(): void {
   );
   scroll.restore(regions());
   drafts.restore(fields());
+  // A full-size image takes the keyboard, so Tab doesn't wander behind it.
+  if (state.lightbox) document.querySelector<HTMLElement>(".lightbox-close")?.focus();
   spy();
   persistUi();
 }

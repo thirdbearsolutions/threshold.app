@@ -344,10 +344,10 @@ pub fn save_attachment(log: &Path, bytes: &[u8], media_type: &str) -> Result<Att
         return Err(format!("only PNG, JPEG, GIF and WebP images can be attached, not {media_type}"));
     };
     if bytes.len() > MAX_ATTACHMENT_BYTES {
-        return Err(format!("that image is {} MB; the most an attachment can be is {} MB", bytes.len() / (1024 * 1024), MAX_ATTACHMENT_BYTES / (1024 * 1024)));
+        return Err(format!("that image is over {} MB, the most an attachment can be", MAX_ATTACHMENT_BYTES / (1024 * 1024)));
     }
     if !bytes.starts_with(magic) || (media_type == "image/webp" && bytes.get(8..12) != Some(b"WEBP")) {
-        return Err(format!("that file is not a {media_type} image"));
+        return Err(format!("that file is not a {} image", ext.to_uppercase().replace("JPG", "JPEG")));
     }
     let dir = assets_dir(log);
     std::fs::create_dir_all(&dir).map_err(|e| format!("making {}: {e}", dir.display()))?;
@@ -366,8 +366,15 @@ pub fn save_attachment(log: &Path, bytes: &[u8], media_type: &str) -> Result<Att
 /// symlinks: the only place Threshold will show an attachment from, so a
 /// log can't point it at any other file on the machine.
 pub fn is_attachment_of(log: &Path, path: &str) -> bool {
-    let (Ok(dir), Ok(file)) = (assets_dir(log).canonicalize(), Path::new(path).canonicalize()) else { return false };
-    file.parent() == Some(dir.as_path()) && file.is_file()
+    let assets = assets_dir(log);
+    // The folder itself must be a folder, not a link to somewhere else.
+    if std::fs::symlink_metadata(&assets).map_or(true, |m| !m.is_dir()) {
+        return false;
+    }
+    let (Ok(dir), Ok(file)) = (assets.canonicalize(), Path::new(path).canonicalize()) else { return false };
+    // A hidden file is a save still being written.
+    let hidden = file.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'));
+    file.parent() == Some(dir.as_path()) && file.is_file() && !hidden
 }
 
 impl Event {
@@ -1708,6 +1715,16 @@ mod tests {
         let sneaky = format!("{}/../secret.png", assets_dir(&log).display());
         assert!(!is_attachment_of(&log, &sneaky));
         assert!(!is_attachment_of(&dir.path().join("other.jsonl"), &a.path), "nor another review's");
+        std::fs::write(assets_dir(&log).join(".x.png.part"), png).unwrap();
+        assert!(!is_attachment_of(&log, &assets_dir(&log).join(".x.png.part").to_string_lossy()), "nor a save still being written");
+        // An assets folder that is a link elsewhere lends nothing.
+        let away = dir.path().join("away");
+        std::fs::create_dir(&away).unwrap();
+        std::fs::write(away.join("p.png"), png).unwrap();
+        let linked = dir.path().join("l.jsonl");
+        std::os::unix::fs::symlink(&away, assets_dir(&linked)).unwrap();
+        assert!(!is_attachment_of(&linked, &assets_dir(&linked).join("p.png").to_string_lossy()));
+        assert_eq!(save_attachment(&log, b"GIF89a", "image/png").unwrap_err(), "that file is not a PNG image");
 
         // It rides on the event, and a log without it reads as before.
         let e = append_attached(&log, Author::Human, None, Body::Note { text: "see".into(), file: None, line: None, line_content: None, chapter: None, in_reply_to: None, flag: None }, vec![a.clone()]).unwrap();
