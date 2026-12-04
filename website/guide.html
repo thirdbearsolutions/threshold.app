@@ -115,7 +115,7 @@ cp skills/threshold-review/SKILL.md skills/threshold-review/threshold-log ~/.cla
     <p>Links in a rendered file open in your browser: the preview, the pull request, the ticket. A click, a ⌘-click, a middle click and Enter all do the same thing, and Threshold stays on the review. A <code>mailto:</code> link opens your mail app. A link to another file in the repository or to a heading does nothing; hover over it to see where it points.</p>
 
     <h3>Finding something</h3>
-    <p>Press <b>⌘S</b> (or <b>Edit ▸ Find in Review…</b>) to search the whole review. It looks through every line of the diff and everything said about it: the brief, chapter summaries, notes, flags and replies. <b>Code</b>, <b>Discussion</b> and <b>Both</b> choose where. Tick <b>Whole token</b> to match an identifier on its own, so <code>product_ids</code> doesn't also find <code>visible_product_ids</code>. Case is ignored unless you type a capital.</p>
+    <p>Press <b>⌘S</b> (or <b>Edit ▸ Find in Review…</b>) to search the whole review. It looks through every line of the diff and everything said about it: the brief, chapter summaries, notes, flags, replies and the agent's questions. <b>Code</b>, <b>Discussion</b> and <b>Both</b> choose where. Tick <b>Whole token</b> to match an identifier on its own, so <code>product_ids</code> doesn't also find <code>visible_product_ids</code>. Case is ignored unless you type a capital.</p>
     <p>Matches are marked wherever they are on screen, and listed under their file or thread. Enter goes to the next one, opening its line, thread or chapter, and Shift+Enter to the one before. <b>List</b> shows the list again; Esc closes the bar.</p>
     <h3>The facts</h3>
     <p>At the top: files and lines changed, whether anything is deleted, and whether a test file is touched.</p>
@@ -129,6 +129,9 @@ cp skills/threshold-review/SKILL.md skills/threshold-review/threshold-log ~/.cla
     <p>When a thread has given you what you needed, open it and click <b>Resolve</b>. It folds to a single line beside its code and in the conversation, so answered questions stop crowding the diff. Click the line to read the exchange again. Saying anything more in it reopens it.</p>
     <p>The agent can mark a thread resolved too, usually after revising in response. That shows differently, dashed and labelled <em>claude says resolved</em>, because it's the agent's claim and not your agreement. It stays on your count of open threads until you click <b>Agree</b>; reply if it isn't settled.</p>
     <p>The contents list and the space above Approve both show how many threads are still open. That number is there to inform you. You can approve with a question left open.</p>
+    <h3>Claude's questions</h3>
+    <p>When the agent needs a decision from you, it can ask it as a <b>question</b> rather than leave it inside a reply. Questions are numbered, Q1, Q2 and so on, and listed above the conversation under <em>Claude's questions</em>: each with its title, where it came up (click to open that thread), and an <b>Answer</b> box. Open one to see the options and what the agent recommends.</p>
+    <p>Answering a question settles it. If you answered it somewhere else, in another thread, the agent can point the question at that answer and settle it, or withdraw a question that no longer matters. Settled questions fold under <em>Settled</em>, each with a link to its answer. A thread shows the questions raised in it, and the space above Approve says how many are still waiting. As with threads, nothing stops you deciding with a question open.</p>
     <p>As you go, <b>mark chapters</b> you've been through. A mark records progress, not approval.</p>
 
     <h2 id="verdict"><span class="n">07</span>The verdict</h2>
@@ -199,6 +202,8 @@ and tell me what you couldn't work out from the code.</code></pre>
       <tr><td><code>pinned</code></td><td>threshold</td><td>The review's revision resolved to two commits.</td></tr>
       <tr><td><code>diagnostic</code></td><td>threshold</td><td>A problem with what the agent sent.</td></tr>
       <tr><td><code>resolved</code></td><td>either</td><td>A thread is settled, until someone says more in it.</td></tr>
+      <tr><td><code>question</code></td><td>agent</td><td>A decision the agent needs from you, numbered Q1, Q2…, with its options and a recommendation. Answered by a note in reply to it.</td></tr>
+      <tr><td><code>settled</code></td><td>either</td><td>A question is settled: answered by a note it names, or withdrawn.</td></tr>
       <tr><td><code>chaptermark</code></td><td>human</td><td>The reviewer has been through a chapter. Progress, not approval.</td></tr>
       <tr><td><code>verdict</code></td><td>human</td><td><code>approved</code> or <code>rejected</code>, with a reason and the digest of the diff on screen.</td></tr>
     </table>

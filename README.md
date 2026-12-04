@@ -47,6 +47,8 @@ the event was written against. The kinds:
 | `pinned` | threshold | The review's revision resolved to two commits. |
 | `diagnostic` | threshold | A problem with what the agent sent. |
 | `resolved` | either | A thread is settled. It stays settled until someone says more in it. |
+| `question` | agent | A decision the agent needs from the reviewer, numbered Q1, Q2… in log order, with options and a recommendation. |
+| `settled` | either | A question is settled: answered by the note it names, or withdrawn. |
 | `chaptermark` | human | The reviewer has been through a chapter. Progress, not approval. |
 | `verdict` | human | `approved` or `rejected`, with a reason and the digest of the diff on screen. The last event. |
 
@@ -97,6 +99,14 @@ diff:
   shows as its claim (dashed, "claude says resolved") and stays on
   your count until you agree.
   Saying more in a resolved thread reopens it.
+- **Claude's questions.** When the agent needs a decision, it asks it
+  as a question rather than burying it in a reply. Questions are
+  numbered Q1, Q2… and listed above the conversation: each with where
+  it came up, a link to its answer once there is one, and a box to
+  answer it there, which settles it. The agent settles a question you
+  answered elsewhere by pointing at that note, or withdraws it. A thread
+  shows the questions raised in it, and the count of open ones sits
+  above Approve. Like threads, they inform and never block.
 - **Markdown in the conversation.** The brief, chapter summaries, notes,
   flags and replies are rendered as Markdown, whoever wrote them: lists,
   code blocks, tables, links. Raw HTML is shown as text. A clipped
@@ -112,7 +122,8 @@ diff:
   anywhere.
 - **Finding.** **⌘S** (Edit ▸ Find in Review…) searches the whole
   review: every line of the diff, and what has been said about it (the
-  brief, chapter summaries, notes, flags and replies), or either one
+  brief, chapter summaries, notes, flags, replies and Claude's
+  questions), or either one
   alone. **Whole token** matches an identifier on its own, so
   `product_ids` doesn't find `visible_product_ids`; case counts only
   when you type a capital. Hits are listed under their file or thread
@@ -258,7 +269,8 @@ says what publishing would do.
 
 Threshold can serve its reviews to your phone over Tailscale, so an agent
 waiting on a question isn't stuck until you're back at a desk. From the
-phone you can read, ask, mark chapters, and approve or reject, and it
+phone you can read, ask, answer the agent's questions, mark chapters,
+and approve or reject, and it
 notifies you when an agent has said something you're waiting on.
 
 On each Mac, from the repo root:
@@ -359,7 +371,8 @@ app's scheme or anything git-option-shaped) and which pages the window
 may load (only Threshold's own).
 
 The UI's pure logic (the inbox, threads and when one is settled,
-finding a string or a whole token, drafts,
+Claude's questions and where each stands, finding a string or a
+whole token, drafts,
 Markdown rendering for files and for messages, which words of an edited
 passage changed, what a link does, the outline, and the scroll
 invariant: a region's position is a function of

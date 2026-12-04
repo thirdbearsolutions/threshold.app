@@ -965,3 +965,42 @@ button.link:hover { text-decoration: underline; }
 .find-mark { background: color-mix(in srgb, #f2cc60 70%, transparent); color: inherit; border-radius: 2px; }
 .diff-line.find-current { box-shadow: inset 3px 0 0 var(--accent); }
 .diff-line.find-current .find-mark { background: #f2a33a; }
+/* Claude's questions: a list pinned above the conversation, a card where
+   each was asked, and links between questions and threads. */
+.questions { flex: 0 0 auto; max-height: 34%; box-shadow: 0 1px 0 var(--line), 0 4px 8px -6px rgba(0, 0, 0, .25); overflow: auto; border-bottom: 1px solid var(--line); background: var(--bg-2); padding: 7px 12px; }
+.questions > summary { cursor: pointer; font-family: var(--mono); font-size: var(--fs-xs); color: var(--agent); }
+.questions-list { margin-top: 6px; }
+.question-row { padding: 6px 0; border-top: 1px solid var(--line-soft); }
+.question-row:first-child { border-top: none; }
+.question-row-top { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.question-row-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 3px 0 0 34px; font-size: var(--fs-xs); }
+.question-row .composer { margin: 6px 0 0 34px; width: calc(100% - 34px); }
+.q-name { flex: 0 0 auto; min-width: 26px; font-family: var(--mono); font-size: var(--fs-xs); font-weight: 600; color: var(--agent); }
+.q-title { flex: 1 1 auto; min-width: 0; text-align: left; color: var(--text); font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.q-title:hover, .q-link:hover { text-decoration: underline; }
+.q-link { color: var(--accent); font-size: var(--fs-xs); text-align: left; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.q-where { font-size: var(--fs-xs); }
+.q-state { font-family: var(--mono); font-size: var(--fs-2xs); color: var(--muted); flex: 0 0 auto; }
+.q-state.open { color: var(--agent); }
+.q-state.answered { color: var(--success); }
+.question-row.answered .q-name, .question-row.withdrawn .q-name { color: var(--muted); }
+.question-row.withdrawn .q-title { color: var(--muted); text-decoration: line-through; }
+.questions-settled { margin-top: 4px; }
+.questions-settled > summary { cursor: pointer; font-family: var(--mono); font-size: var(--fs-xs); color: var(--muted); padding: 4px 0; }
+.chat-card.question-card { display: flex; align-items: baseline; gap: 8px; width: 100%; text-align: left; padding: 8px 10px; border-left-color: var(--agent); }
+.chat-card.question-card.answered, .chat-card.question-card.withdrawn { border-left-color: var(--line); background: transparent; border: 1px solid var(--line-soft); border-left-width: 2px; }
+.chat-card.question-card.unread { border-left-color: var(--agent); }
+.question-body { border-left: 2px solid var(--agent); padding-left: 10px; }
+.question-title { font-weight: 600; margin: 2px 0 6px; }
+.question-options { margin: 6px 0 6px 20px; padding: 0; }
+.question-options li { margin: 2px 0; }
+.question-recommendation { display: flex; gap: 6px; align-items: baseline; margin-top: 6px; }
+.question-recommendation .label { font-family: var(--mono); font-size: var(--fs-xs); color: var(--muted); }
+.question-links { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
+.q-chip { display: flex; align-items: baseline; gap: 8px; text-align: left; padding: 5px 8px; border: 1px solid var(--line-soft); border-left: 2px solid var(--agent); border-radius: var(--r-md); font-size: var(--fs-xs); color: var(--muted); }
+.q-chip:hover { background: var(--bg-3); color: var(--text); }
+.q-chip.answered, .q-chip.withdrawn { border-left-color: var(--line); }
+.open-questions { color: var(--agent); }
+.q-ask-back { margin-top: 6px; }
+.question-row:not(.open) { padding: 3px 0; }
+.question-card .unread-badge, .question-card .q-state, .question-recommendation .label { flex: 0 0 auto; white-space: nowrap; }

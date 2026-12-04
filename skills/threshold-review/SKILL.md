@@ -347,6 +347,10 @@ each is its own thread.
   how you find the code, since line numbers shift once you revise.
 - **`kind: "resolved"`** — the reviewer has settled the thread that
   `thread` names. Nothing to answer.
+- **`kind: "settled"`** — the reviewer answered one of your questions
+  (see *Asking the reviewer to decide*): the note just before it, which
+  `resolved_by` names, is the answer. Act on it, and reply to that note
+  saying what you will do.
 - **`kind: "verdict"`** — the review is over. `verdict` is `approved` or
   `rejected`, `reason` is what they said, and `digest` is the SHA-256 of
   the diff they read.
@@ -401,6 +405,62 @@ thread afterwards reopens it, a "thanks" included. Open
 threads do not block a verdict: the reviewer may approve with a
 question still open, so read every thread's last word before acting on
 an approval.
+
+**Asking the reviewer to decide.** When you need a decision from the
+reviewer (how far to take a change, which of two designs, whether to
+do something now or later), ask it as a `question` rather than inside
+a reply, where it scrolls away and you are left pointing back at it by
+`seq`. Threshold numbers questions Q1, Q2… in the order they appear in
+the log, lists the open ones above the conversation, and counts them
+above Approve.
+
+```bash
+~/.claude/skills/threshold-review/threshold-log append ~/.threshold/reviews/2026-09-10-143005-shop.jsonl '{"kind":"question","title":"Delete the local covers now, or in a follow-up?","text":"The upload has not run against a full set of covers.","options":["Now, as written","Keep them a week, delete in a follow-up"],"recommendation":"Keep them a week.","thread":7}'
+```
+
+- `title` is required: one line of plain text, the question itself.
+- `options` (a list), `text` and `recommendation` are optional
+  Markdown. Give a recommendation whenever you have one.
+- `thread` is the `seq` of a message in the thread the question came
+  up in, so each links to the other. Leave it out for a question about
+  the review as a whole.
+- Ask each decision once. Questions are for what blocks you or changes
+  the work; a question you can answer by reading the code isn't one.
+
+**Refer to a question by its number**, "Q2" or "Q2 (delete the covers
+now?)", never by `seq`. `append` prints it when you ask one
+(`wrote seq 12, question Q2`). It is the question's place among all the
+`question` lines in the log, counting from 1, and it doesn't change
+when the review is re-sent.
+
+The reviewer answers a question in one of two ways:
+
+- **In the question's own thread** (from the list): a `note` with
+  `in_reply_to` set to the question's `seq`, followed by a `settled`
+  event from them naming that note. The question is closed; act on
+  the answer and reply to it.
+- **Anywhere else**, in a note on another thread. Then it is yours to
+  close: when a note answers an open question, settle it by pointing
+  at that note:
+
+```bash
+~/.claude/skills/threshold-review/threshold-log append ~/.threshold/reviews/2026-09-10-143005-shop.jsonl '{"kind":"settled","question":12,"resolved_by":15}'
+```
+
+`question` is the question's `seq`, `resolved_by` the `seq` of the
+reviewer's note that answered it, and then reply to that note saying
+what you will do. Only a note from the reviewer can answer a question:
+a `settled` that points at anything else (your own reply, a line that
+isn't there) is ignored and the question stays open. If a question no
+longer matters (you found the answer in the code, or the change no
+longer needs it), withdraw it with
+`{"kind":"settled","question":12,"withdrawn":true}`, and say why in a
+reply to the question. Only settle a question by a note that really
+answers it; when in doubt, ask in the question's thread. The reviewer
+can also write in that thread without settling it, to ask you
+something back: answer them there. The latest `settled`
+line for a question is the one that counts. A question still open when
+the review is re-sent stays in view, as an open thread does.
 
 Each event must be a single complete line of JSON. That is what makes
 concurrent appends safe, and what makes the line count equal the highest
