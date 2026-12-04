@@ -230,6 +230,19 @@ if (typeof location !== "undefined" && new URLSearchParams(location.search).has(
   events.push({ seq: n(), at_ms: at(), from: "agent", revision: rev, kind: "settled", question: events.length, withdrawn: true });
 }
 
+// ?images: the reviewer sent a screenshot with a question, and Claude
+// answered with one of its own. The preview's stub holds the pictures.
+export const PREVIEW_IMAGES: Record<string, string> = {};
+if (typeof location !== "undefined" && new URLSearchParams(location.search).has("images")) {
+  const dot = (c: string) => `data:image/svg+xml;base64,${btoa(`<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><rect width="320" height="200" fill="${c}"/><text x="20" y="110" font-size="28" fill="#fff">screenshot</text></svg>`)}`;
+  const dir = `/Users/you/.threshold/reviews/${REVIEW.replace(/\.jsonl$/, "")}.assets`;
+  PREVIEW_IMAGES[`${dir}/a1.png`] = dot("#3367d6");
+  PREVIEW_IMAGES[`${dir}/b2.png`] = dot("#2e7d32");
+  const n = () => events.length + 1;
+  events.push({ seq: n(), at_ms: at(), from: "human", revision: rev, kind: "note", text: "The placeholder renders like this on the book page. Is that the intended size?", in_reply_to: null, attachments: [{ path: `${dir}/a1.png`, media_type: "image/png" }] });
+  events.push({ seq: n(), at_ms: at(), from: "agent", revision: rev, kind: "reply", text: "No, it should fill the card. Here it is after the fix:", in_reply_to: events.length, attachments: [{ path: `${dir}/b2.png`, media_type: "image/png" }, { path: `${dir}/missing.png`, media_type: "image/png" }] });
+}
+
 export const reviews = [
   { path: REVIEW, title: "Move book covers into storage", repo: REPO, revision: rev, decided: false, last_at_ms: t, events: 9, spoken: 8, archived: false },
   { path: "2026-10-28-091200-stacks.jsonl", title: "Rename Member.email_address to email", repo: REPO, revision: rev, decided: false, last_at_ms: t - 3_600_000, events: 4, spoken: 3, archived: false },

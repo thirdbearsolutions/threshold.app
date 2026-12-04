@@ -984,3 +984,19 @@ button.link:hover { text-decoration: underline; }
 .q-ask-back { margin-top: 6px; }
 .question-row:not(.open) { padding: 3px 0; }
 .question-card .unread-badge, .question-card .q-state, .question-recommendation .label { flex: 0 0 auto; white-space: nowrap; }
+
+/* Images in a message: dropped or pasted into a composer, shown as
+   thumbnails under what was said, and full size on a click. */
+.composer-wrap { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.composer.drop-target { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 30%, transparent); }
+.composer-images { display: flex; flex-wrap: wrap; gap: 6px; }
+.image-chip { position: relative; display: inline-flex; width: 64px; height: 48px; border: 1px solid var(--line); border-radius: var(--r-md); overflow: hidden; background: var(--bg-3); }
+.image-chip img { width: 100%; height: 100%; object-fit: cover; }
+.image-chip-x { position: absolute; top: 1px; right: 1px; width: 18px; height: 18px; line-height: 16px; border-radius: 9px; background: rgba(0, 0, 0, .6); color: #fff; font-size: 13px; text-align: center; }
+.msg-images { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.msg-image { display: inline-flex; max-width: 180px; max-height: 120px; border: 1px solid var(--line); border-radius: var(--r-md); overflow: hidden; background: var(--bg-3); cursor: zoom-in; }
+.msg-image img { max-width: 180px; max-height: 120px; min-width: 40px; min-height: 40px; object-fit: contain; display: block; }
+.msg-image.broken { cursor: default; padding: 8px 10px; font-family: var(--mono); font-size: var(--fs-xs); color: var(--muted); border-style: dashed; }
+.msg-image.broken.loading { min-width: 60px; justify-content: center; }
+.lightbox { display: flex; align-items: center; justify-content: center; cursor: zoom-out; z-index: 100; }
+.lightbox img { max-width: 92vw; max-height: 92vh; box-shadow: 0 12px 40px rgba(0, 0, 0, .5); background: #fff; }

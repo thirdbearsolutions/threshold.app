@@ -345,6 +345,10 @@ each is its own thread.
 - **`kind: "note"`** — a question or an annotation. `file`, `line` and
   `line_content` are set when it is attached to a line; `line_content` is
   how you find the code, since line numbers shift once you revise.
+- **`attachments`** on a note — images the reviewer dropped or pasted
+  in, `[{"path":"/…/<log>.assets/<hash>.png","media_type":"image/png"}]`.
+  The path is absolute: **Read each image before you answer**, since it
+  is often the whole point of the note (a screenshot of what they see).
 - **`kind: "resolved"`** — the reviewer has settled the thread that
   `thread` names. Nothing to answer.
 - **`kind: "settled"`** — the reviewer answered one of your questions
@@ -378,6 +382,21 @@ without the event Threshold goes on rendering the commit you replaced.
 ```bash
 ~/.claude/skills/threshold-review/threshold-log append ~/.threshold/reviews/2026-09-10-143005-shop.jsonl '{"kind":"revised","to":"main...HEAD","note":"dropped the cascade"}'
 ```
+
+**Showing a picture in a reply.** To show the reviewer a screenshot
+or a rendered result without committing it, copy it into the folder
+beside the log named after it, `<log without .jsonl>.assets/`, and
+list it on your reply or note:
+
+```bash
+mkdir -p ~/.threshold/reviews/2026-09-10-143005-shop.assets
+cp /tmp/after.png ~/.threshold/reviews/2026-09-10-143005-shop.assets/after.png
+~/.claude/skills/threshold-review/threshold-log append ~/.threshold/reviews/2026-09-10-143005-shop.jsonl '{"kind":"reply","in_reply_to":2,"text":"Here it is after the fix.","attachments":[{"path":"/Users/you/.threshold/reviews/2026-09-10-143005-shop.assets/after.png","media_type":"image/png"}]}'
+```
+
+`path` must be absolute (no `~`) and inside that folder; Threshold
+shows nothing from anywhere else, and says so. PNG, JPEG, GIF and WebP
+are shown.
 
 **Resolving a thread.** A thread that is settled can be folded away,
 by either side:

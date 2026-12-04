@@ -361,6 +361,23 @@ mod tests {
         }
 
         #[test]
+        fn attachments_the_log_reader_would_drop_are_refused() {
+            let tmp = tempfile::tempdir().unwrap();
+            let log = tmp.path().join("r.jsonl");
+            let l = log.to_str().unwrap();
+            for bad in [
+                r#"{"kind":"reply","text":"x","attachments":"/a.png"}"#,
+                r#"{"kind":"reply","text":"x","attachments":[{"path":"/a.png"}]}"#,
+                r#"{"kind":"reply","text":"x","attachments":[{"path":"rel.png","media_type":"image/png"}]}"#,
+            ] {
+                assert_eq!(run(&["append", l, bad]).status.code(), Some(2), "{bad}");
+            }
+            assert!(run(&["append", l, r#"{"kind":"reply","text":"x","attachments":[{"path":"/r.assets/a.png","media_type":"image/png"}]}"#]).status.success());
+            let got = threshold_core::read_session(&log);
+            assert_eq!(got[0].attachments[0].path, "/r.assets/a.png", "and it reads back with its image");
+        }
+
+        #[test]
         fn writing_never_moves_the_cursor_so_wait_still_finds_an_earlier_note() {
             let tmp = tempfile::tempdir().unwrap();
             let log = tmp.path().join("r.jsonl");

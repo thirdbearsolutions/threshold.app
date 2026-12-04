@@ -114,6 +114,8 @@ export interface SessionEvent {
   code?: string;
   message?: string;
   detail?: string[];
+  /** Images that go with a note or reply. */
+  attachments?: Attachment[];
   // verdict
   verdict?: Verdict;
   reason?: string | null;
@@ -242,7 +244,15 @@ export const postNote = (
   lineContent: string | null,
   chapter: string | null = null,
   inReplyTo: number | null = null,
-) => invoke<SessionEvent[]>("post_note", { text, file, line, lineContent, chapter, inReplyTo });
+  attachments: Attachment[] = [],
+) => invoke<SessionEvent[]>("post_note", { text, file, line, lineContent, chapter, inReplyTo, attachments });
+
+/** An image that goes with a message, saved in the review's assets. */
+export interface Attachment { path: string; media_type: string }
+/** Save a dropped or pasted image (base64) into the review's assets. */
+export const saveAttachment = (data: string, mediaType: string) => invoke<Attachment>("save_attachment", { data, mediaType });
+/** One of the review's attachments, as a data: URL. */
+export const attachmentImage = (path: string) => invoke<string>("attachment_image", { path });
 
 export const initialRepo = () => invoke<string | null>("initial_repo");
 export const initialRevision = () => invoke<string | null>("initial_revision");

@@ -3,7 +3,7 @@
 // repo's working tree, staged or revision diff directly. No framework.
 
 import type { BundlePayload, Pairing, PhoneStatus, UiPlace, Update, Chapter, ChapterState, Decision, DiffFile, DiffSize, HunkRef, LineAnchor, Mark, NotificationTarget, Pin, Place, ReviewSummary, DiffFacts, SessionEvent, Verdict } from "./api";
-import { activeReview, chapterStates, decide, hasSession, loadPlace, savePlace, initialRepo, initialRevision, lineAnchors, listDecisions, listReviews, fileText, loadBundle, loadDiff, markChapter, nativeNotifications, notify, openReview, phonePairing, phoneRevoke, phoneStatus, pickRepoFolder, postNote, reviewRepo, reviewSizes, sessionEvents, setArchived, fileImage, updateReady, restartForUpdate, skillStatus, installSkill, revealSkill, startSample, isSample, openExternal, resolveThread, answerQuestion, type SkillStatus } from "./api";
+import { activeReview, chapterStates, decide, hasSession, loadPlace, savePlace, initialRepo, initialRevision, lineAnchors, listDecisions, listReviews, fileText, loadBundle, loadDiff, markChapter, nativeNotifications, notify, openReview, phonePairing, phoneRevoke, phoneStatus, pickRepoFolder, postNote, reviewRepo, reviewSizes, sessionEvents, setArchived, fileImage, updateReady, restartForUpdate, skillStatus, installSkill, revealSkill, startSample, isSample, openExternal, resolveThread, answerQuestion, saveAttachment, attachmentImage, type Attachment, type SkillStatus } from "./api";
 import { listen } from "@tauri-apps/api/event";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { gapsAround, layout, open as openGap, sizeOf, spanOf, STEP, type Gap, type Opened } from "./context";
@@ -109,6 +109,8 @@ const state = {
   // Belongs to the review pane: opened from a note where it sits, and it
   // leaves the chat pane exactly as it was.
   openThread: null as number | null,
+  // An attached image shown full size, as a data: URL.
+  lightbox: null as string | null,
   // The thread open in the chat pane, or null for the channel. Belongs to
   // the chat pane, and nothing the review pane does moves it.
   chatThread: null as number | null,
@@ -442,12 +444,14 @@ async function send(
 ): Promise<boolean> {
   const taken = drafts.take(draftKey);
   const text = taken.trim();
-  if (!text) {
+  const images = pendingImages.get(draftKey) ?? [];
+  if (!text && !images.length) {
     drafts.putBack(draftKey, taken);
     return false;
   }
   try {
-    state.events = visibleEvents(await postNote(text, at.file ?? null, at.line ?? null, at.content ?? null, at.chapter ?? null, at.parent ?? null));
+    state.events = visibleEvents(await postNote(text, at.file ?? null, at.line ?? null, at.content ?? null, at.chapter ?? null, at.parent ?? null, images.map((x) => x.a)));
+    pendingImages.delete(draftKey);
     await refreshChapterStates();
   } catch (e) {
     // Put it back: a failed send must not cost the reviewer what they wrote.
@@ -460,13 +464,61 @@ async function send(
 
 /** A textarea bound to a named draft. Its text, focus and cursor belong
  *  to drafts.ts, which render() applies; nothing here sets them. */
-function composer(key: string, placeholder: string, rows: number, onSubmit: () => void, onCancel: () => void): HTMLTextAreaElement {
-  return h("textarea", {
+// ---- Images in a message --------------------------------------------
+
+/** Images dropped or pasted into a composer and not yet sent, by draft
+ *  key. Saved into the review's assets as they arrive; the note names
+ *  them when it is sent. */
+const pendingImages = new Map<string, { a: Attachment; url: string }[]>();
+const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+
+/** Save the images among `files` and hold them for the composer `key`. */
+async function addImages(key: string, files: File[]): Promise<void> {
+  const images = files.filter((f) => f.type.startsWith("image/"));
+  for (const f of images) {
+    if (!IMAGE_TYPES.includes(f.type)) {
+      state.error = `${f.name || "That image"} is ${f.type}; only PNG, JPEG, GIF and WebP images can be attached.`;
+      continue;
+    }
+    try {
+      const url = await new Promise<string>((ok, fail) => {
+        const r = new FileReader();
+        r.onload = () => ok(String(r.result));
+        r.onerror = () => fail(r.error);
+        r.readAsDataURL(f);
+      });
+      const a = await saveAttachment(url.slice(url.indexOf(",") + 1), f.type);
+      const list = pendingImages.get(key) ?? [];
+      if (!list.some((x) => x.a.path === a.path)) list.push({ a, url });
+      pendingImages.set(key, list);
+      imageCache.set(a.path, url);
+    } catch (e) {
+      state.error = String(e);
+    }
+  }
+  drafts.focus(key);
+  render();
+}
+
+/** A textarea bound to a named draft, and the images waiting to go with
+ *  it. Its text, focus and cursor belong to drafts.ts, which render()
+ *  applies; nothing here sets them. With `images`, an image dropped or
+ *  pasted into it goes with the message. */
+function composer(key: string, placeholder: string, rows: number, onSubmit: () => void, onCancel: () => void, images = true): HTMLElement {
+  const take = (e: Event, files: FileList | null | undefined) => {
+    const list = [...(files ?? [])].filter((f) => f.type.startsWith("image/"));
+    if (!list.length) return;
+    e.preventDefault();
+    void addImages(key, list);
+  };
+  const field = h("textarea", {
     class: "field composer",
     placeholder,
     // What is sent is shown as Markdown, to the reviewer and in the log
     // the agent reads as written.
-    title: "Markdown renders once sent: `code` in backticks, a blank line between paragraphs.",
+    title: images
+      ? "Markdown renders once sent: `code` in backticks, a blank line between paragraphs. Drop or paste an image to send it with the message."
+      : "Markdown renders once sent: `code` in backticks, a blank line between paragraphs.",
     rows: String(rows),
     "data-draft": key,
     onInput: (e) => drafts.input(key, (e.target as HTMLTextAreaElement).value),
@@ -478,7 +530,77 @@ function composer(key: string, placeholder: string, rows: number, onSubmit: () =
       if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); onSubmit(); }
       if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); onCancel(); }
     },
+    onPaste: images ? (e) => take(e, (e as ClipboardEvent).clipboardData?.files) : undefined,
+    onDragOver: images ? (e) => { if ([...((e as DragEvent).dataTransfer?.items ?? [])].some((i) => i.kind === "file")) { e.preventDefault(); field.classList.add("drop-target"); } } : undefined,
+    onDragLeave: images ? () => field.classList.remove("drop-target") : undefined,
+    onDrop: images ? (e) => { field.classList.remove("drop-target"); take(e, (e as DragEvent).dataTransfer?.files); } : undefined,
   });
+  const waiting = images ? pendingImages.get(key) ?? [] : [];
+  if (!waiting.length) return h("div", { class: "composer-wrap" }, field);
+  return h(
+    "div",
+    { class: "composer-wrap" },
+    field,
+    h(
+      "div",
+      { class: "composer-images" },
+      ...waiting.map(({ a, url }) =>
+        h(
+          "span",
+          { class: "image-chip", title: a.path },
+          h("img", { src: url, alt: "" }),
+          h("button", {
+            class: "image-chip-x",
+            text: "×",
+            title: "Don't send this image",
+            onClick: () => { pendingImages.set(key, waiting.filter((x) => x.a.path !== a.path)); drafts.focus(key); render(); },
+          }),
+        ),
+      ),
+    ),
+  );
+}
+
+/** What a message says, as plain words for a clipped preview. A message
+ *  that is only images says so. */
+function saysText(e: SessionEvent): string {
+  const n = e.attachments?.length ?? 0;
+  const words = proseText(e.text ?? "");
+  return words || (n ? `🖼 ${n} image${n === 1 ? "" : "s"}` : "");
+}
+
+/** Each image's data: URL once loaded, by path, or why it couldn't be. */
+const imageCache = new Map<string, string | "loading" | { error: string }>();
+
+/** The images on a message, as thumbnails that open full size. */
+function renderAttachments(e: SessionEvent): HTMLElement | "" {
+  if (!e.attachments?.length) return "";
+  return h(
+    "div",
+    { class: "msg-images" },
+    ...e.attachments.map((a) => {
+      const got = imageCache.get(a.path);
+      if (got === undefined) {
+        imageCache.set(a.path, "loading");
+        attachmentImage(a.path)
+          .then((url) => imageCache.set(a.path, url))
+          .catch((err) => imageCache.set(a.path, { error: String(err) }))
+          .finally(render);
+      }
+      if (typeof got === "string" && got !== "loading") {
+        return h("button", { class: "msg-image", title: `${a.path}\nOpen full size`, onClick: () => { state.lightbox = got; render(); } }, h("img", { src: got, alt: "attached image" }));
+      }
+      // Missing or unreadable says so, with where it was meant to be.
+      return h("span", { class: `msg-image broken${got === "loading" || got === undefined ? " loading" : ""}`, title: typeof got === "object" ? got.error : a.path, text: got === "loading" || got === undefined ? "…" : `image not found: ${a.path.split("/").pop()}` });
+    }),
+  );
+}
+
+/** An attached image at full size, over everything. */
+function renderLightbox(): HTMLElement | "" {
+  if (!state.lightbox) return "";
+  const close = () => { state.lightbox = null; render(); };
+  return h("div", { class: "modal-backdrop lightbox", onClick: close, title: "Close (Esc)" }, h("img", { src: state.lightbox, alt: "attached image" }));
 }
 
 /** Reviews waiting on a decision. Archived ones have been put away. */
@@ -1145,13 +1267,14 @@ function renderInlineNote(note: SessionEvent, stale = false): HTMLElement {
         ? h("span", { class: `who flag ${note.flag}`, text: `${flagGlyph(note.flag)} ${FLAG_WORD[note.flag] ?? ""}` })
         : h("span", { class: `who ${note.from === "agent" ? "agent" : "human"}`, text: note.from === "agent" ? "claude" : "you" }),
       prose(note.text ?? "", "note-text"),
+      renderAttachments(note),
     ),
     latest
       ? h(
           "div",
           { class: "note-body reply" },
           h("span", { class: `who ${latest.from}`, text: latest.from === "agent" ? "claude" : "you" }),
-          h("span", { class: "note-latest", text: proseText(latest.text ?? "") }),
+          h("span", { class: "note-latest", text: saysText(latest) }),
         )
       // Only a question is waiting on an answer. A flag is Claude's own
       // pointer, so saying it awaits Claude reads as a stuck thread when
@@ -1267,6 +1390,7 @@ function renderThreadMessages(root: SessionEvent, events: SessionEvent[]): HTMLE
           h("span", { class: "msg-time", text: ago(e.at_ms) }),
         ),
         prose(e.text ?? "", "msg-text"),
+        renderAttachments(e),
       ),
     ),
     events.length === 1 && !root.flag && root.from !== "agent" && !settledBy(root.seq) ? h("div", { class: "note-pending", text: "Claude has not replied yet." }) : "",
@@ -1303,7 +1427,7 @@ function resolveButton(root: SessionEvent, then: () => void): HTMLElement | "" {
   });
 }
 
-function replyComposer(key: string, root: SessionEvent, events: SessionEvent[], placeholder: string, onCancel: () => void): HTMLTextAreaElement {
+function replyComposer(key: string, root: SessionEvent, events: SessionEvent[], placeholder: string, onCancel: () => void): HTMLElement {
   return composer(key, placeholder, 3, () => {
     // Anchored to the same place as the root so the follow-up stays with
     // the code it is about, and chained to the last message so the
@@ -2471,7 +2595,7 @@ function renderQuestionsPanel(): HTMLElement | "" {
           )
         : "",
       isOpen && answeringNow() === seq && threadOf(seq).length === 1
-        ? composer(key, `Answer ${qName(q)}. Enter sends it and settles the question; Esc to cancel.`, 2, () => void answer(q, key), () => { answeringIn = null; render(); })
+        ? composer(key, `Answer ${qName(q)}. Enter sends it and settles the question; Esc to cancel.`, 2, () => void answer(q, key), () => { answeringIn = null; render(); }, false)
         : "",
     );
   };
@@ -2571,7 +2695,7 @@ function renderQuestionThread(q: Question): HTMLElement {
       "div",
       { class: "chat-foot" },
       q.state === "open" && !state.decided
-        ? composer(key, `Answer ${qName(q)}. Enter sends it and settles the question.`, 3, () => void answer(q, key), closeChatThread)
+        ? composer(key, `Answer ${qName(q)}. Enter sends it and settles the question.`, 3, () => void answer(q, key), closeChatThread, false)
         : replyComposer(key, root, events, "Reply. Enter to send, Esc for all threads.", closeChatThread),
       // To ask something back before deciding, without settling it.
       q.state === "open" && !state.decided
@@ -2616,7 +2740,7 @@ function renderChannel(): HTMLElement {
         "button",
         { class: `chat-card settled by-${by}${unread ? " unread" : ""}`, "data-thread": String(e.seq), title: "Open this thread", onClick: () => openChatThread(e.seq) },
         settledMark(by),
-        h("span", { class: "settled-text", text: proseText(e.text ?? "") }),
+        h("span", { class: "settled-text", text: saysText(e) }),
         unread ? h("span", { class: "unread-badge", text: `${unread} new` }) : h("span", { class: "settled-count", text: kind === "global" ? "" : anchorLabel(e) }),
       );
     }
@@ -2645,14 +2769,14 @@ function renderChannel(): HTMLElement {
           e.flag
             ? h("span", { class: `who flag ${e.flag}`, text: flagGlyph(e.flag) })
             : h("span", { class: `who ${e.from === "agent" ? "agent" : "human"}`, text: e.from === "agent" ? "claude" : "you" }),
-          h("span", { class: "chat-root-text", text: proseText(e.text ?? "") }),
+          h("span", { class: "chat-root-text", text: saysText(e) }),
         ),
         latest
           ? h(
               "div",
               { class: "thread-line latest" },
               h("span", { class: `who ${latest.from === "agent" ? "agent" : "human"}`, text: latest.from === "agent" ? "claude" : "you" }),
-              h("span", { class: "note-latest", text: proseText(latest.text ?? "") }),
+              h("span", { class: "note-latest", text: saysText(latest) }),
             )
           : "",
         h(
@@ -2743,7 +2867,7 @@ function renderEarlier(history: SessionEvent[]): HTMLElement {
       case "verdict":
         return `${e.verdict === "approved" ? "Approved" : "Rejected"}${e.reason ? `: ${proseText(e.reason)}` : ""}`;
       default:
-        return `${e.flag ? `${flagGlyph(e.flag)} ` : ""}${e.in_reply_to != null ? "↳ " : ""}${proseText(e.text ?? "")}`;
+        return `${e.flag ? `${flagGlyph(e.flag)} ` : ""}${e.in_reply_to != null ? "↳ " : ""}${saysText(e)}`;
     }
   };
   return h(
@@ -2775,7 +2899,7 @@ function renderPointers(pointers: SessionEvent[]): HTMLElement {
         "div",
         { class: "pointer-row" },
         h("button", { class: `anchor-chip line`, text: `${flagGlyph(p.flag ?? "context")} ${anchorLabel(p)}`, title: "Show in review", onClick: () => jumpToAnchor(p) }),
-        h("button", { class: "pointer-text", text: proseText(p.text ?? ""), title: "Open this thread", onClick: () => openChatThread(p.seq) }),
+        h("button", { class: "pointer-text", text: saysText(p), title: "Open this thread", onClick: () => openChatThread(p.seq) }),
       ),
     ),
   );
@@ -3180,6 +3304,7 @@ function render(): void {
     // them and must be reachable whatever is on screen.
     h("div", { class: "workspace" }, state.showInbox ? renderInbox() : "", h("div", { class: "workspace-main" }, body)),
     renderToasts(),
+    renderLightbox(),
   );
   scroll.restore(regions());
   drafts.restore(fields());
@@ -3287,7 +3412,7 @@ async function init(): Promise<void> {
       const threads = [...byThread].filter(([root]) => !looking.has(root));
       for (const [root, e] of threads.slice(0, 3)) {
         const r = state.events.find((x) => x.seq === root);
-        toast("Claude replied", proseText(e.text ?? "").slice(0, 240), { review, thread: root }, r ? threadAnchor(r) : null);
+        toast("Claude replied", saysText(e).slice(0, 240), { review, thread: root }, r ? threadAnchor(r) : null);
       }
       if (threads.length > 3) {
         toast(`Claude replied in ${threads.length - 3} more threads`, "Open the conversation to read them.", { review, thread: null });
@@ -3425,6 +3550,12 @@ document.addEventListener("click", onLinkEvent);
 document.addEventListener("auxclick", onLinkEvent);
 
 window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && state.lightbox) {
+    e.preventDefault();
+    state.lightbox = null;
+    render();
+    return;
+  }
   if (e.key === "Escape" && state.openThread != null) {
     e.preventDefault();
     closeThread();

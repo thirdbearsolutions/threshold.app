@@ -1902,6 +1902,24 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn a_note_carries_only_images_from_its_own_review_and_they_read_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let log = tmp.path().join("r.jsonl");
+        let other = tmp.path().join("other.jsonl");
+        let png = b"\x89PNG\r\n\x1a\nimage";
+        let mine = threshold_core::save_attachment(&log, png, "image/png").unwrap();
+        let theirs = threshold_core::save_attachment(&other, png, "image/png").unwrap();
+        let note = |text: &str, attachments: Vec<threshold_core::Attachment>| crate::NoteArgs { text: text.into(), file: None, line: None, line_content: None, chapter: None, in_reply_to: None, attachments };
+        assert!(crate::append_note(&log, None, note("see", vec![theirs.clone()])).is_err(), "another review's image");
+        assert!(crate::append_note(&log, None, note("", vec![])).is_err(), "nothing at all");
+        let events = crate::append_note(&log, None, note("", vec![mine.clone()])).unwrap();
+        assert_eq!(events[0].attachments, vec![mine.clone()], "an image alone is a message");
+        assert!(crate::attachment_data_url(&log, &mine.path).unwrap().starts_with("data:image/png;base64,"));
+        assert!(crate::attachment_data_url(&log, &theirs.path).is_err(), "only this review's own");
+        assert!(crate::attachment_data_url(&log, "/etc/passwd").is_err());
+    }
+
+    #[test]
     fn answering_a_question_writes_the_note_then_settles_it_by_that_note() {
         use threshold_core::{Author, Body};
         let tmp = tempfile::tempdir().unwrap();
