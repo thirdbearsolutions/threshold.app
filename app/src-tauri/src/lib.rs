@@ -1144,10 +1144,54 @@ fn post_note(
     line_content: Option<String>,
     chapter: Option<String>,
     in_reply_to: Option<u64>,
+    attachments: Option<Vec<threshold_core::Attachment>>,
 ) -> Result<Vec<Event>, String> {
     let path = session_path_for(&app).ok_or("this review has no session log to post into")?;
     let revision = app.state::<SessionState>().revision.lock().unwrap().clone();
-    append_note(&path, revision, NoteArgs { text, file, line, line_content, chapter, in_reply_to })
+    append_note(&path, revision, NoteArgs { text, file, line, line_content, chapter, in_reply_to, attachments: attachments.unwrap_or_default() })
+}
+
+/// Save an image the reviewer dropped or pasted into a composer, into
+/// the review's assets folder, ready to go with the note they send.
+#[tauri::command]
+fn save_attachment(app: AppHandle, data: String, media_type: String, review: Option<String>) -> Result<threshold_core::Attachment, String> {
+    use base64::Engine;
+    let path = session_path_for(&app).ok_or("this review has no session log")?;
+    // The image belongs to the review it was dropped into, which may no
+    // longer be the open one by the time it arrives.
+    if review.is_some_and(|r| r != path.display().to_string()) {
+        return Err("you switched reviews while that image was being saved; drop it in again".into());
+    }
+    let bytes = base64::engine::general_purpose::STANDARD.decode(data.as_bytes()).map_err(|_| "that image could not be read".to_string())?;
+    threshold_core::save_attachment(&path, &bytes, &media_type)
+}
+
+/// An attachment of this review, as a data: URL to show. Only a file in
+/// the review's own assets folder is read, whatever path a log names.
+#[tauri::command]
+fn attachment_image(app: AppHandle, path: String) -> Result<String, String> {
+    let log = session_path_for(&app).ok_or("this review has no session log")?;
+    attachment_data_url(&log, &path)
+}
+
+pub(crate) fn attachment_data_url(log: &Path, path: &str) -> Result<String, String> {
+    use base64::Engine;
+    if !threshold_core::is_attachment_of(log, path) {
+        return Err(format!("{path} is not in this review's attachments folder"));
+    }
+    let real = Path::new(path).canonicalize().map_err(|e| format!("reading {path}: {e}"))?;
+    if std::fs::metadata(&real).map_err(|e| format!("reading {path}: {e}"))?.len() > threshold_core::MAX_ATTACHMENT_BYTES as u64 {
+        return Err(format!("{path} is larger than an attachment can be"));
+    }
+    let mime = match real.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase().as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        _ => return Err(format!("{path} is not an image Threshold shows")),
+    };
+    let bytes = std::fs::read(&real).map_err(|e| format!("reading {path}: {e}"))?;
+    Ok(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
 }
 
 /// What a human note says and where it is anchored.
@@ -1164,20 +1208,28 @@ pub(crate) struct NoteArgs {
     pub chapter: Option<String>,
     #[serde(default)]
     pub in_reply_to: Option<u64>,
+    /// Images saved with `save_attachment`, each in this review's assets.
+    #[serde(default)]
+    pub attachments: Vec<threshold_core::Attachment>,
 }
 
 pub(crate) fn append_note(path: &Path, revision: Option<String>, note: NoteArgs) -> Result<Vec<Event>, String> {
-    let NoteArgs { text, file, line, line_content, chapter, in_reply_to } = note;
-    if text.trim().is_empty() {
+    let NoteArgs { text, file, line, line_content, chapter, in_reply_to, attachments } = note;
+    // A picture can say it all, but a note still needs something to show.
+    if text.trim().is_empty() && attachments.is_empty() {
         return Err("a note needs some text".into());
     }
-    threshold_core::append_event(
+    if let Some(a) = attachments.iter().find(|a| !threshold_core::is_attachment_of(path, &a.path)) {
+        return Err(format!("{} is not in this review's attachments folder", a.path));
+    }
+    threshold_core::append_attached(
         path,
         Author::Human,
         revision,
         // The reviewer never sets a flag: it marks what Claude wanted
         // looked at, and a human note is already the thing being looked at.
         Body::Note { text, file, line, line_content, chapter, in_reply_to, flag: None },
+        attachments,
     )
     .map_err(|e| format!("writing to the session log: {e}"))?;
     Ok(threshold_core::read_session(path))
@@ -1241,16 +1293,20 @@ pub(crate) fn append_resolved(path: &Path, revision: Option<String>, thread: u64
 /// The reviewer answering one of Claude's questions: their answer as a
 /// note in the question's thread, then the question settled by it.
 #[tauri::command]
-fn answer_question(app: AppHandle, question: u64, text: String, seen: u64) -> Result<Vec<Event>, String> {
+fn answer_question(app: AppHandle, question: u64, text: String, seen: u64, attachments: Option<Vec<threshold_core::Attachment>>) -> Result<Vec<Event>, String> {
     let path = session_path_for(&app).ok_or("this review has no session log")?;
     let revision = app.state::<SessionState>().revision.lock().unwrap().clone();
-    append_answer(&path, revision, question, text, seen)
+    append_answer_with(&path, revision, question, text, seen, attachments.unwrap_or_default())
+}
+
+pub(crate) fn append_answer(path: &Path, revision: Option<String>, question: u64, text: String, seen: u64) -> Result<Vec<Event>, String> {
+    append_answer_with(path, revision, question, text, seen, Vec::new())
 }
 
 /// `seen` is the last message of the question's thread the reviewer had
 /// on screen. As with resolving a thread, an answer is refused when
 /// Claude has said more since: it may have changed the question.
-pub(crate) fn append_answer(path: &Path, revision: Option<String>, question: u64, text: String, seen: u64) -> Result<Vec<Event>, String> {
+pub(crate) fn append_answer_with(path: &Path, revision: Option<String>, question: u64, text: String, seen: u64, attachments: Vec<threshold_core::Attachment>) -> Result<Vec<Event>, String> {
     let events = threshold_core::read_session(path);
     let Some(q) = threshold_core::questions(&events).into_iter().find(|q| q.seq == question) else {
         return Err("there is no such question in this review".into());
@@ -1266,14 +1322,18 @@ pub(crate) fn append_answer(path: &Path, revision: Option<String>, question: u64
     if threshold_core::thread(&events, question).iter().any(|e| e.seq > seen) {
         return Err("More was said under this question while you were answering. Read it, then answer.".into());
     }
-    if text.trim().is_empty() {
+    if text.trim().is_empty() && attachments.is_empty() {
         return Err("an answer needs some text".into());
     }
-    let note = threshold_core::append_event(
+    if let Some(a) = attachments.iter().find(|a| !threshold_core::is_attachment_of(path, &a.path)) {
+        return Err(format!("{} is not in this review's attachments folder", a.path));
+    }
+    let note = threshold_core::append_attached(
         path,
         Author::Human,
         revision.clone(),
         Body::Note { text, file: None, line: None, line_content: None, chapter: None, in_reply_to: Some(question), flag: None },
+        attachments,
     )
     .map_err(|e| format!("writing to the session log: {e}"))?;
     threshold_core::append_event(path, Author::Human, revision, Body::Settled { question, resolved_by: Some(note.seq), withdrawn: false })
@@ -1837,6 +1897,8 @@ pub fn run() {
             active_review,
             post_note,
             resolve_thread,
+            save_attachment,
+            attachment_image,
             answer_question,
             line_anchors,
             file_text,
@@ -1860,6 +1922,30 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_note_carries_only_images_from_its_own_review_and_they_read_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let log = tmp.path().join("r.jsonl");
+        let other = tmp.path().join("other.jsonl");
+        let png = b"\x89PNG\r\n\x1a\nimage";
+        let mine = threshold_core::save_attachment(&log, png, "image/png").unwrap();
+        let theirs = threshold_core::save_attachment(&other, png, "image/png").unwrap();
+        let note = |text: &str, attachments: Vec<threshold_core::Attachment>| crate::NoteArgs { text: text.into(), file: None, line: None, line_content: None, chapter: None, in_reply_to: None, attachments };
+        assert!(crate::append_note(&log, None, note("see", vec![theirs.clone()])).is_err(), "another review's image");
+        assert!(crate::append_note(&log, None, note("", vec![])).is_err(), "nothing at all");
+        let events = crate::append_note(&log, None, note("", vec![mine.clone()])).unwrap();
+        assert_eq!(events[0].attachments, vec![mine.clone()], "an image alone is a message");
+        assert!(crate::attachment_data_url(&log, &mine.path).unwrap().starts_with("data:image/png;base64,"));
+        assert!(crate::attachment_data_url(&log, &theirs.path).is_err(), "only this review's own");
+        assert!(crate::attachment_data_url(&log, "/etc/passwd").is_err());
+
+        // An answer to a question can carry one too.
+        threshold_core::append_event(&log, threshold_core::Author::Agent, None, threshold_core::Body::Question { title: "Which?".into(), text: None, options: vec![], recommendation: None, thread: None }).unwrap();
+        assert!(crate::append_answer_with(&log, None, 2, "".into(), 2, vec![theirs]).is_err());
+        let events = crate::append_answer_with(&log, None, 2, "this".into(), 2, vec![mine.clone()]).unwrap();
+        assert_eq!(events[2].attachments, vec![mine]);
+    }
+
     #[test]
     fn answering_a_question_writes_the_note_then_settles_it_by_that_note() {
         use threshold_core::{Author, Body};

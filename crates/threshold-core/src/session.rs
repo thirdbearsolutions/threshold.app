@@ -297,6 +297,90 @@ pub struct Event {
     pub revision: Option<String>,
     #[serde(flatten)]
     pub body: Body,
+    /// Images that go with a note or reply, by absolute path. Each lives
+    /// in the review's own assets folder (see [`assets_dir`]), so the line
+    /// stays one short line and the agent can open the file directly.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<Attachment>,
+}
+
+/// An image that goes with a message.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Attachment {
+    /// Absolute path, inside the review's assets folder.
+    pub path: String,
+    /// `image/png`, `image/jpeg`, `image/gif` or `image/webp`.
+    pub media_type: String,
+}
+
+/// The image types a message can carry, with the extension each is
+/// saved under and the bytes its files start with.
+const IMAGE_TYPES: [(&str, &str, &[u8]); 4] = [
+    ("image/png", "png", b"\x89PNG\r\n\x1a\n"),
+    ("image/jpeg", "jpg", b"\xff\xd8\xff"),
+    ("image/gif", "gif", b"GIF8"),
+    ("image/webp", "webp", b"RIFF"),
+];
+
+/// The largest image a message can carry.
+pub const MAX_ATTACHMENT_BYTES: usize = 20 * 1024 * 1024;
+
+/// The folder a review's attachments live in: beside its log, named
+/// after it, `<log>.assets`. Not a `.jsonl`, so the inbox never lists it.
+pub fn assets_dir(log: &Path) -> std::path::PathBuf {
+    let name = log.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    log.with_file_name(format!("{name}.assets"))
+}
+
+/// Save an image into the review's assets folder, named by its SHA-256 so
+/// the same picture twice is one file, and return where it went.
+///
+/// Refused unless it is one of the four image types and its bytes start
+/// the way that type's files do: a file named `.png` is not trusted to be
+/// one.
+pub fn save_attachment(log: &Path, bytes: &[u8], media_type: &str) -> Result<Attachment, String> {
+    use sha2::{Digest, Sha256};
+    let Some((_, ext, magic)) = IMAGE_TYPES.iter().find(|(t, _, _)| *t == media_type) else {
+        return Err(format!("only PNG, JPEG, GIF and WebP images can be attached, not {media_type}"));
+    };
+    if bytes.len() > MAX_ATTACHMENT_BYTES {
+        return Err(format!("that image is over {} MB, the most an attachment can be", MAX_ATTACHMENT_BYTES / (1024 * 1024)));
+    }
+    if !bytes.starts_with(magic) || (media_type == "image/webp" && bytes.get(8..12) != Some(b"WEBP")) {
+        return Err(format!("that file is not a {} image", ext.to_uppercase().replace("JPG", "JPEG")));
+    }
+    let dir = assets_dir(log);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("making {}: {e}", dir.display()))?;
+    let hash: String = Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
+    let file = dir.join(format!("{hash}.{ext}"));
+    if !file.exists() {
+        // Written beside, then renamed, so a reader never sees half a file.
+        // Named for this save alone, so two saves of one picture at once
+        // don't trip over each other's half-written file.
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
+        let tmp = dir.join(format!(".{hash}.{}.{nanos}.part", std::process::id()));
+        if let Err(e) = std::fs::write(&tmp, bytes).and_then(|_| std::fs::rename(&tmp, &file)) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!("saving the image: {e}"));
+        }
+    }
+    let path = file.canonicalize().map_err(|e| format!("saving the image: {e}"))?;
+    Ok(Attachment { path: path.to_string_lossy().into_owned(), media_type: media_type.into() })
+}
+
+/// Whether `path` is a file in the review's assets folder, after
+/// symlinks: the only place Threshold will show an attachment from, so a
+/// log can't point it at any other file on the machine.
+pub fn is_attachment_of(log: &Path, path: &str) -> bool {
+    let assets = assets_dir(log);
+    // The folder itself must be a folder, not a link to somewhere else.
+    if std::fs::symlink_metadata(&assets).map_or(true, |m| !m.is_dir()) {
+        return false;
+    }
+    let (Ok(dir), Ok(file)) = (assets.canonicalize(), Path::new(path).canonicalize()) else { return false };
+    // A hidden file is a save still being written.
+    let hidden = file.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'));
+    file.parent() == Some(dir.as_path()) && file.is_file() && !hidden
 }
 
 impl Event {
@@ -876,12 +960,18 @@ pub fn current_verdict(events: &[Event]) -> Option<&Event> {
 /// rather than corrupting each other's — which is what makes a
 /// lock-free-two-writer design safe here at all.
 pub fn append(path: &Path, from: Author, revision: Option<String>, body: Body) -> std::io::Result<Event> {
+    append_attached(path, from, revision, body, Vec::new())
+}
+
+/// [`append`], with images attached to the message.
+pub fn append_attached(path: &Path, from: Author, revision: Option<String>, body: Body, attachments: Vec<Attachment>) -> std::io::Result<Event> {
     let event = Event {
         seq: last_seq(path) + 1,
         at_ms: crate::log::now_ms(),
         from,
         revision,
         body,
+        attachments,
     };
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
@@ -1399,7 +1489,7 @@ mod tests {
 
     #[test]
     fn a_thread_is_settled_by_whoever_resolved_it_until_someone_says_more() {
-        let ev = |seq: u64, from: Author, body: Body| Event { seq, at_ms: seq, from, revision: None, body };
+        let ev = |seq: u64, from: Author, body: Body| Event { seq, at_ms: seq, from, revision: None, body, attachments: vec![] };
         let note = |in_reply_to: Option<u64>, flag: Option<Flag>| Body::Note {
             text: "t".into(), file: None, line: None, line_content: None, chapter: None, in_reply_to, flag,
         };
@@ -1462,7 +1552,7 @@ mod tests {
 
     #[test]
     fn a_thread_the_reviewer_settled_is_not_reported_as_skipped() {
-        let ev = |seq: u64, from: Author, body: Body| Event { seq, at_ms: seq, from, revision: None, body };
+        let ev = |seq: u64, from: Author, body: Body| Event { seq, at_ms: seq, from, revision: None, body, attachments: vec![] };
         let note = || Body::Note { text: "t".into(), file: None, line: None, line_content: None, chapter: None, in_reply_to: None, flag: None };
         let revised = || Body::Revised { to: "main...HEAD".into(), note: None, restart: false };
         let mut events = vec![ev(1, Author::Human, note()), ev(2, Author::Agent, revised())];
@@ -1477,7 +1567,7 @@ mod tests {
 
     #[test]
     fn a_note_the_agent_wrote_past_is_skipped_until_it_is_answered() {
-        let ev = |seq: u64, from: Author, body: Body| Event { seq, at_ms: seq, from, revision: None, body };
+        let ev = |seq: u64, from: Author, body: Body| Event { seq, at_ms: seq, from, revision: None, body, attachments: vec![] };
         let note = |text: &str, in_reply_to: Option<u64>| Body::Note {
             text: text.into(), file: None, line: None, line_content: None, chapter: None, in_reply_to, flag: None,
         };
@@ -1523,6 +1613,7 @@ mod tests {
                 in_reply_to: None,
                 flag: Some(Flag::Attention),
             },
+            attachments: vec![],
         };
         let mut events = vec![flag(3, 40, "look here"), flag(14, 44, "look here"), flag(23, 47, "look here"), flag(24, 47, "and this")];
         assert_eq!(flagged(&events).iter().map(|e| e.seq).collect::<Vec<_>>(), vec![23, 24]);
@@ -1536,12 +1627,13 @@ mod tests {
             from: Author::Human,
             revision: None,
             body: Body::Note { text: "why?".into(), file: None, line: None, line_content: None, chapter: None, in_reply_to: Some(3), flag: None },
+            attachments: vec![],
         });
         assert_eq!(flagged(&events).iter().map(|e| e.seq).collect::<Vec<_>>(), vec![3, 24]);
 
         // After a revision the newest copy stays beside it: the old one may
         // no longer be on the code on screen.
-        events.push(Event { seq: 26, at_ms: 26, from: Author::Agent, revision: None, body: Body::Revised { to: "main...HEAD".into(), note: None, restart: false } });
+        events.push(Event { seq: 26, at_ms: 26, from: Author::Agent, revision: None, body: Body::Revised { to: "main...HEAD".into(), note: None, restart: false }, attachments: vec![] });
         events.push(flag(27, 49, "look here"));
         assert_eq!(flagged(&events).iter().map(|e| e.seq).collect::<Vec<_>>(), vec![3, 24, 27]);
     }
@@ -1604,6 +1696,48 @@ mod tests {
         // A plain revision says nothing about restarting.
         append(&p, Author::Agent, None, Body::Revised { to: "main...HEAD".into(), note: None, restart: false }).unwrap();
         assert!(!std::fs::read_to_string(&p).unwrap().lines().nth(2).unwrap().contains("restart"));
+    }
+
+    #[test]
+    fn an_image_is_saved_by_its_hash_in_the_review_s_assets_and_only_there_counts() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("2026-01-01-r.jsonl");
+        let png = b"\x89PNG\r\n\x1a\nrest of it";
+        let a = save_attachment(&log, png, "image/png").unwrap();
+        assert!(a.path.ends_with(".png"));
+        assert_eq!(Path::new(&a.path).parent().unwrap(), assets_dir(&log).canonicalize().unwrap());
+        assert_eq!(save_attachment(&log, png, "image/png").unwrap(), a, "the same picture is one file");
+        assert!(is_attachment_of(&log, &a.path));
+
+        assert!(save_attachment(&log, b"<svg/>", "image/svg+xml").is_err(), "not one of the four");
+        assert!(save_attachment(&log, b"not a png", "image/png").is_err(), "bytes that don't match the type");
+        assert!(save_attachment(&log, b"RIFF0000WAVE", "image/webp").is_err(), "RIFF, but not WebP");
+        assert!(save_attachment(&log, b"RIFF0000WEBPVP8 ", "image/webp").is_ok());
+
+        // Anywhere else on the machine is not an attachment of this review.
+        let elsewhere = dir.path().join("secret.png");
+        std::fs::write(&elsewhere, png).unwrap();
+        assert!(!is_attachment_of(&log, elsewhere.to_str().unwrap()));
+        let sneaky = format!("{}/../secret.png", assets_dir(&log).display());
+        assert!(!is_attachment_of(&log, &sneaky));
+        assert!(!is_attachment_of(&dir.path().join("other.jsonl"), &a.path), "nor another review's");
+        std::fs::write(assets_dir(&log).join(".x.png.part"), png).unwrap();
+        assert!(!is_attachment_of(&log, &assets_dir(&log).join(".x.png.part").to_string_lossy()), "nor a save still being written");
+        // An assets folder that is a link elsewhere lends nothing.
+        let away = dir.path().join("away");
+        std::fs::create_dir(&away).unwrap();
+        std::fs::write(away.join("p.png"), png).unwrap();
+        let linked = dir.path().join("l.jsonl");
+        std::os::unix::fs::symlink(&away, assets_dir(&linked)).unwrap();
+        assert!(!is_attachment_of(&linked, &assets_dir(&linked).join("p.png").to_string_lossy()));
+        assert_eq!(save_attachment(&log, b"GIF89a", "image/png").unwrap_err(), "that file is not a PNG image");
+
+        // It rides on the event, and a log without it reads as before.
+        let e = append_attached(&log, Author::Human, None, Body::Note { text: "see".into(), file: None, line: None, line_content: None, chapter: None, in_reply_to: None, flag: None }, vec![a.clone()]).unwrap();
+        assert_eq!(read(&log)[0].attachments, vec![a]);
+        assert_eq!(e.seq, 1);
+        append(&log, Author::Agent, None, Body::Reply { text: "ok".into(), in_reply_to: Some(1) }).unwrap();
+        assert!(!std::fs::read_to_string(&log).unwrap().lines().nth(1).unwrap().contains("attachments"));
     }
 
     fn line(json: &str) -> Event {

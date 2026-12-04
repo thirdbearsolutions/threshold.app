@@ -152,6 +152,7 @@ pub(crate) fn create(root: &Path, inbox: &Path, stamp: &str) -> Result<PathBuf, 
         for e in entries.flatten() {
             if is_sample(&e.path()) {
                 let _ = std::fs::remove_file(e.path());
+                let _ = std::fs::remove_dir_all(threshold_core::assets_dir(&e.path()));
             }
         }
     }

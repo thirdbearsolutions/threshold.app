@@ -107,6 +107,13 @@ diff:
   answered elsewhere by pointing at that note, or withdraws it. A thread
   shows the questions raised in it, and the count of open ones sits
   above Approve. Like threads, they inform and never block.
+- **Images in the conversation.** Drop or paste a screenshot (PNG,
+  JPEG, GIF or WebP) into any comment box and it goes with the message:
+  saved beside the review's log in `<log>.assets/`, named by its hash,
+  with its path on the note so the agent can open it. Images show as
+  thumbnails under the message and full size on a click. The agent can
+  attach one the same way. Threshold shows only files in that folder,
+  whatever path a log names.
 - **Markdown in the conversation.** The brief, chapter summaries, notes,
   flags and replies are rendered as Markdown, whoever wrote them: lists,
   code blocks, tables, links. Raw HTML is shown as text. A clipped

@@ -2,7 +2,7 @@
 // browser (npm run dev:preview), against preview/fixture.ts. For design work:
 // nothing is written anywhere, and every command answers from the fixture.
 
-import { chapters, DOC, DOC_PATH, events, files, REPO, REVIEW, reviews, splitParam } from "./fixture";
+import { chapters, DOC, DOC_PATH, events, files, PREVIEW_IMAGES, REPO, REVIEW, reviews, splitParam } from "./fixture";
 import { restartedAt, splitAtRestart } from "../src/threads";
 
 const path = (f: { new_path: string | null; old_path: string | null }) => f.new_path ?? f.old_path ?? "";
@@ -17,6 +17,8 @@ const summary = {
 // Only what is in view since a re-send counts (?resent), as in the app.
 const notes = splitAtRestart(events).view.filter((e) => e.kind === "note" && e.file);
 const resent = restartedAt(events) > 0;
+// Attached images, by path, as data: URLs.
+export const images = new Map<string, string>(Object.entries(PREVIEW_IMAGES));
 // ?empty answers as a fresh install would: no reviews, nothing open,
 // nowhere saved. Add ?theme=first to see the picker over it.
 const empty = new URLSearchParams(location.search).has("empty");
@@ -63,8 +65,22 @@ const handlers: Record<string, (a: any) => unknown> = {
   list_decisions: () => [],
   // Writes land in the fixture's own list, for as long as the page is open.
   post_note: (a) => {
-    events.push({ seq: events.length + 1, at_ms: Date.now(), from: "human", revision: "main...HEAD", kind: "note", text: a.text, file: a.file ?? null, line: a.line ?? null, line_content: a.lineContent ?? null, chapter: a.chapter ?? null, in_reply_to: a.inReplyTo ?? null });
+    if (!String(a.text ?? "").trim() && !a.attachments?.length) throw "a note needs some text";
+    for (const x of a.attachments ?? []) if (!images.has(x.path)) throw `${x.path} is not in this review's attachments folder`;
+    events.push({ seq: events.length + 1, at_ms: Date.now(), from: "human", revision: "main...HEAD", kind: "note", text: a.text, file: a.file ?? null, line: a.line ?? null, line_content: a.lineContent ?? null, chapter: a.chapter ?? null, in_reply_to: a.inReplyTo ?? null, ...(a.attachments?.length ? { attachments: a.attachments } : {}) });
     return events;
+  },
+  // Attachments live in memory, by a made-up path like the real one.
+  save_attachment: (a) => {
+    if (!["image/png", "image/jpeg", "image/gif", "image/webp"].includes(a.mediaType)) throw `only PNG, JPEG, GIF and WebP images can be attached, not ${a.mediaType}`;
+    const path = `/Users/you/.threshold/reviews/${REVIEW.replace(/\.jsonl$/, "")}.assets/${images.size + 1}.${a.mediaType.split("/")[1]}`;
+    images.set(path, `data:${a.mediaType};base64,${a.data}`);
+    return { path, media_type: a.mediaType };
+  },
+  attachment_image: (a) => {
+    const url = images.get(a.path);
+    if (!url) throw `${a.path} is not in this review's attachments folder`;
+    return url;
   },
   resolve_thread: (a) => {
     if (typeof a.seen !== "number") throw "resolve_thread needs the last message seen";
@@ -73,10 +89,10 @@ const handlers: Record<string, (a: any) => unknown> = {
   },
   answer_question: (a) => {
     if (!events.some((e) => e.seq === a.question && e.kind === "question")) throw "there is no such question in this review";
-    if (!String(a.text ?? "").trim()) throw "an answer needs some text";
+    if (!String(a.text ?? "").trim() && !a.attachments?.length) throw "an answer needs some text";
     if (typeof a.seen !== "number") throw "answer_question needs the last message seen";
     const note = events.length + 1;
-    events.push({ seq: note, at_ms: Date.now(), from: "human", revision: "main...HEAD", kind: "note", text: a.text, in_reply_to: a.question });
+    events.push({ seq: note, at_ms: Date.now(), from: "human", revision: "main...HEAD", kind: "note", text: a.text, in_reply_to: a.question, ...(a.attachments?.length ? { attachments: a.attachments } : {}) });
     events.push({ seq: note + 1, at_ms: Date.now(), from: "human", revision: "main...HEAD", kind: "settled", question: a.question, resolved_by: note });
     return events;
   },

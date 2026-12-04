@@ -6,8 +6,9 @@ What changed in Threshold, newest first, for anyone deciding whether to update.
 
 ### Added
 
-- When your agent needs a decision from you, it can now ask it as a numbered question (Q1, Q2…) instead of burying it in a reply. Open questions are listed above the conversation, each linked to the thread it came from, with the options, a recommendation and a box to answer it. Answered ones fold away.
-- You can now search a whole review with ⌘S: every line of the diff, the conversation, or both. Hits are listed by file and thread, Enter steps to the next one, and "Whole token" finds `product_ids` without also matching `visible_product_ids`.
+- When your agent needs a decision from you, it now asks it as a numbered question (Q1, Q2…) instead of burying it in a reply. Open questions are listed above the conversation, each with its options, the agent's recommendation, a link to the thread it came from, and a box whose answer goes straight to the agent.
+- You can now drop or paste a screenshot (PNG, JPEG, GIF or WebP) into any comment box. It goes with your message, and your agent is told to look at it before answering. Images, yours and the agent's, show as thumbnails in the conversation and open full size on a click.
+- You can now search a whole review with ⌘S (Edit ▸ Find in Review): the changed code, the conversation, or both. Hits are listed by file and thread; Enter and Shift+Enter step through them. "Whole token" finds `product_ids` without also matching `visible_product_ids`.
 
 ## 2026-12-03
 

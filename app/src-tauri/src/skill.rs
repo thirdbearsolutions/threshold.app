@@ -361,6 +361,31 @@ mod tests {
         }
 
         #[test]
+        fn attachments_the_log_reader_would_drop_are_refused() {
+            let tmp = tempfile::tempdir().unwrap();
+            let log = tmp.path().join("r.jsonl");
+            let l = log.to_str().unwrap();
+            for bad in [
+                r#"{"kind":"reply","text":"x","attachments":"/a.png"}"#,
+                r#"{"kind":"reply","text":"x","attachments":[{"path":"/a.png"}]}"#,
+                r#"{"kind":"reply","text":"x","attachments":[{"path":"rel.png","media_type":"image/png"}]}"#,
+                r#"{"kind":"reply","text":"x","attachments":[{"path":"/etc/passwd","media_type":"image/png"}]}"#,
+                r#"{"kind":"reply","text":"x","attachments":[{"path":"/r.assets/../../x.png","media_type":"image/png"}]}"#,
+                r#"{"kind":"reply","text":"x","attachments":[{"path":"/r.assets/a.svg","media_type":"image/svg+xml"}]}"#,
+            ] {
+                assert_eq!(run(&["append", l, bad]).status.code(), Some(2), "{bad}");
+            }
+            let own = format!("{}/r.assets/a.png", tmp.path().canonicalize().unwrap().display());
+            let elsewhere = format!("{}/other.assets/a.png", tmp.path().canonicalize().unwrap().display());
+            let reply = |p: &str| format!(r#"{{"kind":"reply","text":"x","attachments":[{{"path":"{p}","media_type":"image/png"}}]}}"#);
+            assert_eq!(run(&["append", l, &reply(&elsewhere)]).status.code(), Some(2), "another log's folder");
+            let canon = tmp.path().canonicalize().unwrap().join("r.jsonl");
+            assert!(run(&["append", canon.to_str().unwrap(), &reply(&own)]).status.success());
+            let got = threshold_core::read_session(&log);
+            assert_eq!(got[0].attachments[0].path, own, "and it reads back with its image");
+        }
+
+        #[test]
         fn writing_never_moves_the_cursor_so_wait_still_finds_an_earlier_note() {
             let tmp = tempfile::tempdir().unwrap();
             let log = tmp.path().join("r.jsonl");
