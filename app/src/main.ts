@@ -1584,7 +1584,7 @@ function renderChapter(ch: Chapter, index: number): HTMLElement {
       h(
         "div",
         {},
-        h("div", { class: "chapter-title", text: ch.title }),
+        findOn("discussion") ? h("div", { class: "chapter-title" }, ...marked(ch.title)) : h("div", { class: "chapter-title", text: ch.title }),
         ch.summary ? prose(ch.summary, "chapter-summary") : "",
       ),
     ),
@@ -2097,7 +2097,7 @@ function renderBrief(): HTMLElement | string {
   return h(
     "div",
     { class: "brief" },
-    h("div", { class: "brief-title", text: brief.title ?? "" }),
+    findOn("discussion") ? h("div", { class: "brief-title" }, ...marked(brief.title ?? "")) : h("div", { class: "brief-title", text: brief.title ?? "" }),
     prose(brief.summary ?? "", "brief-summary"),
     ...(brief.implications ?? []).map((im) => prose(im, "brief-implication", true)),
   );
@@ -2356,14 +2356,14 @@ function openFirstOpenThread(): void {
 /** What a hit leads to: a line of the diff, a thread, a chapter of the
  *  narrative, or the brief. */
 type FindTarget =
-  | { kind: "line"; file: string; line: number; n: number | null; content: string; removed: boolean }
+  | { kind: "line"; file: string; hunk: number; line: number; n: number | null; content: string; removed: boolean }
   | { kind: "thread"; root: number }
   | { kind: "chapter"; index: number }
   | { kind: "brief" };
 
 /** The find bar. Its text is a draft ("find"), so it survives renders
  *  with its cursor, like every other field. */
-const find = { open: false, scope: "both" as "code" | "discussion" | "both", token: false, current: -1, list: true };
+const find = { open: false, scope: "both" as "code" | "discussion" | "both", token: false, current: -1, list: true, shownAsDiff: new Set<string>() };
 
 function findQuery(): string {
   return find.open ? drafts.get("find") : "";
@@ -2398,13 +2398,25 @@ function markIn(el: HTMLElement): void {
 function searchables(): Searchable<FindTarget>[] {
   const out: Searchable<FindTarget>[] = [];
   if (find.scope !== "discussion") {
-    for (const f of state.files) {
+    // In the order the reader meets them: the narrative's, when that is
+    // what is on screen, then anything it leaves out; else file order.
+    const order: [DiffFile, number][] = [];
+    const seen = new Set<string>();
+    const take = (f: DiffFile, i: number) => {
+      const k = `${fileKey(f)}#${i}`;
+      if (!seen.has(k)) { seen.add(k); order.push([f, i]); }
+    };
+    if (state.view2 === "narrative" && state.bundle) {
+      for (const refs of [...state.bundle.chapters.map((c) => c.hunks), state.bundle.coverage.unbundled]) {
+        for (const run of runsOf(refs, state.files)) for (const e of run.hunks) take(run.file, e.index);
+      }
+    }
+    for (const f of state.files) f.hunks.forEach((_, i) => take(f, i));
+    for (const [f, i] of order) {
       const path = fileKey(f);
       if (!path || f.binary) continue;
-      for (const hunk of f.hunks) {
-        for (const r of hunkRows(hunk).rows) {
-          out.push({ text: r.content, group: path, target: { kind: "line", file: path, line: r.n ?? r.at, n: r.n, content: r.content, removed: r.kind === "removed" } });
-        }
+      for (const r of hunkRows(f.hunks[i]).rows) {
+        out.push({ text: r.content, group: path, target: { kind: "line", file: path, hunk: i, line: r.n ?? r.at, n: r.n, content: r.content, removed: r.kind === "removed" } });
       }
     }
   }
@@ -2422,7 +2434,8 @@ function searchables(): Searchable<FindTarget>[] {
       if ((e.kind !== "note" && e.kind !== "reply") || !e.text) continue;
       const root = state.events.find((x) => x.seq === rootOf(e)) ?? e;
       const where = anchorKind(root) === "global" ? "the whole change" : anchorLabel(root);
-      out.push({ text: proseText(e.text), group: `Thread · ${where} · ${proseText(root.text ?? "").slice(0, 40)}`, target: { kind: "thread", root: root.seq } });
+      const opening = proseText(root.text ?? "");
+      out.push({ text: proseText(e.text), group: `Thread · ${where} · ${opening.length > 40 ? `${opening.slice(0, 40).replace(/\s+\S*$/, "")}…` : opening}`, target: { kind: "thread", root: root.seq } });
     }
   }
   return out;
@@ -2449,6 +2462,8 @@ function isCurrentLine(path: string, kind: "added" | "removed" | "context", cont
 
 function openFind(): void {
   if (!state.repoPath) return;
+  // It searches the review, so the review is what should be in view.
+  if (state.activeReview) state.showInbox = false;
   find.open = true;
   find.list = true;
   drafts.focus("find");
@@ -2460,7 +2475,25 @@ function openFind(): void {
 function closeFind(): void {
   find.open = false;
   find.current = -1;
+  // A rendered Markdown file the search switched to its source goes back.
+  for (const f of find.shownAsDiff) setMdMode(f, "rendered", false);
+  find.shownAsDiff.clear();
   render();
+}
+
+/** The page of the narrative that shows a line hit: the chapter whose
+ *  part of the hunk holds that very row, or "Not in any chapter" (the
+ *  page after the last chapter). -1 if no page does. */
+function pageShowing(t: Extract<FindTarget, { kind: "line" }>): number {
+  const b = state.bundle;
+  if (!b) return -1;
+  const pages = [...b.chapters.map((c) => c.hunks), b.coverage.unbundled];
+  return pages.findIndex((refs) =>
+    runsOf(refs, state.files).some((run) =>
+      fileKey(run.file) === t.file &&
+      run.hunks.some((e) => e.index === t.hunk && hunkRows(run.file.hunks[e.index], e.slice).rows.some((r) => r.content === t.content && (t.removed ? r.kind === "removed" && r.at === t.line : r.kind !== "removed" && r.n === t.n))),
+    ),
+  );
 }
 
 /** Go to the hit at `index`: its line, its thread, its chapter. */
@@ -2475,15 +2508,36 @@ function goToHit(index: number): void {
   // The box keeps the keyboard, so Enter goes on to the next one.
   drafts.focus("find");
   if (t.kind === "line") {
+    const before = nav.back.length;
+    // A line is a source line, which only the diff shows.
+    if (mdMode(t.file) === "rendered") {
+      setMdMode(t.file, "diff", false);
+      find.shownAsDiff.add(t.file);
+    }
+    const page = state.view2 === "narrative" ? pageShowing(t) : -1;
+    if (page >= 0) jumpToChapter(page);
+    else {
+      const f = state.files.findIndex((x) => fileKey(x) === t.file);
+      if (f >= 0) selectFile(f);
+    }
+    if (nav.back.length === before) pushNav();
     render();
-    goToLine(t.file, t.line);
+    // The hit's own row, removed lines included, else the line it is at.
+    const el = document.querySelector<HTMLElement>(".diff-line.find-current") ?? document.querySelector<HTMLElement>(`[data-line="${CSS.escape(`${t.file}#${t.line}`)}"]`);
+    if (el) {
+      el.scrollIntoView({ block: "center" });
+      const pane = el.closest<HTMLElement>("[data-scroll]");
+      if (pane) scroll.record(pane);
+      el.classList.add("just-jumped");
+      setTimeout(() => el.classList.remove("just-jumped"), 1600);
+    }
   } else if (t.kind === "thread") {
     openChatThread(t.root);
     drafts.focus("find");
     render();
   } else if (t.kind === "chapter") {
-    if (state.view2 !== "narrative") setView("narrative");
     jumpToChapter(t.index);
+    render();
   } else {
     state.chatThread = null;
     render();
