@@ -126,7 +126,9 @@ elif v["kind"] == "bundle" and (len(re.findall(r"\"lines\"\s*:", sys.argv[1])) !
         settled)
           why="a settled event needs \"question\": the seq of the question, as a whole number, and either \"resolved_by\": the seq of the note that answered it, or \"withdrawn\": true"
           if has "$1" "\"question\"$int" && { has "$1" "\"resolved_by\"$int" || has "$1" '"withdrawn"[[:space:]]*:[[:space:]]*true'; } \
-            && ! { has "$1" '"resolved_by"[[:space:]]*:[[:space:]]*[0-9]' && has "$1" '"withdrawn"[[:space:]]*:[[:space:]]*true'; }; then why=""; fi ;;
+            && ! { has "$1" '"resolved_by"[[:space:]]*:[[:space:]]*[0-9]' && has "$1" '"withdrawn"[[:space:]]*:[[:space:]]*true'; } \
+            && { ! has "$1" '"resolved_by"' || has "$1" "\"resolved_by\"$int" || has "$1" '"resolved_by"[[:space:]]*:[[:space:]]*null'; } \
+            && { ! has "$1" '"withdrawn"' || has "$1" '"withdrawn"[[:space:]]*:[[:space:]]*(true|false)[[:space:]]*[,}]'; }; then why=""; fi ;;
       esac ;;
     esac
     [ -n "$why" ] || [ "$kind" = question ] || [ "$kind" = settled ] || case "$1" in

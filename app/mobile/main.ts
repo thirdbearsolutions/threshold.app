@@ -1018,7 +1018,7 @@ async function replyTo(t: ThreadCard, box: HTMLTextAreaElement): Promise<void> {
   sending.add(key);
   render();
   try {
-    if (t.question) await api.answer(t.review, t.root, text);
+    if (t.question) await api.answer(t.review, t.root, text, lastOf(t)?.seq ?? t.root);
     else await api.note(t.review, text, { in_reply_to: t.root });
     forgetDraft(threadDraftKey(t));
     await loadThreads();

@@ -329,6 +329,8 @@ mod tests {
                     r#"{"kind":"settled","resolved_by":2}"#,
                     r#"{"kind":"settled","question":"1","withdrawn":true}"#,
                     r#"{"kind":"settled","question":1,"withdrawn":true,"resolved_by":2}"#,
+                    r#"{"kind":"settled","question":1,"withdrawn":true,"resolved_by":"2"}"#,
+                    r#"{"kind":"settled","question":1,"resolved_by":2,"withdrawn":"yes"}"#,
                 ];
                 // What only a JSON checker can tell.
                 if *checker != "shell" {

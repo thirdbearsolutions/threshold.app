@@ -335,12 +335,14 @@ async fn resolve(_: Bound, State(ctx): State<Ctx>, UrlPath(name): UrlPath<String
 struct AnswerRequest {
     question: u64,
     text: String,
+    /// The last message under the question the phone had on screen.
+    seen: u64,
 }
 
 /// The reviewer answering one of Claude's questions, which settles it.
 async fn answer(_: Bound, State(ctx): State<Ctx>, UrlPath(name): UrlPath<String>, Json(req): Json<AnswerRequest>) -> ApiResult<Vec<Event>> {
     let path = review_path(&ctx, &name)?;
-    let events = blocking(move || crate::append_answer(&path, revision_of(&path), req.question, req.text).map_err(ApiError::BadRequest)).await?;
+    let events = blocking(move || crate::append_answer(&path, revision_of(&path), req.question, req.text, req.seen).map_err(ApiError::BadRequest)).await?;
     Ok(Json(events))
 }
 
@@ -459,7 +461,9 @@ fn threads_in(inbox: &std::path::Path) -> Threads {
             });
             out.fresh.push(FreshReview { review: name.clone(), title: r.title.clone(), project: project.clone(), summary: summary.unwrap_or_default(), flags, at_ms: r.last_at_ms });
         }
-        let questions = threshold_core::questions(&events);
+        // Numbered over the whole log, as everywhere else: Q2 stays Q2
+        // after a re-send.
+        let questions = threshold_core::questions(&threshold_core::read_session(&r.path));
         let open_questions: Vec<u64> = questions.iter().filter(|q| q.settled.is_none()).map(|q| q.seq).collect();
         for root in &events {
             let (file, line, code, chapter, flag) = match &root.body {
@@ -955,10 +959,10 @@ mod tests {
         assert_eq!(threads[0]["question"], 1);
 
         // Answered from the phone, it settles and leaves the list.
-        let body = serde_json::json!({ "question": q1.seq, "text": "ids" });
+        let body = serde_json::json!({ "question": q1.seq, "text": "ids", "seen": q1.seq });
         let (status, _) = call(&w, "POST", "/api/reviews/r.jsonl/answer", Some(body.clone()), true, Some("another-mac")).await;
         assert_eq!(status, StatusCode::CONFLICT);
-        let (status, _) = call(&w, "POST", "/api/reviews/r.jsonl/answer", Some(serde_json::json!({ "question": q2.seq + 1, "text": "x" })), true, Some(&w.machine)).await;
+        let (status, _) = call(&w, "POST", "/api/reviews/r.jsonl/answer", Some(serde_json::json!({ "question": q2.seq + 1, "text": "x", "seen": 9 })), true, Some(&w.machine)).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "not a question");
         let (status, _) = call(&w, "POST", "/api/reviews/r.jsonl/answer", Some(body), true, Some(&w.machine)).await;
         assert_eq!(status, StatusCode::OK);

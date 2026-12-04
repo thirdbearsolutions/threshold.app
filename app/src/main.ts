@@ -2342,12 +2342,14 @@ function openFirstOpenThread(): void {
 
 // ---- Claude's questions ----------------------------------------------
 
-/** The panel's open answer box, by question seq. */
-let answering: number | null = null;
-/** Whether the reviewer folded the list of questions, or opened its
- *  settled ones. Kept here because every render rebuilds the pane. */
-let questionsFolded = false;
-let settledQuestionsShown = false;
+/** The panel's open answer box: a question seq, in one review. */
+let answeringIn: { review: string | null; seq: number } | null = null;
+const answeringNow = () => (answeringIn && answeringIn.review === state.activeReview ? answeringIn.seq : null);
+/** The reviews whose list of questions the reviewer folded, or whose
+ *  settled ones they opened. Kept here because every render rebuilds
+ *  the pane. */
+const questionsFoldedIn = new Set<string | null>();
+const settledShownIn = new Set<string | null>();
 
 /** Claude's questions in the review as it stands, numbered over the
  *  whole log, so Q2 is still Q2 after a re-send. */
@@ -2371,8 +2373,10 @@ async function answer(q: Question, key: string): Promise<void> {
     return;
   }
   try {
-    state.events = visibleEvents(await answerQuestion(q.event.seq, text));
-    if (answering === q.event.seq) answering = null;
+    // What is on screen is what is being answered.
+    const seen = Math.max(q.event.seq, ...threadOf(q.event.seq).map((e) => e.seq));
+    state.events = visibleEvents(await answerQuestion(q.event.seq, text, seen));
+    if (answeringNow() === q.event.seq) answeringIn = null;
     markRead(q.event.seq);
     await refreshChapterStates();
   } catch (e) {
@@ -2385,7 +2389,11 @@ async function answer(q: Question, key: string): Promise<void> {
 /** Claude's messages in an open question the reviewer hasn't seen. A
  *  settled one isn't waiting on anyone, so it never reads as new. */
 function questionUnread(q: Question): number {
-  return q.state === "open" ? unreadIn(q.event.seq) : 0;
+  if (q.state === "open") return unreadIn(q.event.seq);
+  // Settled, the question itself is old news; what Claude said under it
+  // since is not.
+  const seen = state.place.read[state.activeReview ?? ""]?.[String(q.event.seq)] ?? 0;
+  return threadOf(q.event.seq).filter((e) => e.from === "agent" && e.seq > seen && e.seq !== q.event.seq).length;
 }
 
 /** Where a question stands, in a few words. */
@@ -2402,8 +2410,13 @@ function openMessage(e: SessionEvent): void {
 
 /** A button to the thread a question came up in. */
 function sourceLink(q: Question): HTMLElement | "" {
-  const root = q.source != null ? state.events.find((e) => e.seq === q.source) : undefined;
-  if (!root) return h("span", { class: "q-where muted", text: "about the whole change" });
+  if (q.source == null) return h("span", { class: "q-where muted", text: "about the whole change" });
+  const root = state.events.find((e) => e.seq === q.source);
+  // A thread settled before the review was re-sent is in the history.
+  if (!root) {
+    const old = state.history.find((e) => e.seq === q.source);
+    return h("span", { class: "q-where muted", text: old ? `asked in ${anchorLabel(old)}, before the re-send` : "asked in a thread no longer shown" });
+  }
   return h("button", { class: "q-link", text: `asked in ${anchorLabel(root)}`, title: "Open the thread this question came up in", onClick: () => openChatThread(root.seq) });
 }
 
@@ -2450,17 +2463,21 @@ function renderQuestionsPanel(): HTMLElement | "" {
             "div",
             { class: "question-row-meta" },
             sourceLink(q),
-            answering !== seq ? h("button", { class: "btn ghost small", text: "Answer", title: `Answer ${qName(q)} here, which settles it`, onClick: () => { answering = seq; drafts.focus(key); render(); } }) : "",
+            // Answer here only what is all on screen here: once Claude has
+            // said more under the question, that has to be read first.
+            threadOf(seq).length > 1
+              ? h("button", { class: "btn ghost small", text: `Read ${threadOf(seq).length - 1} more and answer`, title: "Open the question and what was said under it", onClick: () => openChatThread(seq) })
+              : answeringNow() !== seq ? h("button", { class: "btn ghost small", text: "Answer", title: `Answer ${qName(q)} here, which settles it`, onClick: () => { answeringIn = { review: state.activeReview, seq }; drafts.focus(key); render(); } }) : "",
           )
         : "",
-      isOpen && answering === seq
-        ? composer(key, `Answer ${qName(q)}. Enter sends it and settles the question; Esc to cancel.`, 2, () => void answer(q, key), () => { answering = null; render(); })
+      isOpen && answeringNow() === seq && threadOf(seq).length === 1
+        ? composer(key, `Answer ${qName(q)}. Enter sends it and settles the question; Esc to cancel.`, 2, () => void answer(q, key), () => { answeringIn = null; render(); })
         : "",
     );
   };
   return h(
     "details",
-    { class: "questions", open: !questionsFolded, onToggle: (e) => { questionsFolded = !(e.target as HTMLDetailsElement).open; } },
+    { class: "questions", open: !questionsFoldedIn.has(state.activeReview), onToggle: (e) => { if ((e.target as HTMLDetailsElement).open) questionsFoldedIn.delete(state.activeReview); else questionsFoldedIn.add(state.activeReview); } },
     h(
       "summary",
       {},
@@ -2473,7 +2490,7 @@ function renderQuestionsPanel(): HTMLElement | "" {
       settled.length
         ? h(
             "details",
-            { class: "questions-settled", open: settledQuestionsShown, onToggle: (e) => { settledQuestionsShown = (e.target as HTMLDetailsElement).open; } },
+            { class: "questions-settled", open: settledShownIn.has(state.activeReview), onToggle: (e) => { if ((e.target as HTMLDetailsElement).open) settledShownIn.add(state.activeReview); else settledShownIn.delete(state.activeReview); } },
             h("summary", { text: `Settled · ${settled.length}` }),
             ...settled.map(row),
           )
@@ -2581,7 +2598,8 @@ function renderChannel(): HTMLElement {
   const conversations = roots.filter(isConversation);
   const pointers = roots.filter((r) => !isConversation(r));
   // Claude's open questions are unread until opened, like its replies.
-  const unreadRoots = [...conversations, ...openQuestionList().map((q) => q.event)].sort((a, b) => a.seq - b.seq).filter((r) => unreadIn(r.seq) > 0);
+  const asked = viewQuestions().filter((q) => questionUnread(q) > 0).map((q) => q.event);
+  const unreadRoots = [...conversations.filter((r) => unreadIn(r.seq) > 0), ...asked].sort((a, b) => a.seq - b.seq);
   const waiting = conversations.filter((r) => waitingOnClaude(r.seq));
 
   const card = (e: SessionEvent) => {

@@ -293,4 +293,4 @@ export const openExternal = (url: string) => invoke<void>("open_external", { url
 /** Settle a thread as the reviewer: the answer is accepted. `seen` is
  *  the last message of it on screen; refused if more has been said. */
 export const resolveThread = (thread: number, seen: number) => invoke<SessionEvent[]>("resolve_thread", { thread, seen });
-export const answerQuestion = (question: number, text: string) => invoke<SessionEvent[]>("answer_question", { question, text });
+export const answerQuestion = (question: number, text: string, seen: number) => invoke<SessionEvent[]>("answer_question", { question, text, seen });

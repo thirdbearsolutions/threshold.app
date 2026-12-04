@@ -117,8 +117,8 @@ export const mark = (name: string, chapter: string, m: Mark) =>
 export const resolve = (name: string, thread: number, seen: number) =>
   call<SessionEvent[]>("POST", `/api/reviews/${enc(name)}/resolved`, { thread, seen });
 /** Answer one of Claude's questions, which settles it. */
-export const answer = (name: string, question: number, text: string) =>
-  call<SessionEvent[]>("POST", `/api/reviews/${enc(name)}/answer`, { question, text });
+export const answer = (name: string, question: number, text: string, seen: number) =>
+  call<SessionEvent[]>("POST", `/api/reviews/${enc(name)}/answer`, { question, text, seen });
 export const reject = (name: string, reason: string, digest: string) =>
   call<SessionEvent[]>("POST", `/api/reviews/${enc(name)}/verdict`, { verdict: "rejected", reason, digest });
 export const approve = (name: string, note: string | null, digest: string) =>

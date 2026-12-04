@@ -65,6 +65,8 @@ fn root_of(events: &[Event], seq: u64) -> Option<u64> {
     let parent = |s: u64| {
         events.iter().find(|e| e.seq == s).and_then(|e| match &e.body {
             Body::Note { in_reply_to, .. } | Body::Reply { in_reply_to, .. } => Some(*in_reply_to),
+            // A question heads a thread of its own.
+            Body::Question { .. } => Some(None),
             _ => None,
         })
     };
@@ -579,6 +581,9 @@ mod tests {
         let n = Announced::load(data.path(), inbox.path()).due(inbox.path(), Duration::ZERO);
         assert_eq!(n[0].body, "Claude asks Q1: Type the client?", "a question is news, by its number");
         assert_eq!(n[0].thread, Some(q.seq), "and opens on the question");
+        threshold_core::append_event(&p, Author::Agent, None, Body::Reply { text: "more on it".into(), in_reply_to: Some(q.seq) }).unwrap();
+        let n = Announced::load(data.path(), inbox.path()).due(inbox.path(), Duration::ZERO);
+        assert_eq!(n[0].thread, Some(q.seq), "a reply under a question opens the question");
     }
 
     #[test]

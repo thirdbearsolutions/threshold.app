@@ -506,8 +506,10 @@ pub fn current_view(events: &[Event]) -> Vec<Event> {
         .filter(|root| root.seq < since)
         .flat_map(|root| thread(events, root.seq).into_iter().map(|e| e.seq))
         .collect();
-    // So is a question nobody has settled, with what was said under it.
-    for q in open_questions(events).into_iter().filter(|q| q.seq < since) {
+    // So is a question that was still open when the review was re-sent,
+    // with what was said under it, answered since or not: its answer
+    // belongs to the review as it stands.
+    for q in questions(events).into_iter().filter(|q| q.seq < since && q.settled.is_none_or(|s| s >= since)) {
         kept.extend(thread(events, q.seq).into_iter().map(|e| e.seq));
     }
     // A re-send that sent no brief of its own still has to say what the
@@ -1664,6 +1666,19 @@ mod tests {
         ];
         let view: Vec<u64> = current_view(&events).iter().map(|e| e.seq).collect();
         assert_eq!(view, vec![1, 2, 5]);
+
+        // Answered after the re-send, it stays, with its answer.
+        let mut more = events.clone();
+        more.push(line(r#"{"seq":6,"at_ms":1,"from":"human","kind":"note","text":"yes","in_reply_to":2}"#));
+        more.push(line(r#"{"seq":7,"at_ms":1,"from":"human","kind":"settled","question":2,"resolved_by":6}"#));
+        let view: Vec<u64> = current_view(&more).iter().map(|e| e.seq).collect();
+        assert_eq!(view, vec![1, 2, 5, 6, 7]);
+
+        // A settled event that doesn't count leaves it open, and in view.
+        let mut bogus = events.clone();
+        bogus[3] = line(r#"{"seq":4,"at_ms":1,"from":"agent","kind":"settled","question":3,"resolved_by":1}"#);
+        let view: Vec<u64> = current_view(&bogus).iter().map(|e| e.seq).collect();
+        assert_eq!(view, vec![1, 2, 3, 5]);
     }
 
 }

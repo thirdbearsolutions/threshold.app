@@ -73,3 +73,11 @@ test("an open question survives a re-send, a settled one goes to history", () =>
   // Numbering stays the log's, so Q2 is still Q2 in the view.
   assert.equal(openQuestions(events)[0].number, 2);
 });
+
+test("a question answered after a re-send stays in view with its answer", () => {
+  const events = [ev(1, { kind: "brief" }), ev(2, { kind: "question", title: "q" }), ev(3, { kind: "revised", to: "x", restart: true }), ev(4, { from: "human", text: "yes", in_reply_to: 2 }), ev(5, { from: "human", kind: "settled", question: 2, resolved_by: 4 })];
+  assert.deepEqual(splitAtRestart(events).view.map((e) => e.seq), [1, 2, 3, 4, 5]);
+  // A settled event that doesn't count leaves it open, and in view.
+  const bogus = [ev(1, { kind: "brief" }), ev(2, { kind: "question", title: "q" }), ev(3, { kind: "reply", text: "mine" }), ev(4, { kind: "settled", question: 2, resolved_by: 3 }), ev(5, { kind: "revised", to: "x", restart: true })];
+  assert.ok(splitAtRestart(bogus).view.some((e) => e.seq === 2));
+});
