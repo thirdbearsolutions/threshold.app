@@ -224,6 +224,44 @@ pub enum Body {
         /// message in it.
         thread: u64,
     },
+    /// A decision the agent needs from the reviewer, raised so it can be
+    /// tracked rather than left inside a reply where it scrolls away.
+    ///
+    /// Its own thread: the reviewer answers it with a note in reply to
+    /// it, and the question is settled by a [`Body::Settled`] event.
+    /// Numbered Q1, Q2… in log order (see [`questions`]), which is how
+    /// either side refers to it, rather than by `seq`.
+    Question {
+        /// One line, plain text.
+        title: String,
+        /// More context, as Markdown.
+        #[serde(default)]
+        text: Option<String>,
+        /// The choices on offer, as Markdown, one per item.
+        #[serde(default)]
+        options: Vec<String>,
+        /// What the agent would do, as Markdown.
+        #[serde(default)]
+        recommendation: Option<String>,
+        /// The `seq` of a message in the thread the question came up
+        /// in. None for a question about the review as a whole.
+        #[serde(default)]
+        thread: Option<u64>,
+    },
+    /// A question is settled: answered by the reviewer's note
+    /// `resolved_by`, or withdrawn by the agent.
+    ///
+    /// Either side can write it. The reviewer answering from the list of
+    /// questions writes its note and then this, pointing at that note;
+    /// the agent writes it for an answer that landed somewhere else.
+    Settled {
+        /// The `seq` of the question.
+        question: u64,
+        #[serde(default)]
+        resolved_by: Option<u64>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        withdrawn: bool,
+    },
     /// The terminal event.
     Verdict {
         verdict: Verdict,
@@ -457,6 +495,51 @@ pub fn open_threads(events: &[Event]) -> Vec<&Event> {
         .collect()
 }
 
+/// A question, numbered, and where it stands.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct QuestionState {
+    /// 1 for Q1: the question's place among the log's questions.
+    pub number: usize,
+    pub seq: u64,
+    /// The `settled` event that closed it, if one has.
+    pub settled: Option<u64>,
+    pub resolved_by: Option<u64>,
+    pub withdrawn: bool,
+}
+
+/// Every question in the log, in order, numbered from 1.
+///
+/// The latest `settled` event for a question is the one that counts. A
+/// `settled` naming something that is not a question is ignored, and so
+/// is one whose `resolved_by` isn't a note from the reviewer: only the
+/// reviewer answers a question.
+pub fn questions(events: &[Event]) -> Vec<QuestionState> {
+    let answers = |seq: u64| events.iter().any(|e| e.seq == seq && e.from == Author::Human && matches!(e.body, Body::Note { .. }));
+    events
+        .iter()
+        .filter(|e| matches!(e.body, Body::Question { .. }))
+        .enumerate()
+        .map(|(i, q)| {
+            let settled = events.iter().filter(|e| e.seq > q.seq).rev().find_map(|e| match &e.body {
+                Body::Settled { question, resolved_by, withdrawn } if *question == q.seq && (*withdrawn || resolved_by.is_some_and(answers)) => Some((e.seq, *resolved_by, *withdrawn)),
+                _ => None,
+            });
+            QuestionState {
+                number: i + 1,
+                seq: q.seq,
+                settled: settled.map(|s| s.0),
+                resolved_by: settled.and_then(|s| s.1),
+                withdrawn: settled.is_some_and(|s| s.2),
+            }
+        })
+        .collect()
+}
+
+/// The questions nobody has settled, in order.
+pub fn open_questions(events: &[Event]) -> Vec<QuestionState> {
+    questions(events).into_iter().filter(|q| q.settled.is_none()).collect()
+}
+
 /// The repo the review is about, from the brief it was last sent with.
 pub fn current_repo(events: &[Event]) -> Option<String> {
     current_view(events).into_iter().find_map(|e| match e.body {
@@ -494,6 +577,12 @@ pub fn current_view(events: &[Event]) -> Vec<Event> {
         .filter(|root| root.seq < since)
         .flat_map(|root| thread(events, root.seq).into_iter().map(|e| e.seq))
         .collect();
+    // So is a question that was still open when the review was re-sent,
+    // with what was said under it, answered since or not: its answer
+    // belongs to the review as it stands.
+    for q in questions(events).into_iter().filter(|q| q.seq < since && q.settled.is_none_or(|s| s >= since)) {
+        kept.extend(thread(events, q.seq).into_iter().map(|e| e.seq));
+    }
     // A re-send that sent no brief of its own still has to say what the
     // review is and which repo it is in: the last one stands.
     if !events.iter().any(|e| e.seq >= since && matches!(e.body, Body::Brief { .. })) {
@@ -1626,6 +1715,81 @@ mod tests {
         assert_eq!(e.seq, 1);
         append(&log, Author::Agent, None, Body::Reply { text: "ok".into(), in_reply_to: Some(1) }).unwrap();
         assert!(!std::fs::read_to_string(&log).unwrap().lines().nth(1).unwrap().contains("attachments"));
+    }
+
+    fn line(json: &str) -> Event {
+        serde_json::from_str(json).unwrap_or_else(|e| panic!("{json}: {e}"))
+    }
+
+    #[test]
+    fn questions_are_numbered_in_log_order_and_settled_by_the_latest_word() {
+        let events = vec![
+            line(r#"{"seq":1,"at_ms":1,"from":"agent","kind":"brief","title":"t","summary":"s"}"#),
+            line(r#"{"seq":2,"at_ms":1,"from":"agent","kind":"question","title":"Type the client?","options":["all of it","the ids only"],"recommendation":"the ids only","thread":1}"#),
+            line(r#"{"seq":3,"at_ms":1,"from":"agent","kind":"question","title":"Where do refusals land?"}"#),
+            line(r#"{"seq":4,"at_ms":1,"from":"human","kind":"note","text":"ids only","in_reply_to":2}"#),
+            line(r#"{"seq":5,"at_ms":1,"from":"human","kind":"settled","question":2,"resolved_by":4}"#),
+            line(r#"{"seq":6,"at_ms":1,"from":"agent","kind":"settled","question":1,"withdrawn":true}"#),
+            line(r#"{"seq":7,"at_ms":1,"from":"agent","kind":"question","title":"Admin?"}"#),
+            line(r#"{"seq":8,"at_ms":1,"from":"agent","kind":"settled","question":7,"withdrawn":true}"#),
+        ];
+        let qs = questions(&events);
+        assert_eq!(qs.iter().map(|q| (q.number, q.seq)).collect::<Vec<_>>(), vec![(1, 2), (2, 3), (3, 7)]);
+        assert_eq!((qs[0].settled, qs[0].resolved_by, qs[0].withdrawn), (Some(5), Some(4), false));
+        assert_eq!(qs[1].settled, None, "nobody has settled Q2");
+        assert!(qs[2].withdrawn);
+        // seq 6 names the brief, which is not a question, and changes nothing.
+        assert_eq!(open_questions(&events).iter().map(|q| q.number).collect::<Vec<_>>(), vec![2]);
+        // The reviewer's answer is in the question's own thread.
+        assert_eq!(thread(&events, 2).iter().map(|e| e.seq).collect::<Vec<_>>(), vec![2, 4]);
+
+        // Only a note from the reviewer answers a question: not the
+        // agent's own words, nor a line that isn't there.
+        let mut more = events.clone();
+        more.push(line(r#"{"seq":9,"at_ms":1,"from":"agent","kind":"reply","text":"I'll decide","in_reply_to":3}"#));
+        more.push(line(r#"{"seq":10,"at_ms":1,"from":"agent","kind":"settled","question":3,"resolved_by":9}"#));
+        more.push(line(r#"{"seq":11,"at_ms":1,"from":"agent","kind":"settled","question":3,"resolved_by":99}"#));
+        assert_eq!(open_questions(&more).iter().map(|q| q.number).collect::<Vec<_>>(), vec![2]);
+    }
+
+    #[test]
+    fn a_question_and_a_settled_event_round_trip_through_the_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("q.jsonl");
+        let q = Body::Question { title: "Q".into(), text: None, options: vec!["a".into()], recommendation: Some("a".into()), thread: None };
+        append(&p, Author::Agent, None, q.clone()).unwrap();
+        append(&p, Author::Human, None, Body::Settled { question: 1, resolved_by: None, withdrawn: false }).unwrap();
+        let events = read(&p);
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].body, q);
+        let text = std::fs::read_to_string(&p).unwrap();
+        assert!(!text.contains("withdrawn"), "false is left out, as restart is: {text}");
+    }
+
+    #[test]
+    fn an_open_question_stays_in_view_across_a_re_send() {
+        let events = vec![
+            line(r#"{"seq":1,"at_ms":1,"from":"agent","kind":"brief","title":"t","summary":"s"}"#),
+            line(r#"{"seq":2,"at_ms":1,"from":"agent","kind":"question","title":"Still open"}"#),
+            line(r#"{"seq":3,"at_ms":1,"from":"agent","kind":"question","title":"Settled"}"#),
+            line(r#"{"seq":4,"at_ms":1,"from":"agent","kind":"settled","question":3,"withdrawn":true}"#),
+            line(r#"{"seq":5,"at_ms":1,"from":"agent","kind":"revised","to":"main...HEAD","restart":true}"#),
+        ];
+        let view: Vec<u64> = current_view(&events).iter().map(|e| e.seq).collect();
+        assert_eq!(view, vec![1, 2, 5]);
+
+        // Answered after the re-send, it stays, with its answer.
+        let mut more = events.clone();
+        more.push(line(r#"{"seq":6,"at_ms":1,"from":"human","kind":"note","text":"yes","in_reply_to":2}"#));
+        more.push(line(r#"{"seq":7,"at_ms":1,"from":"human","kind":"settled","question":2,"resolved_by":6}"#));
+        let view: Vec<u64> = current_view(&more).iter().map(|e| e.seq).collect();
+        assert_eq!(view, vec![1, 2, 5, 6, 7]);
+
+        // A settled event that doesn't count leaves it open, and in view.
+        let mut bogus = events.clone();
+        bogus[3] = line(r#"{"seq":4,"at_ms":1,"from":"agent","kind":"settled","question":3,"resolved_by":1}"#);
+        let view: Vec<u64> = current_view(&bogus).iter().map(|e| e.seq).collect();
+        assert_eq!(view, vec![1, 2, 3, 5]);
     }
 
 }

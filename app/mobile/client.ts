@@ -116,6 +116,9 @@ export const mark = (name: string, chapter: string, m: Mark) =>
 /** Settle a thread: the answer is accepted. */
 export const resolve = (name: string, thread: number, seen: number) =>
   call<SessionEvent[]>("POST", `/api/reviews/${enc(name)}/resolved`, { thread, seen });
+/** Answer one of Claude's questions, which settles it. */
+export const answer = (name: string, question: number, text: string, seen: number) =>
+  call<SessionEvent[]>("POST", `/api/reviews/${enc(name)}/answer`, { question, text, seen });
 export const reject = (name: string, reason: string, digest: string) =>
   call<SessionEvent[]>("POST", `/api/reviews/${enc(name)}/verdict`, { verdict: "rejected", reason, digest });
 export const approve = (name: string, note: string | null, digest: string) =>
@@ -229,6 +232,9 @@ export interface ThreadCard {
   flag: "attention" | "caution" | "context" | null;
   /** Who settled the thread, while nobody has said more since. */
   resolved: "human" | "agent" | null;
+  /** Set when the thread is one of Claude's open questions: 3 for Q3.
+   *  Replying answers it, and settles it. */
+  question?: number;
   messages: Message[];
 }
 export interface FreshReview { review: string; title: string; project: string | null; summary: string; flags: number; at_ms: number }

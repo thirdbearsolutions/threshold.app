@@ -1281,6 +1281,49 @@ pub(crate) fn append_resolved(path: &Path, revision: Option<String>, thread: u64
     Ok(threshold_core::read_session(path))
 }
 
+/// The reviewer answering one of Claude's questions: their answer as a
+/// note in the question's thread, then the question settled by it.
+#[tauri::command]
+fn answer_question(app: AppHandle, question: u64, text: String, seen: u64) -> Result<Vec<Event>, String> {
+    let path = session_path_for(&app).ok_or("this review has no session log")?;
+    let revision = app.state::<SessionState>().revision.lock().unwrap().clone();
+    append_answer(&path, revision, question, text, seen)
+}
+
+/// `seen` is the last message of the question's thread the reviewer had
+/// on screen. As with resolving a thread, an answer is refused when
+/// Claude has said more since: it may have changed the question.
+pub(crate) fn append_answer(path: &Path, revision: Option<String>, question: u64, text: String, seen: u64) -> Result<Vec<Event>, String> {
+    let events = threshold_core::read_session(path);
+    let Some(q) = threshold_core::questions(&events).into_iter().find(|q| q.seq == question) else {
+        return Err("there is no such question in this review".into());
+    };
+    // An answer to a question that was settled while it was being
+    // written would undo that; a decided review takes no answers.
+    if q.settled.is_some() {
+        return Err(if q.withdrawn { "Claude withdrew this question while you were answering it." } else { "This question was settled while you were answering it." }.into());
+    }
+    if threshold_core::current_verdict(&events).is_some() {
+        return Err("this review has been decided".into());
+    }
+    if threshold_core::thread(&events, question).iter().any(|e| e.seq > seen) {
+        return Err("More was said under this question while you were answering. Read it, then answer.".into());
+    }
+    if text.trim().is_empty() {
+        return Err("an answer needs some text".into());
+    }
+    let note = threshold_core::append_event(
+        path,
+        Author::Human,
+        revision.clone(),
+        Body::Note { text, file: None, line: None, line_content: None, chapter: None, in_reply_to: Some(question), flag: None },
+    )
+    .map_err(|e| format!("writing to the session log: {e}"))?;
+    threshold_core::append_event(path, Author::Human, revision, Body::Settled { question, resolved_by: Some(note.seq), withdrawn: false })
+        .map_err(|e| format!("writing to the session log: {e}"))?;
+    Ok(threshold_core::read_session(path))
+}
+
 /// Where every line thread sits in the diff being rendered.
 ///
 /// Notes are carried from the commits they were written against to the
@@ -1835,6 +1878,7 @@ pub fn run() {
             resolve_thread,
             save_attachment,
             attachment_image,
+            answer_question,
             line_anchors,
             file_text,
             file_image,
@@ -1857,6 +1901,25 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn answering_a_question_writes_the_note_then_settles_it_by_that_note() {
+        use threshold_core::{Author, Body};
+        let tmp = tempfile::tempdir().unwrap();
+        let log = tmp.path().join("r.jsonl");
+        threshold_core::append_event(&log, Author::Agent, None, Body::Question { title: "Which?".into(), text: None, options: vec![], recommendation: None, thread: None }).unwrap();
+        threshold_core::append_event(&log, Author::Agent, None, Body::Reply { text: "not a question".into(), in_reply_to: None }).unwrap();
+        assert!(crate::append_answer(&log, None, 2, "x".into(), 2).is_err(), "seq 2 is not a question");
+        assert!(crate::append_answer(&log, None, 1, "  ".into(), 1).is_err(), "an empty answer");
+        threshold_core::append_event(&log, Author::Agent, None, Body::Reply { text: "actually, option 1 breaks".into(), in_reply_to: Some(1) }).unwrap();
+        assert!(crate::append_answer(&log, None, 1, "the first".into(), 1).is_err(), "Claude said more since the reviewer looked");
+        let events = crate::append_answer(&log, None, 1, "the first".into(), 3).unwrap();
+        assert!(matches!(&events[3].body, Body::Note { in_reply_to: Some(1), text, .. } if text == "the first"));
+        assert_eq!(events[3].from, Author::Human);
+        assert!(matches!(events[4].body, Body::Settled { question: 1, resolved_by: Some(4), withdrawn: false }));
+        assert!(threshold_core::open_questions(&events).is_empty());
+        assert!(crate::append_answer(&log, None, 1, "again".into(), 9).is_err(), "a settled question takes no second answer");
+    }
+
     #[test]
     fn the_macos_git_stub_reads_as_git_missing() {
         // What /usr/bin/git prints on a Mac without the Command Line Tools,

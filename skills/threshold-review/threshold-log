@@ -85,6 +85,8 @@ if (!r && typeof v.kind !== "string") r = "the event needs a \"kind\"";
 if (!r && ["seq", "at_ms", "from"].some(function (k) { return k in v })) r = "leave out seq, at_ms and from; they are filled in";
 if (!r && v.kind === "resolved" && !(typeof v.thread === "number" && v.thread >= 1 && /"thread"\s*:\s*[0-9]+\s*[,}]/.test(E))) r = "a resolved event needs \"thread\": the seq of a note in the thread, as a whole number";
 if (!r && v.kind === "revised" && (typeof v.to !== "string" || ("restart" in v && typeof v.restart !== "boolean"))) r = "a revised event needs \"to\": the revision as a string, and \"restart\", if given, must be true or false";
+if (!r && v.kind === "question" && !(typeof v.title === "string" && v.title.trim() && !/\n/.test(v.title) && ["text", "recommendation"].every(function (k) { return v[k] == null || typeof v[k] === "string" }) && (!("options" in v) || (Array.isArray(v.options) && v.options.every(function (o) { return typeof o === "string" }))) && (v.thread == null || (typeof v.thread === "number" && v.thread >= 1 && /"thread"\s*:\s*[0-9]+\s*[,}]/.test(E))))) r = "a question needs \"title\": one line of text; \"text\" and \"recommendation\", if given, are text, \"options\" a list of text, and \"thread\" the seq of a message, as a whole number";
+if (!r && v.kind === "settled" && !(typeof v.question === "number" && v.question >= 1 && /"question"\s*:\s*[0-9]+\s*[,}]/.test(E)  && (!("withdrawn" in v) || typeof v.withdrawn === "boolean") && ((v.withdrawn === true && v.resolved_by == null) || (v.withdrawn !== true && typeof v.resolved_by === "number" && v.resolved_by >= 1 && /"resolved_by"\s*:\s*[0-9]+\s*[,}]/.test(E))))) r = "a settled event needs \"question\": the seq of the question, as a whole number, and either \"resolved_by\": the seq of the note that answered it, or \"withdrawn\": true";
 if (!r && v.kind === "bundle" && ((Array.isArray(v.chapters) && v.chapters.some(function (c) { return c && Array.isArray(c.hunks) && c.hunks.some(function (h) { return h && typeof h === "object" && "lines" in h && !(Array.isArray(h.lines) && h.lines.length === 2 && h.lines.every(function (n) { return typeof n === "number" && n >= 0 && n % 1 === 0 && n <= 4294967295 }) && h.lines[0] <= h.lines[1]) }) })) || (E.match(/"lines"\s*:/g) || []).length !== (E.match(/"lines"\s*:\s*\[\s*[0-9]{1,10}\s*,\s*[0-9]{1,10}\s*\]/g) || []).length)) r = "a hunk in a bundle takes \"lines\" only as [first, last]: two whole new-file line numbers, first no greater than last";'
 check_event() {
   if [ "$(uname)" = Darwin ] && command -v osascript >/dev/null 2>&1; then
@@ -103,11 +105,33 @@ elif not isinstance(v.get("kind"), str): print("the event needs a \"kind\"")
 elif any(k in v for k in ("seq", "at_ms", "from")): print("leave out seq, at_ms and from; they are filled in")
 elif v["kind"] == "resolved" and not (type(v.get("thread")) is int and v["thread"] >= 1): print("a resolved event needs \"thread\": the seq of a note in the thread, as a whole number")
 elif v["kind"] == "revised" and not (isinstance(v.get("to"), str) and type(v.get("restart", False)) is bool): print("a revised event needs \"to\": the revision as a string, and \"restart\", if given, must be true or false")
+elif v["kind"] == "question" and not (isinstance(v.get("title"), str) and v["title"].strip() and "\n" not in v["title"] and all(v.get(k) is None or isinstance(v[k], str) for k in ("text", "recommendation")) and ("options" not in v or isinstance(v["options"], list) and all(isinstance(o, str) for o in v["options"])) and (v.get("thread") is None or type(v["thread"]) is int and v["thread"] >= 1)): print("a question needs \"title\": one line of text; \"text\" and \"recommendation\", if given, are text, \"options\" a list of text, and \"thread\" the seq of a message, as a whole number")
+elif v["kind"] == "settled" and not (type(v.get("question")) is int and v["question"] >= 1  and ("withdrawn" not in v or type(v["withdrawn"]) is bool) and ((v.get("withdrawn") is True and v.get("resolved_by") is None) or (v.get("withdrawn") is not True and type(v.get("resolved_by")) is int and v["resolved_by"] >= 1))): print("a settled event needs \"question\": the seq of the question, as a whole number, and either \"resolved_by\": the seq of the note that answered it, or \"withdrawn\": true")
 elif v["kind"] == "bundle" and (len(re.findall(r"\"lines\"\s*:", sys.argv[1])) != len(re.findall(r"\"lines\"\s*:\s*\[\s*[0-9]{1,10}\s*,\s*[0-9]{1,10}\s*\]", sys.argv[1])) or isinstance(v.get("chapters"), list) and any(isinstance(h, dict) and "lines" in h and not (isinstance(h["lines"], list) and len(h["lines"]) == 2 and all(type(n) is int and 0 <= n <= 4294967295 for n in h["lines"]) and h["lines"][0] <= h["lines"][1]) for c in v["chapters"] if isinstance(c, dict) and isinstance(c.get("hunks"), list) for h in c["hunks"])): print("a hunk in a bundle takes \"lines\" only as [first, last]: two whole new-file line numbers, first no greater than last")
 ' "$1" 2>/dev/null) || why="the event could not be checked"
   else
+    why=""
+    kind=$(printf '%s' "$1" | sed -n 's/.*"kind"[[:space:]]*:[[:space:]]*"\([a-z]*\)".*/\1/p')
+    int='[[:space:]]*:[[:space:]]*[1-9][0-9]*[[:space:]]*[,}]'
+    has() { printf '%s' "$1" | grep -Eq "$2"; }
     case "$1" in
       *'"seq"'*|*'"at_ms"'*|*'"from"'*) why="leave out seq, at_ms and from; they are filled in" ;;
+      *) case "$kind" in
+        question)
+          why="a question needs \"title\": one line of text; \"text\" and \"recommendation\", if given, are text, \"options\" a list of text, and \"thread\" the seq of a message, as a whole number"
+          if has "$1" '"title"[[:space:]]*:[[:space:]]*"[[:space:]]*[^"[:space:]]' \
+            && { ! has "$1" '"thread"' || has "$1" "\"thread\"$int" || has "$1" '"thread"[[:space:]]*:[[:space:]]*null'; } \
+            && { ! has "$1" '"options"' || has "$1" '"options"[[:space:]]*:[[:space:]]*\['; } \
+            && ! has "$1" '"(text|recommendation)"[[:space:]]*:[[:space:]]*[^"[:space:]n]'; then why=""; fi ;;
+        settled)
+          why="a settled event needs \"question\": the seq of the question, as a whole number, and either \"resolved_by\": the seq of the note that answered it, or \"withdrawn\": true"
+          if has "$1" "\"question\"$int" && { has "$1" "\"resolved_by\"$int" || has "$1" '"withdrawn"[[:space:]]*:[[:space:]]*true'; } \
+            && ! { has "$1" '"resolved_by"[[:space:]]*:[[:space:]]*[0-9]' && has "$1" '"withdrawn"[[:space:]]*:[[:space:]]*true'; } \
+            && { ! has "$1" '"resolved_by"' || has "$1" "\"resolved_by\"$int" || has "$1" '"resolved_by"[[:space:]]*:[[:space:]]*null'; } \
+            && { ! has "$1" '"withdrawn"' || has "$1" '"withdrawn"[[:space:]]*:[[:space:]]*(true|false)[[:space:]]*[,}]'; }; then why=""; fi ;;
+      esac ;;
+    esac
+    [ -n "$why" ] || [ "$kind" = question ] || [ "$kind" = settled ] || case "$1" in
       *'"resolved"'*)
         if printf '%s' "$1" | grep -Eq '"thread"[[:space:]]*:[[:space:]]*[1-9][0-9]*[[:space:]]*[,}]'; then why=""; else why="a resolved event needs \"thread\": the seq of a note in the thread, as a whole number"; fi ;;
       *'"revised"'*)
@@ -174,7 +198,13 @@ case "$cmd" in
     sep=","
     seq=$((n + 1))
     printf '{"seq":%s,"at_ms":%s000,"from":"agent"%s%s\n' "$seq" "$(date +%s)" "$sep" "$rest" >> "$log"
-    echo "threshold-log: wrote seq $seq" >&2
+    # A question is named by its number, Q1 for the first in the log.
+    if printf '%s' "$body" | grep -Eq '"kind"[[:space:]]*:[[:space:]]*"question"'; then
+      q=$(grep -Ec '"kind"[[:space:]]*:[[:space:]]*"question"' "$log")
+      echo "threshold-log: wrote seq $seq, question Q$q (call it Q$q to the reviewer)" >&2
+    else
+      echo "threshold-log: wrote seq $seq" >&2
+    fi
     ;;
   read)
     [ -f "$log" ] || { echo "threshold-log: no log at $log" >&2; exit 1; }
