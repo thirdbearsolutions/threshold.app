@@ -89,10 +89,10 @@ const handlers: Record<string, (a: any) => unknown> = {
   },
   answer_question: (a) => {
     if (!events.some((e) => e.seq === a.question && e.kind === "question")) throw "there is no such question in this review";
-    if (!String(a.text ?? "").trim()) throw "an answer needs some text";
+    if (!String(a.text ?? "").trim() && !a.attachments?.length) throw "an answer needs some text";
     if (typeof a.seen !== "number") throw "answer_question needs the last message seen";
     const note = events.length + 1;
-    events.push({ seq: note, at_ms: Date.now(), from: "human", revision: "main...HEAD", kind: "note", text: a.text, in_reply_to: a.question });
+    events.push({ seq: note, at_ms: Date.now(), from: "human", revision: "main...HEAD", kind: "note", text: a.text, in_reply_to: a.question, ...(a.attachments?.length ? { attachments: a.attachments } : {}) });
     events.push({ seq: note + 1, at_ms: Date.now(), from: "human", revision: "main...HEAD", kind: "settled", question: a.question, resolved_by: note });
     return events;
   },

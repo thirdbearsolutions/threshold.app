@@ -177,6 +177,17 @@ case "$cmd" in
       *) echo "threshold-log: the event must be a JSON object, {...}" >&2; exit 2 ;;
     esac
     check_event "$body" || exit 2
+    # An attachment must be in this log's own folder: Threshold shows
+    # nothing from anywhere else.
+    if printf '%s' "$body" | grep -q '"attachments"'; then
+      own="$(cd "$(dirname "$log")" 2>/dev/null && pwd)/$(basename "$log" .jsonl).assets/"
+      for p in $(printf '%s' "$body" | grep -o '"path"[[:space:]]*:[[:space:]]*"[^"]*"' | sed 's/.*"\([^"]*\)"$/\1/'); do
+        case "$p" in
+          "$own"*) ;;
+          *) echo "threshold-log: $p is not in this log's attachments folder, $own; nothing was written" >&2; exit 2 ;;
+        esac
+      done
+    fi
     mkdir -p "$(dirname "$log")"
     # Another writer's line is still landing: give it a moment, never
     # write onto the end of it.

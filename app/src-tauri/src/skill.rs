@@ -375,9 +375,14 @@ mod tests {
             ] {
                 assert_eq!(run(&["append", l, bad]).status.code(), Some(2), "{bad}");
             }
-            assert!(run(&["append", l, r#"{"kind":"reply","text":"x","attachments":[{"path":"/r.assets/a.png","media_type":"image/png"}]}"#]).status.success());
+            let own = format!("{}/r.assets/a.png", tmp.path().canonicalize().unwrap().display());
+            let elsewhere = format!("{}/other.assets/a.png", tmp.path().canonicalize().unwrap().display());
+            let reply = |p: &str| format!(r#"{{"kind":"reply","text":"x","attachments":[{{"path":"{p}","media_type":"image/png"}}]}}"#);
+            assert_eq!(run(&["append", l, &reply(&elsewhere)]).status.code(), Some(2), "another log's folder");
+            let canon = tmp.path().canonicalize().unwrap().join("r.jsonl");
+            assert!(run(&["append", canon.to_str().unwrap(), &reply(&own)]).status.success());
             let got = threshold_core::read_session(&log);
-            assert_eq!(got[0].attachments[0].path, "/r.assets/a.png", "and it reads back with its image");
+            assert_eq!(got[0].attachments[0].path, own, "and it reads back with its image");
         }
 
         #[test]

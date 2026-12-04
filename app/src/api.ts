@@ -250,7 +250,7 @@ export const postNote = (
 /** An image that goes with a message, saved in the review's assets. */
 export interface Attachment { path: string; media_type: string }
 /** Save a dropped or pasted image (base64) into the review's assets. */
-export const saveAttachment = (data: string, mediaType: string) => invoke<Attachment>("save_attachment", { data, mediaType });
+export const saveAttachment = (data: string, mediaType: string, review: string | null) => invoke<Attachment>("save_attachment", { data, mediaType, review });
 /** One of the review's attachments, as a data: URL. */
 export const attachmentImage = (path: string) => invoke<string>("attachment_image", { path });
 
@@ -303,4 +303,4 @@ export const openExternal = (url: string) => invoke<void>("open_external", { url
 /** Settle a thread as the reviewer: the answer is accepted. `seen` is
  *  the last message of it on screen; refused if more has been said. */
 export const resolveThread = (thread: number, seen: number) => invoke<SessionEvent[]>("resolve_thread", { thread, seen });
-export const answerQuestion = (question: number, text: string, seen: number) => invoke<SessionEvent[]>("answer_question", { question, text, seen });
+export const answerQuestion = (question: number, text: string, seen: number, attachments: Attachment[] = []) => invoke<SessionEvent[]>("answer_question", { question, text, seen, attachments });

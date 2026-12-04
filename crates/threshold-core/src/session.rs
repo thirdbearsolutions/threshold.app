@@ -355,8 +355,14 @@ pub fn save_attachment(log: &Path, bytes: &[u8], media_type: &str) -> Result<Att
     let file = dir.join(format!("{hash}.{ext}"));
     if !file.exists() {
         // Written beside, then renamed, so a reader never sees half a file.
-        let tmp = dir.join(format!(".{hash}.{ext}.part"));
-        std::fs::write(&tmp, bytes).and_then(|_| std::fs::rename(&tmp, &file)).map_err(|e| format!("saving the image: {e}"))?;
+        // Named for this save alone, so two saves of one picture at once
+        // don't trip over each other's half-written file.
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
+        let tmp = dir.join(format!(".{hash}.{}.{nanos}.part", std::process::id()));
+        if let Err(e) = std::fs::write(&tmp, bytes).and_then(|_| std::fs::rename(&tmp, &file)) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!("saving the image: {e}"));
+        }
     }
     let path = file.canonicalize().map_err(|e| format!("saving the image: {e}"))?;
     Ok(Attachment { path: path.to_string_lossy().into_owned(), media_type: media_type.into() })

@@ -447,16 +447,21 @@ async function send(
   await savingImages.get(imageKey(draftKey));
   const taken = drafts.take(draftKey);
   const text = taken.trim();
-  const images = pendingImages.get(imageKey(draftKey)) ?? [];
+  // Taken with the text, so a second Enter has nothing to send again,
+  // and an image added meanwhile waits for the next message.
+  const k = imageKey(draftKey);
+  const images = pendingImages.get(k) ?? [];
+  pendingImages.delete(k);
   if (!text && !images.length) {
     drafts.putBack(draftKey, taken);
     return false;
   }
   try {
     state.events = visibleEvents(await postNote(text, at.file ?? null, at.line ?? null, at.content ?? null, at.chapter ?? null, at.parent ?? null, images.map((x) => x.a)));
-    pendingImages.delete(imageKey(draftKey));
     await refreshChapterStates();
   } catch (e) {
+    // Put back what didn't go, ahead of anything added since.
+    pendingImages.set(k, [...images, ...(pendingImages.get(k) ?? []).filter((x) => !images.some((y) => y.a.path === x.a.path))]);
     // Put it back: a failed send must not cost the reviewer what they wrote.
     drafts.putBack(draftKey, taken);
     state.error = String(e);
@@ -490,9 +495,16 @@ function addImages(key: string, files: File[]): Promise<void> {
 }
 
 async function saveImages(key: string, k: string, files: File[]): Promise<void> {
+  // The review it was dropped into, which the save must still be in.
+  const review = state.activeReview;
   const images = files.filter((f) => f.type.startsWith("image/"));
   if (!images.length) state.error = "Only images can go with a message: PNG, JPEG, GIF or WebP.";
   for (const f of images) {
+    // Said before it is read and sent, not after.
+    if (f.size > 20 * 1024 * 1024) {
+      state.error = `${f.name || "That image"} is over 20 MB, the most an attachment can be.`;
+      continue;
+    }
     if (!IMAGE_TYPES.includes(f.type)) {
       state.error = `${f.name || "That image"} is ${f.type}; only PNG, JPEG, GIF and WebP images can be attached.`;
       continue;
@@ -504,7 +516,7 @@ async function saveImages(key: string, k: string, files: File[]): Promise<void> 
         r.onerror = () => fail(r.error);
         r.readAsDataURL(f);
       });
-      const a = await saveAttachment(url.slice(url.indexOf(",") + 1), f.type);
+      const a = await saveAttachment(url.slice(url.indexOf(",") + 1), f.type, review);
       const list = pendingImages.get(k) ?? [];
       if (!list.some((x) => x.a.path === a.path)) list.push({ a, url });
       pendingImages.set(k, list);
@@ -548,7 +560,9 @@ function composer(key: string, placeholder: string, rows: number, onSubmit: () =
       if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); onSubmit(); }
       if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); onCancel(); }
     },
-    onPaste: images ? (e) => take(e, (e as ClipboardEvent).clipboardData?.files) : undefined,
+    // Copied text comes with a picture of itself from some apps (cells
+    // from a spreadsheet): text on the clipboard is pasted as text.
+    onPaste: images ? (e) => { const cb = (e as ClipboardEvent).clipboardData; if (!cb?.getData("text/plain")) take(e, cb?.files); } : undefined,
     onDragOver: images ? (e) => { if ([...((e as DragEvent).dataTransfer?.items ?? [])].some((i) => i.kind === "file")) { e.preventDefault(); field.classList.add("drop-target"); } } : undefined,
     onDragLeave: images ? () => field.classList.remove("drop-target") : undefined,
     onDrop: images ? (e) => { field.classList.remove("drop-target"); take(e, (e as DragEvent).dataTransfer?.files); } : undefined,
@@ -2841,20 +2855,25 @@ function openQuestionList(): Question[] {
 
 /** Send the answer in a composer, which settles the question. */
 async function answer(q: Question, key: string): Promise<void> {
+  await savingImages.get(imageKey(key));
   const taken = drafts.take(key);
   const text = taken.trim();
-  if (!text) {
+  const k = imageKey(key);
+  const images = pendingImages.get(k) ?? [];
+  pendingImages.delete(k);
+  if (!text && !images.length) {
     drafts.putBack(key, taken);
     return;
   }
   try {
     // What is on screen is what is being answered.
     const seen = Math.max(q.event.seq, ...threadOf(q.event.seq).map((e) => e.seq));
-    state.events = visibleEvents(await answerQuestion(q.event.seq, text, seen));
+    state.events = visibleEvents(await answerQuestion(q.event.seq, text, seen, images.map((x) => x.a)));
     if (answeringNow() === q.event.seq) answeringIn = null;
     markRead(q.event.seq);
     await refreshChapterStates();
   } catch (e) {
+    pendingImages.set(k, [...images, ...(pendingImages.get(k) ?? [])]);
     drafts.putBack(key, taken);
     state.error = String(e);
   }
@@ -2946,7 +2965,7 @@ function renderQuestionsPanel(): HTMLElement | "" {
           )
         : "",
       isOpen && answeringNow() === seq && threadOf(seq).length === 1
-        ? composer(key, `Answer ${qName(q)}. Enter sends it and settles the question; Esc to cancel.`, 2, () => void answer(q, key), () => { answeringIn = null; render(); }, false)
+        ? composer(key, `Answer ${qName(q)}. Enter sends it and settles the question; Esc to cancel.`, 2, () => void answer(q, key), () => { answeringIn = null; render(); })
         : "",
     );
   };
@@ -3046,7 +3065,7 @@ function renderQuestionThread(q: Question): HTMLElement {
       "div",
       { class: "chat-foot" },
       q.state === "open" && !state.decided
-        ? composer(key, `Answer ${qName(q)}. Enter sends it and settles the question.`, 3, () => void answer(q, key), closeChatThread, false)
+        ? composer(key, `Answer ${qName(q)}. Enter sends it and settles the question.`, 3, () => void answer(q, key), closeChatThread)
         : replyComposer(key, root, events, "Reply. Enter to send, Esc for all threads.", closeChatThread),
       // To ask something back before deciding, without settling it.
       q.state === "open" && !state.decided

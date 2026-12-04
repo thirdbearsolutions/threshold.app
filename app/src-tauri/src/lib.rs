@@ -1154,9 +1154,14 @@ fn post_note(
 /// Save an image the reviewer dropped or pasted into a composer, into
 /// the review's assets folder, ready to go with the note they send.
 #[tauri::command]
-fn save_attachment(app: AppHandle, data: String, media_type: String) -> Result<threshold_core::Attachment, String> {
+fn save_attachment(app: AppHandle, data: String, media_type: String, review: Option<String>) -> Result<threshold_core::Attachment, String> {
     use base64::Engine;
     let path = session_path_for(&app).ok_or("this review has no session log")?;
+    // The image belongs to the review it was dropped into, which may no
+    // longer be the open one by the time it arrives.
+    if review.is_some_and(|r| r != path.display().to_string()) {
+        return Err("you switched reviews while that image was being saved; drop it in again".into());
+    }
     let bytes = base64::engine::general_purpose::STANDARD.decode(data.as_bytes()).map_err(|_| "that image could not be read".to_string())?;
     threshold_core::save_attachment(&path, &bytes, &media_type)
 }
@@ -1174,14 +1179,18 @@ pub(crate) fn attachment_data_url(log: &Path, path: &str) -> Result<String, Stri
     if !threshold_core::is_attachment_of(log, path) {
         return Err(format!("{path} is not in this review's attachments folder"));
     }
-    let mime = match Path::new(path).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase().as_str() {
+    let real = Path::new(path).canonicalize().map_err(|e| format!("reading {path}: {e}"))?;
+    if std::fs::metadata(&real).map_err(|e| format!("reading {path}: {e}"))?.len() > threshold_core::MAX_ATTACHMENT_BYTES as u64 {
+        return Err(format!("{path} is larger than an attachment can be"));
+    }
+    let mime = match real.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase().as_str() {
         "png" => "image/png",
         "jpg" | "jpeg" => "image/jpeg",
         "gif" => "image/gif",
         "webp" => "image/webp",
         _ => return Err(format!("{path} is not an image Threshold shows")),
     };
-    let bytes = std::fs::read(path).map_err(|e| format!("reading {path}: {e}"))?;
+    let bytes = std::fs::read(&real).map_err(|e| format!("reading {path}: {e}"))?;
     Ok(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
 }
 
@@ -1284,16 +1293,20 @@ pub(crate) fn append_resolved(path: &Path, revision: Option<String>, thread: u64
 /// The reviewer answering one of Claude's questions: their answer as a
 /// note in the question's thread, then the question settled by it.
 #[tauri::command]
-fn answer_question(app: AppHandle, question: u64, text: String, seen: u64) -> Result<Vec<Event>, String> {
+fn answer_question(app: AppHandle, question: u64, text: String, seen: u64, attachments: Option<Vec<threshold_core::Attachment>>) -> Result<Vec<Event>, String> {
     let path = session_path_for(&app).ok_or("this review has no session log")?;
     let revision = app.state::<SessionState>().revision.lock().unwrap().clone();
-    append_answer(&path, revision, question, text, seen)
+    append_answer_with(&path, revision, question, text, seen, attachments.unwrap_or_default())
+}
+
+pub(crate) fn append_answer(path: &Path, revision: Option<String>, question: u64, text: String, seen: u64) -> Result<Vec<Event>, String> {
+    append_answer_with(path, revision, question, text, seen, Vec::new())
 }
 
 /// `seen` is the last message of the question's thread the reviewer had
 /// on screen. As with resolving a thread, an answer is refused when
 /// Claude has said more since: it may have changed the question.
-pub(crate) fn append_answer(path: &Path, revision: Option<String>, question: u64, text: String, seen: u64) -> Result<Vec<Event>, String> {
+pub(crate) fn append_answer_with(path: &Path, revision: Option<String>, question: u64, text: String, seen: u64, attachments: Vec<threshold_core::Attachment>) -> Result<Vec<Event>, String> {
     let events = threshold_core::read_session(path);
     let Some(q) = threshold_core::questions(&events).into_iter().find(|q| q.seq == question) else {
         return Err("there is no such question in this review".into());
@@ -1309,14 +1322,18 @@ pub(crate) fn append_answer(path: &Path, revision: Option<String>, question: u64
     if threshold_core::thread(&events, question).iter().any(|e| e.seq > seen) {
         return Err("More was said under this question while you were answering. Read it, then answer.".into());
     }
-    if text.trim().is_empty() {
+    if text.trim().is_empty() && attachments.is_empty() {
         return Err("an answer needs some text".into());
     }
-    let note = threshold_core::append_event(
+    if let Some(a) = attachments.iter().find(|a| !threshold_core::is_attachment_of(path, &a.path)) {
+        return Err(format!("{} is not in this review's attachments folder", a.path));
+    }
+    let note = threshold_core::append_attached(
         path,
         Author::Human,
         revision.clone(),
         Body::Note { text, file: None, line: None, line_content: None, chapter: None, in_reply_to: Some(question), flag: None },
+        attachments,
     )
     .map_err(|e| format!("writing to the session log: {e}"))?;
     threshold_core::append_event(path, Author::Human, revision, Body::Settled { question, resolved_by: Some(note.seq), withdrawn: false })
@@ -1921,6 +1938,12 @@ mod tests {
         assert!(crate::attachment_data_url(&log, &mine.path).unwrap().starts_with("data:image/png;base64,"));
         assert!(crate::attachment_data_url(&log, &theirs.path).is_err(), "only this review's own");
         assert!(crate::attachment_data_url(&log, "/etc/passwd").is_err());
+
+        // An answer to a question can carry one too.
+        threshold_core::append_event(&log, threshold_core::Author::Agent, None, threshold_core::Body::Question { title: "Which?".into(), text: None, options: vec![], recommendation: None, thread: None }).unwrap();
+        assert!(crate::append_answer_with(&log, None, 2, "".into(), 2, vec![theirs]).is_err());
+        let events = crate::append_answer_with(&log, None, 2, "this".into(), 2, vec![mine.clone()]).unwrap();
+        assert_eq!(events[2].attachments, vec![mine]);
     }
 
     #[test]

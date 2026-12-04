@@ -483,7 +483,13 @@ fn threads_in(inbox: &std::path::Path) -> Threads {
             let messages = thread
                 .iter()
                 .filter_map(|e| match &e.body {
-                    Body::Note { text, .. } | Body::Reply { text, .. } => Some(Message { seq: e.seq, from: e.from, text: text.clone(), at_ms: e.at_ms }),
+                    Body::Note { text, .. } | Body::Reply { text, .. } => {
+                        // The phone doesn't show images yet; it says they are there.
+                        let n = e.attachments.len();
+                        let pics = match n { 0 => String::new(), 1 => "🖼 1 image (open it on the Mac)".into(), _ => format!("🖼 {n} images (open them on the Mac)") };
+                        let text = match (text.trim().is_empty(), pics.is_empty()) { (_, true) => text.clone(), (true, false) => pics, (false, false) => format!("{text}\n\n{pics}") };
+                        Some(Message { seq: e.seq, from: e.from, text, at_ms: e.at_ms })
+                    }
                     Body::Question { .. } => {
                         let n = questions.iter().find(|q| q.seq == e.seq).map_or(0, |q| q.number);
                         Some(Message { seq: e.seq, from: e.from, text: question_text(n, &e.body), at_ms: e.at_ms })
@@ -880,7 +886,8 @@ mod tests {
     async fn serve_a_copy_of_the_inbox() {
         let copy = tempfile::tempdir().unwrap();
         let real = threshold_core::inbox_dir(&PathBuf::from(std::env::var("HOME").unwrap()));
-        for e in std::fs::read_dir(real).unwrap().flatten() {
+        // The logs; their .assets folders are left behind.
+        for e in std::fs::read_dir(real).unwrap().flatten().filter(|e| e.path().is_file()) {
             std::fs::copy(e.path(), copy.path().join(e.file_name())).unwrap();
         }
         // Kept across runs, so a restart is the same machine with the same

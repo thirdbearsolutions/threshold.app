@@ -345,7 +345,7 @@ each is its own thread.
 - **`kind: "note"`** — a question or an annotation. `file`, `line` and
   `line_content` are set when it is attached to a line; `line_content` is
   how you find the code, since line numbers shift once you revise.
-- **`attachments`** on a note — images the reviewer dropped or pasted
+- **`attachments`** on a note (an answer to a question included) — images the reviewer dropped or pasted
   in, `[{"path":"/…/<log>.assets/<hash>.png","media_type":"image/png"}]`.
   The path is absolute: **Read each image before you answer**, since it
   is often the whole point of the note (a screenshot of what they see).
@@ -389,14 +389,23 @@ beside the log named after it, `<log without .jsonl>.assets/`, and
 list it on your reply or note:
 
 ```bash
-mkdir -p ~/.threshold/reviews/2026-09-10-143005-shop.assets
-cp /tmp/after.png ~/.threshold/reviews/2026-09-10-143005-shop.assets/after.png
-~/.claude/skills/threshold-review/threshold-log append ~/.threshold/reviews/2026-09-10-143005-shop.jsonl '{"kind":"reply","in_reply_to":2,"text":"Here it is after the fix.","attachments":[{"path":"/Users/you/.threshold/reviews/2026-09-10-143005-shop.assets/after.png","media_type":"image/png"}]}'
+A=~/.threshold/reviews/2026-09-10-143005-shop.assets
+mkdir -p "$A"
+N=$(shasum -a 256 /tmp/after.png | cut -c1-16).png    # sha256sum on Linux
+cp /tmp/after.png "$A/.$N.part" && mv "$A/.$N.part" "$A/$N"
+echo "$A/$N"    # the absolute path to put in the event
+~/.claude/skills/threshold-review/threshold-log append ~/.threshold/reviews/2026-09-10-143005-shop.jsonl '{"kind":"reply","in_reply_to":2,"text":"Here it is after the fix.","attachments":[{"path":"/Users/you/.threshold/reviews/2026-09-10-143005-shop.assets/3f9e1c2b7a0d4e51.png","media_type":"image/png"}]}'
 ```
 
-`path` must be absolute (no `~`) and inside that folder; Threshold
-shows nothing from anywhere else, and says so. PNG, JPEG, GIF and WebP
-are shown.
+Name each file by its content, as above, never a fixed name like
+`after.png`: a second image under the same name would replace the
+first under an earlier message. Copy it in under a hidden name and
+rename it, so Threshold never shows half a file. Copy the file in
+before you append the event that names it.
+
+`path` must be absolute (no `~`) and inside that log's own folder;
+Threshold shows nothing from anywhere else, and says so, and
+`threshold-log` refuses it. PNG, JPEG, GIF and WebP are shown.
 
 **Resolving a thread.** A thread that is settled can be folded away,
 by either side:
