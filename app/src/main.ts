@@ -21,6 +21,7 @@ import { initTheme, isDark } from "./theme";
 import { openPicker } from "./picker";
 import { runTour, tourRunning, type TourStep } from "./tour";
 import { isRetired } from "./diagnostics";
+import { excerpt, grouped, matchRanges, pieces, search, step as stepHit, type Hit, type Searchable } from "./search";
 
 const state = {
   repoPath: null as string | null,
@@ -1071,6 +1072,7 @@ function prose(text: string, cls: string, inline = false): HTMLElement {
   // markdown-it with HTML disabled: every tag here is one it wrote.
   el.innerHTML = html;
   dressLinks(el);
+  if (findOn("discussion")) markIn(el);
   return el;
 }
 
@@ -1718,8 +1720,9 @@ function renderLine(path: string, kind: "added" | "removed" | "context", content
       flag ? h("span", { class: `gutter-flag ${flag}`, text: flagGlyph(flag) }) : "",
       h("span", { class: "gutter-n", text: n === null ? "" : String(n) }),
     ),
-    h("span", { class: "diff-text", text: `${prefix}${content}` }),
+    findOn("code") ? h("span", { class: "diff-text" }, prefix, ...marked(content)) : h("span", { class: "diff-text", text: `${prefix}${content}` }),
   );
+  if (findOn("code") && isCurrentLine(path, kind, content, n)) row.classList.add("find-current");
   const attached = notes.map((note) => renderInlineNote(note, placeOf(note)?.status === "outdated"));
   return [row, ...attached, ...(composing ? [renderComposer()] : [])];
 }
@@ -2266,7 +2269,15 @@ function jumpToAnchor(note: SessionEvent): void {
   }
   const at = placeOf(note);
   if (!at) return;
-  // A note sits on a source line, which only the diff has.
+  goToLine(at.file, at.line, before);
+}
+
+/** Take the review pane to a line of a file, as `jumpToAnchor` does for
+ *  a thread. `before` is the history's length before any move this
+ *  action made, so the whole jump is one step back. */
+function goToLine(file: string, line: number, before = nav.back.length): void {
+  const at = { file, line };
+  // A line is a source line, which only the diff has.
   if (mdMode(at.file) === "rendered") setMdMode(at.file, "diff");
   const i = chapterOfFile(at.file, at.line);
   if (state.view2 === "narrative" && i >= 0) jumpToChapter(i);
@@ -2280,7 +2291,10 @@ function jumpToAnchor(note: SessionEvent): void {
   // render() is synchronous, so the row already exists. Instant rather
   // than smooth: an animation still running when the next render lands is
   // cut off halfway, and the reader is left at neither place.
-  const el = document.querySelector<HTMLElement>(`[data-line="${CSS.escape(`${at.file}#${at.line}`)}"]`);
+  // A line removed at the very end of a hunk sits one past its last
+  // line, so the line above stands in for it.
+  const row = (n: number) => document.querySelector<HTMLElement>(`[data-line="${CSS.escape(`${at.file}#${n}`)}"]`);
+  const el = row(at.line) ?? row(at.line - 1);
   if (!el) return;
   el.scrollIntoView({ block: "center" });
   const pane = el.closest<HTMLElement>("[data-scroll]");
@@ -2335,6 +2349,226 @@ function openCount(): number {
 function openFirstOpenThread(): void {
   const first = openThreads(state.events)[0];
   if (first) openChatThread(first.seq);
+}
+
+// ---- Finding in the review -------------------------------------------
+
+/** What a hit leads to: a line of the diff, a thread, a chapter of the
+ *  narrative, or the brief. */
+type FindTarget =
+  | { kind: "line"; file: string; line: number; n: number | null; content: string; removed: boolean }
+  | { kind: "thread"; root: number }
+  | { kind: "chapter"; index: number }
+  | { kind: "brief" };
+
+/** The find bar. Its text is a draft ("find"), so it survives renders
+ *  with its cursor, like every other field. */
+const find = { open: false, scope: "both" as "code" | "discussion" | "both", token: false, current: -1, list: true };
+
+function findQuery(): string {
+  return find.open ? drafts.get("find") : "";
+}
+
+/** Whether the find bar is open with something in it, searching `what`. */
+function findOn(what: "code" | "discussion"): boolean {
+  return !!findQuery().trim() && (find.scope === "both" || find.scope === what);
+}
+
+/** Text with each match of the find bar's query in a mark. */
+function marked(text: string): (string | HTMLElement)[] {
+  return pieces(text, matchRanges(text, findQuery(), find.token)).map((p) => (p.hit ? h("mark", { class: "find-mark", text: p.text }) : p.text));
+}
+
+/** Mark the query's matches in rendered Markdown, text node by text
+ *  node, so no tag markdown-it wrote is touched. */
+function markIn(el: HTMLElement): void {
+  const q = findQuery();
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  const nodes: Text[] = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode as Text);
+  for (const t of nodes) {
+    const r = matchRanges(t.data, q, find.token);
+    if (!r.length) continue;
+    t.replaceWith(...pieces(t.data, r).map((p) => (p.hit ? h("mark", { class: "find-mark", text: p.text }) : p.text)));
+  }
+}
+
+/** Everything the find bar looks through, in the order next steps
+ *  through it: the diff file by file, then the conversation. */
+function searchables(): Searchable<FindTarget>[] {
+  const out: Searchable<FindTarget>[] = [];
+  if (find.scope !== "discussion") {
+    for (const f of state.files) {
+      const path = fileKey(f);
+      if (!path || f.binary) continue;
+      for (const hunk of f.hunks) {
+        for (const r of hunkRows(hunk).rows) {
+          out.push({ text: r.content, group: path, target: { kind: "line", file: path, line: r.n ?? r.at, n: r.n, content: r.content, removed: r.kind === "removed" } });
+        }
+      }
+    }
+  }
+  if (find.scope !== "code" && state.session) {
+    const brief = [...state.events].reverse().find((e) => e.kind === "brief");
+    if (brief) {
+      for (const t of [brief.title ?? "", brief.summary ?? "", ...(brief.implications ?? [])]) {
+        if (t) out.push({ text: proseText(t), group: "The brief", target: { kind: "brief" } });
+      }
+    }
+    (state.bundle?.chapters ?? []).forEach((c, i) => {
+      for (const t of [c.title, c.summary]) if (t) out.push({ text: proseText(t), group: `Chapter ${i + 1} · ${c.title}`, target: { kind: "chapter", index: i } });
+    });
+    for (const e of state.events) {
+      if ((e.kind !== "note" && e.kind !== "reply") || !e.text) continue;
+      const root = state.events.find((x) => x.seq === rootOf(e)) ?? e;
+      const where = anchorKind(root) === "global" ? "the whole change" : anchorLabel(root);
+      out.push({ text: proseText(e.text), group: `Thread · ${where} · ${proseText(root.text ?? "").slice(0, 40)}`, target: { kind: "thread", root: root.seq } });
+    }
+  }
+  return out;
+}
+
+/** The hits for what is on screen now. Kept between calls, since every
+ *  row of the diff asks whether it is the current one. */
+let findMemo: { key: unknown[]; hits: Hit<FindTarget>[] } | null = null;
+function findHits(): Hit<FindTarget>[] {
+  const key = [findQuery(), find.scope, find.token, state.files, state.events, state.bundle, state.session];
+  if (findMemo && findMemo.key.length === key.length && findMemo.key.every((k, i) => k === key[i])) return findMemo.hits;
+  const hits = search(searchables(), findQuery(), find.token);
+  findMemo = { key, hits };
+  return hits;
+}
+
+/** Whether a row of the diff is the hit the find bar is on. */
+function isCurrentLine(path: string, kind: "added" | "removed" | "context", content: string, n: number | null): boolean {
+  const hit = findHits()[find.current];
+  if (!hit || hit.target.kind !== "line") return false;
+  const t = hit.target;
+  return t.file === path && t.content === content && t.removed === (kind === "removed") && (kind === "removed" || t.n === n);
+}
+
+function openFind(): void {
+  if (!state.repoPath) return;
+  find.open = true;
+  find.list = true;
+  drafts.focus("find");
+  render();
+  // Select what is there, so typing replaces the last search.
+  document.querySelector<HTMLInputElement>("input[data-draft=find]")?.select();
+}
+
+function closeFind(): void {
+  find.open = false;
+  find.current = -1;
+  render();
+}
+
+/** Go to the hit at `index`: its line, its thread, its chapter. */
+function goToHit(index: number): void {
+  const hits = findHits();
+  const hit = hits[index];
+  if (!hit) return;
+  find.current = index;
+  // The list would cover the line it leads to. "List" brings it back.
+  find.list = false;
+  const t = hit.target;
+  // The box keeps the keyboard, so Enter goes on to the next one.
+  drafts.focus("find");
+  if (t.kind === "line") {
+    render();
+    goToLine(t.file, t.line);
+  } else if (t.kind === "thread") {
+    openChatThread(t.root);
+    drafts.focus("find");
+    render();
+  } else if (t.kind === "chapter") {
+    if (state.view2 !== "narrative") setView("narrative");
+    jumpToChapter(t.index);
+  } else {
+    state.chatThread = null;
+    render();
+    document.querySelector<HTMLElement>(".chat-brief")?.scrollIntoView({ block: "start" });
+  }
+}
+
+function stepFind(by: 1 | -1): void {
+  goToHit(stepHit(find.current, findHits().length, by));
+}
+
+/** The find bar: a search across the review's code and its discussion,
+ *  with the hits listed under their file or thread. */
+function renderFind(): HTMLElement | "" {
+  if (!find.open) return "";
+  const q = findQuery();
+  const hits = q.trim() ? findHits() : [];
+  const scopeBtn = (s: typeof find.scope, label: string, title: string) =>
+    h("button", { class: `toggle-btn${find.scope === s ? " active" : ""}`, text: label, title, onClick: () => { find.scope = s; find.current = -1; drafts.focus("find"); render(); } });
+  const groups = grouped(hits);
+  return h(
+    "div",
+    { class: "find-bar", role: "search" },
+    h(
+      "div",
+      { class: "find-row" },
+      h("input", {
+        class: "field find-field",
+        "data-draft": "find",
+        placeholder: state.session ? "Find in code and discussion" : "Find in the diff",
+        title: "Case is ignored unless you type a capital. Enter for the next match, Shift+Enter for the one before, Esc to close.",
+        spellcheck: "false",
+        onInput: (e) => { drafts.input("find", (e.target as HTMLInputElement).value); find.current = -1; find.list = true; render(); },
+        onKeyDown: (e) => {
+          const ev = e as KeyboardEvent;
+          if (ev.isComposing) return;
+          if (ev.key === "Enter") { ev.preventDefault(); stepFind(ev.shiftKey ? -1 : 1); }
+          if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); closeFind(); }
+        },
+      }),
+      h("span", { class: "find-count", text: !q.trim() ? "" : hits.length ? `${find.current >= 0 ? find.current + 1 : "–"} of ${hits.length}` : "no matches" }),
+      h("button", { class: "btn ghost small", text: "↑", title: "Previous match (Shift+Enter)", disabled: !hits.length, onClick: () => stepFind(-1) }),
+      h("button", { class: "btn ghost small", text: "↓", title: "Next match (Enter)", disabled: !hits.length, onClick: () => stepFind(1) }),
+      state.session
+        ? h(
+            "div",
+            { class: "toggle-group find-scope" },
+            scopeBtn("code", "Code", "Only the diff"),
+            scopeBtn("discussion", "Discussion", "Only the brief, chapters, notes, flags and replies"),
+            scopeBtn("both", "Both", "The diff and the discussion"),
+          )
+        : "",
+      h(
+        "label",
+        { class: "find-token", title: "Match a whole identifier only: product_ids won't match inside visible_product_ids" },
+        h("input", { type: "checkbox", checked: find.token, onChange: (e) => { find.token = (e.target as HTMLInputElement).checked; find.current = -1; drafts.focus("find"); render(); } }),
+        "Whole token",
+      ),
+      hits.length ? h("button", { class: "btn ghost small", text: find.list ? "Hide list" : "List", onClick: () => { find.list = !find.list; drafts.focus("find"); render(); } }) : "",
+      h("button", { class: "btn ghost small", text: "×", title: "Close (Esc)", onClick: closeFind }),
+    ),
+    hits.length && find.list
+      ? h(
+          "div",
+          { class: "find-results", "data-scroll": scrollKey("find") },
+          ...groups.map((g) =>
+            h(
+              "div",
+              { class: "find-group" },
+              h("div", { class: "find-group-head", text: `${g.group} · ${g.hits.length}` }),
+              ...g.hits.map(({ hit, index }) => {
+                const ex = excerpt(hit.text, hit.ranges);
+                const t = hit.target;
+                return h(
+                  "button",
+                  { class: `find-hit${index === find.current ? " current" : ""}`, onClick: () => goToHit(index) },
+                  t.kind === "line" ? h("span", { class: `find-line${t.removed ? " removed" : ""}`, text: t.removed ? "−" : String(t.line) }) : "",
+                  h("span", { class: "find-text" }, ...pieces(ex.text, ex.ranges).map((p) => (p.hit ? h("mark", { class: "find-mark", text: p.text }) : p.text))),
+                );
+              }),
+            ),
+          ),
+        )
+      : "",
+  );
 }
 
 function renderChat(): HTMLElement {
@@ -2864,6 +3098,7 @@ function render(): void {
             h(
               "div",
               { class: "main-col" },
+              renderFind(),
               // The navigator swaps with the view: files have a file
               // list, the narrative has a table of contents. Same slot,
               // same job — know where you are, jump somewhere else.
@@ -2884,7 +3119,7 @@ function render(): void {
         : h(
             "div",
             { class: "solo" },
-            h("div", { class: "main-col" }, renderFileList(), h("div", { class: "reading" }, renderDrift(), renderDiffView())),
+            h("div", { class: "main-col" }, renderFind(), renderFileList(), h("div", { class: "reading" }, renderDrift(), renderDiffView())),
             h("div", { class: "footer" }, renderFacts(state.summary), renderActionBar()),
           ),
     );
@@ -2927,6 +3162,7 @@ async function init(): Promise<void> {
   });
   await listen("open-settings", () => openPicker(false));
   await listen("open-folder", () => void openFolder());
+  await listen("find", () => openFind());
   await listen("start-tour", () => void startTour());
   window.addEventListener("threshold:tour", () => void startTour());
   state.skill = await skillStatus().catch(() => null);
@@ -3148,6 +3384,13 @@ document.addEventListener("click", onLinkEvent);
 document.addEventListener("auxclick", onLinkEvent);
 
 window.addEventListener("keydown", (e) => {
+  // ⌘S finds in the review. The menu item has the same shortcut, which
+  // the Mac app gets first; this is for wherever it doesn't.
+  if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "s") {
+    e.preventDefault();
+    openFind();
+    return;
+  }
   if (e.key === "Escape" && state.openThread != null) {
     e.preventDefault();
     closeThread();
