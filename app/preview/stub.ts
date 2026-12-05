@@ -79,6 +79,7 @@ const handlers: Record<string, (a: any) => unknown> = {
   },
   attachment_image: async (a) => {
     const url = images.get(a.path);
+    if (!url && String(a.path).startsWith(`/Users/you/.threshold/reviews/${REVIEW.replace(/\.jsonl$/, "")}.assets/`)) throw `${a.path} was not found`;
     if (!url) throw `${a.path} is not in this review's attachments folder`;
     // ?images' videos are recorded in the browser on first view, so the
     // fixture carries no video file.

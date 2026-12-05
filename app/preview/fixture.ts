@@ -251,7 +251,7 @@ if (typeof location !== "undefined" && new URLSearchParams(location.search).has(
     { path: `${dir}/c3.webm`, media_type: "video/webm", caption: "1440px: fades in over 2s", poster: `${dir}/c3-poster.png` },
     { path: `${dir}/d4.webm`, media_type: "video/webm", caption: "390px: same fade" },
     { path: `${dir}/b2.png`, media_type: "image/png", caption: "where it settles" },
-    { path: "/tmp/playwright/gone.mp4", media_type: "video/mp4" },
+    { path: `${dir}/e5.mp4`, media_type: "video/mp4", caption: "deleted since" },
   ] });
 }
 

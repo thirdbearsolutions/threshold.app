@@ -1178,6 +1178,14 @@ fn attachment_image(app: AppHandle, path: String) -> Result<String, String> {
 pub(crate) fn attachment_data_url(log: &Path, path: &str) -> Result<String, String> {
     use base64::Engine;
     if !threshold_core::is_attachment_of(log, path) {
+        // A file named in its own folder that isn't there (yet, or any
+        // more) says so, rather than reading as a file from elsewhere.
+        let assets = threshold_core::assets_dir(log).canonicalize().ok();
+        let p = Path::new(path);
+        let here = p.is_absolute() && !path.contains("/../") && p.parent().and_then(|d| d.canonicalize().ok()) == assets && assets.is_some();
+        if here && !p.exists() {
+            return Err(format!("{path} was not found"));
+        }
         return Err(format!("{path} is not in this review's attachments folder"));
     }
     let real = Path::new(path).canonicalize().map_err(|e| format!("reading {path}: {e}"))?;
@@ -1934,7 +1942,9 @@ mod tests {
         assert_eq!(events[0].attachments, vec![mine.clone()], "an image alone is a message");
         assert!(crate::attachment_data_url(&log, &mine.path).unwrap().starts_with("data:image/png;base64,"));
         assert!(crate::attachment_data_url(&log, &theirs.path).is_err(), "only this review's own");
-        assert!(crate::attachment_data_url(&log, "/etc/passwd").is_err());
+        assert!(crate::attachment_data_url(&log, "/etc/passwd").unwrap_err().contains("not in this review"));
+        let gone = format!("{}/gone.mp4", std::path::Path::new(&mine.path).parent().unwrap().display());
+        assert_eq!(crate::attachment_data_url(&log, &gone).unwrap_err(), format!("{gone} was not found"), "missing from its own folder says so");
 
         // An answer to a question can carry one too.
         threshold_core::append_event(&log, threshold_core::Author::Agent, None, threshold_core::Body::Question { title: "Which?".into(), text: None, options: vec![], recommendation: None, thread: None }).unwrap();

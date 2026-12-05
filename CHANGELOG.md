@@ -6,7 +6,7 @@ What changed in Threshold, newest first, for anyone deciding whether to update.
 
 ### Added
 
-- Your agent can now answer with a short screen recording as well as a screenshot. Both show as thumbnails under its reply, with an optional caption. Click one to see it full size: a video plays on a loop, and the arrow keys step through the rest. The files are kept beside the review, so they outlive a cleared temp folder.
+- Your agent can now answer with a short screen recording as well as a screenshot. Both show as thumbnails under its reply. Click one to see it full size: a video plays on a loop, and the arrow keys step through the rest. The files are kept beside the review, so they outlive a cleared temp folder.
 
 ## 2026-12-04
 

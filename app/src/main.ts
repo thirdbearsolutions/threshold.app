@@ -112,7 +112,7 @@ const state = {
   // leaves the chat pane exactly as it was.
   openThread: null as number | null,
   // A message's images and videos shown full size, and which of them.
-  lightbox: null as { items: Attachment[]; index: number } | null,
+  lightbox: null as { items: Attachment[]; index: number; opener?: string } | null,
   // The thread open in the chat pane, or null for the channel. Belongs to
   // the chat pane, and nothing the review pane does moves it.
   chatThread: null as number | null,
@@ -601,7 +601,8 @@ function composer(key: string, placeholder: string, rows: number, onSubmit: () =
 function saysText(e: SessionEvent): string {
   const words = proseText(e.text ?? "");
   const pics = attachmentsLabel(e.attachments);
-  return words && pics ? `${words} · ${pics}` : words || pics;
+  // The count first: a clipped preview would cut it off the end.
+  return words && pics ? `${pics} · ${words}` : words || pics;
 }
 
 /** Each attachment's data: URL once loaded, by path, or why it couldn't be. */
@@ -658,8 +659,9 @@ function renderAttachments(e: SessionEvent): HTMLElement | "" {
     "div",
     { class: "msg-images" },
     ...items.map((a, index) => {
-      const video = isVideo(a);
       const got = mediaUrl(a.path);
+      // Shown as what the file is, whatever the event declared.
+      const video = typeof got === "string" && got !== "loading" ? got.startsWith("data:video/") : isVideo(a);
       const caption = a.caption ? h("span", { class: "msg-image-caption", text: a.caption }) : "";
       if (typeof got === "string" && got !== "loading") {
         let face: HTMLElement;
@@ -670,11 +672,11 @@ function renderAttachments(e: SessionEvent): HTMLElement | "" {
             ? h("img", { src: poster, alt: a.caption || "attached video" })
             : videoNode(`thumb|${e.seq}|${index}`, got, false);
         }
-        const open = () => { state.lightbox = { items, index }; render(); };
+        const open = () => { state.lightbox = { items, index, opener: `${e.seq}|${index}` }; render(); };
         return h(
           "figure",
           { class: `msg-media${video ? " video" : ""}` },
-          h("button", { class: "msg-image", title: `${a.caption ? `${a.caption}\n` : ""}${a.path}\nOpen full size`, onClick: open }, face, video ? h("span", { class: "msg-play", "aria-hidden": "true", text: "▶" }) : ""),
+          h("button", { class: "msg-image", "data-media": `${e.seq}|${index}`, title: `${a.caption ? `${a.caption}\n` : ""}${a.path}\nOpen full size`, onClick: open }, face, video ? h("span", { class: "msg-play", "aria-hidden": "true", text: "▶" }) : ""),
           caption,
         );
       }
@@ -695,6 +697,39 @@ function renderAttachments(e: SessionEvent): HTMLElement | "" {
   );
 }
 
+/** Close the full-size view, and give the keyboard back to the
+ *  thumbnail it was opened from. */
+function closeLightbox(): void {
+  const opener = state.lightbox?.opener;
+  state.lightbox = null;
+  render();
+  if (opener) document.querySelector<HTMLElement>(`.msg-image[data-media="${opener}"]`)?.focus();
+}
+
+/** Keys for the full-size view, taken before anything else sees them:
+ *  a video's own controls keep the focus once clicked, and would
+ *  otherwise swallow the arrows and Esc. Tab stays inside the view. */
+function lightboxKeys(e: KeyboardEvent): void {
+  if (!state.lightbox) return;
+  if (e.key === "Escape") {
+    e.preventDefault();
+    e.stopPropagation();
+    closeLightbox();
+  } else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && state.lightbox.items.length > 1) {
+    e.preventDefault();
+    e.stopPropagation();
+    stepLightbox(e.key === "ArrowLeft" ? -1 : 1);
+  } else if (e.key === "Tab") {
+    const box = document.querySelector<HTMLElement>(".lightbox");
+    const stops = box ? [...box.querySelectorAll<HTMLElement>("button, video")] : [];
+    if (!stops.length) return;
+    e.preventDefault();
+    const at = stops.indexOf(document.activeElement as HTMLElement);
+    stops[stepIndex(at < 0 ? (e.shiftKey ? 0 : -1) : at, stops.length, e.shiftKey ? -1 : 1)].focus();
+  }
+}
+window.addEventListener("keydown", lightboxKeys, true);
+
 /** Step the full-size view through the message's attachments. */
 function stepLightbox(by: number): void {
   if (!state.lightbox || state.lightbox.items.length < 2) return;
@@ -713,14 +748,14 @@ function renderLightbox(): HTMLElement | "" {
   }
   const a = box.items[box.index];
   if (!a) return "";
-  const close = () => { state.lightbox = null; render(); };
+  const close = closeLightbox;
   const got = mediaUrl(a.path);
   const key = `full|${a.path}`;
   // Only the one on screen plays.
   for (const [k, v] of videoNodes) if (k.startsWith("full|") && k !== key) { v.pause(); videoNodes.delete(k); }
   const media =
     typeof got === "string" && got !== "loading"
-      ? isVideo(a)
+      ? got.startsWith("data:video/")
         ? videoNode(key, got, true)
         : h("img", { src: got, alt: a.caption || "attached image" })
       : h("div", { class: "lightbox-missing", text: got === "loading" ? "…" : `${brokenLabel(a, got.error)}: ${a.path}` });
@@ -3774,7 +3809,7 @@ function render(): void {
   scroll.restore(regions());
   drafts.restore(fields());
   // A full-size image takes the keyboard, so Tab doesn't wander behind it.
-  if (state.lightbox) document.querySelector<HTMLElement>(".lightbox-close")?.focus();
+  if (state.lightbox && !document.activeElement?.closest(".lightbox")) document.querySelector<HTMLElement>(".lightbox-close")?.focus();
   spy();
   persistUi();
 }
@@ -4018,17 +4053,8 @@ document.addEventListener("click", onLinkEvent);
 document.addEventListener("auxclick", onLinkEvent);
 
 window.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && state.lightbox) {
-    e.preventDefault();
-    state.lightbox = null;
-    render();
-    return;
-  }
-  if (state.lightbox && state.lightbox.items.length > 1 && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
-    e.preventDefault();
-    stepLightbox(e.key === "ArrowLeft" ? -1 : 1);
-    return;
-  }
+  // The full-size view's keys are lightboxKeys, which runs first.
+  if (state.lightbox) return;
   // ⌘S finds in the review. The menu item has the same shortcut, which
   // the Mac app gets first; this is for wherever it doesn't.
   if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && !e.isComposing && e.key.toLowerCase() === "s") {

@@ -380,6 +380,9 @@ mod tests {
             let reply = |p: &str| format!(r#"{{"kind":"reply","text":"x","attachments":[{{"path":"{p}","media_type":"image/png"}}]}}"#);
             assert_eq!(run(&["append", l, &reply(&elsewhere)]).status.code(), Some(2), "another log's folder");
             let canon = tmp.path().canonicalize().unwrap().join("r.jsonl");
+            assert_eq!(run(&["append", canon.to_str().unwrap(), &reply(&own)]).status.code(), Some(2), "not there yet");
+            std::fs::create_dir_all(threshold_core::assets_dir(&canon)).unwrap();
+            std::fs::write(&own, b"\x89PNG\r\n\x1a\n").unwrap();
             assert!(run(&["append", canon.to_str().unwrap(), &reply(&own)]).status.success());
             let got = threshold_core::read_session(&log);
             assert_eq!(got[0].attachments[0].path, own, "and it reads back with its image");
@@ -432,10 +435,21 @@ mod tests {
                 for b in &bad {
                     assert_eq!(run(&["append", l, b]).status.code(), Some(2), "{checker}: {b}");
                 }
-                if *checker != "shell" {
-                    let b = reply.replace(r#""scrolled to the credits""#, "3");
+                let one = format!(r#"{{"path":"{}","media_type":"image/png"}}"#, still.path);
+                let list = |items: &str| format!(r#"{{"kind":"reply","text":"x","attachments":[{one},{items}]}}"#);
+                for b in [
+                    reply.replace(r#""scrolled to the credits""#, "3"),
+                    reply.replace("scrolled to the credits", "two\\nlines"),
+                    list(&format!(r#"{{"path":"{}"}}"#, still.path)),
+                    list(r#"{"media_type":"image/png"}"#),
+                    list(&format!(r#""{}""#, still.path)),
+                    list(&format!(r#"{{"path":"{}","media_type":"text/plain"}}"#, still.path)),
+                    list(&format!(r#"{{"path":"{}/gone.png","media_type":"image/png"}}"#, std::path::Path::new(&still.path).parent().unwrap().display())),
+                ] {
                     assert_eq!(run(&["append", l, &b]).status.code(), Some(2), "{checker}: {b}");
                 }
+                let out = run(&["append", l, &reply.replace(&video.path, &mp4)]);
+                assert!(String::from_utf8_lossy(&out.stderr).contains("attach"), "{checker}: a path outside says how to copy it in");
                 assert!(run(&["append", l, &reply]).status.success(), "{checker}: {reply}");
                 let got = threshold_core::read_session(&log);
                 assert_eq!(got.len(), 1, "{checker}: only the good line");
