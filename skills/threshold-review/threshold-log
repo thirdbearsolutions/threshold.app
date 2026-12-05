@@ -109,6 +109,12 @@ attachments_ok() {
       n=$((n + 1))
       printf '%s' "$item" | grep -Eq '"path"[[:space:]]*:[[:space:]]*"/[^"]*\.assets/[^/".][^/"]*"' || exit 1
       printf '%s' "$item" | grep -q '/\.\./' && exit 1
+      # A newline written as \u000a, and a key given twice, which the
+      # reader would refuse and drop the whole line for.
+      printf '%s' "$item" | grep -Eq '\\u000[aAdD]' && exit 1
+      for k in path media_type caption poster; do
+        [ "$(printf '%s' "$item" | grep -o "\"$k\"[[:space:]]*:" | wc -l)" -le 1 ] || exit 1
+      done
       printf '%s' "$item" | grep -Eq '"media_type"[[:space:]]*:[[:space:]]*"(image/(png|apng|jpeg|gif|webp)|video/(webm|mp4))"[[:space:]]*[,}]' || exit 1
       if printf '%s' "$item" | grep -q '"poster"'; then
         printf '%s' "$item" | grep -Eq '"poster"[[:space:]]*:[[:space:]]*(null|"/[^"]*\.assets/[^/".][^/"]*\.([Pp][Nn][Gg]|[Jj][Pp][Ee]?[Gg]|[Gg][Ii][Ff]|[Ww][Ee][Bb][Pp])")[[:space:]]*[,}]' || exit 1
@@ -212,12 +218,19 @@ case "$cmd" in
     # folder: Threshold shows nothing from anywhere else.
     if printf '%s' "$body" | grep -q '"attachments"'; then
       own="$(cd "$(dirname "$log")" 2>/dev/null && pwd)/$(basename "$log" .jsonl).assets/"
+      # One path per line, so a folder with a space in its name is one path.
+      old_ifs=$IFS
+      IFS='
+'
+      set -f
       for p in $(printf '%s' "$body" | grep -Eo '"(path|poster)"[[:space:]]*:[[:space:]]*"[^"]*"' | sed 's/.*"\([^"]*\)"$/\1/'); do
         case "$p" in
           "$own"*) [ -f "$p" ] || { echo "threshold-log: there is no file at $p; copy it in with: $0 attach $log <file>; nothing was written" >&2; exit 2; } ;;
           *) echo "threshold-log: $p is not in this log's attachments folder, $own; copy it in with: $0 attach $log $p; nothing was written" >&2; exit 2 ;;
         esac
       done
+      IFS=$old_ifs
+      set +f
     fi
     check_event "$body" || exit 2
     mkdir -p "$(dirname "$log")"
@@ -293,8 +306,9 @@ case "$cmd" in
       47494638*) type=image/gif ext=gif ;;
       52494646????????57454250) type=image/webp ext=webp ;;
       1a45dfa3*) type=video/webm ext=webm ;;
-      ????????66747970*) type=video/mp4 ext=mp4 ;;
-      *) echo "threshold-log: $src is not a PNG, JPEG, GIF or WebP image, or a WebM or MP4 video" >&2; exit 2 ;;
+      # An MP4 by its brand: not a QuickTime movie, an M4A or a HEIC photo.
+      ????????6674797069736f6d|????????6674797069736f3[2456]|????????667479706d70343[12]|????????6674797061766331|????????667479704d345620|????????6674797064617368|????????667479706d6d7034) type=video/mp4 ext=mp4 ;;
+      *) echo "threshold-log: $src is not a PNG, JPEG, GIF or WebP image, or a WebM or MP4 video (a .mov or HEIC needs converting first)" >&2; exit 2 ;;
     esac
     if command -v shasum >/dev/null 2>&1; then hash=$(shasum -a 256 < "$src" | cut -c1-64)
     else hash=$(sha256sum < "$src" | cut -c1-64); fi

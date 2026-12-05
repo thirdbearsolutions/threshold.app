@@ -448,6 +448,14 @@ mod tests {
                 ] {
                     assert_eq!(run(&["append", l, &b]).status.code(), Some(2), "{checker}: {b}");
                 }
+                let b = reply.replace("scrolled to the credits", "two\\u000alines");
+                assert_eq!(run(&["append", l, &b]).status.code(), Some(2), "{checker}: {b}");
+                if *checker == "shell" {
+                    let b = reply.replace(r#""media_type":"video/mp4""#, r#""media_type":"video/mp4","media_type":"image/png""#);
+                    assert_eq!(run(&["append", l, &b]).status.code(), Some(2), "{checker}: a key twice");
+                }
+                let heic = file("photo.heic", b"\0\0\0\x18ftypheic rest");
+                assert_eq!(run(&["attach", l, &heic]).status.code(), Some(2), "{checker}: a HEIC photo is not an MP4");
                 let out = run(&["append", l, &reply.replace(&video.path, &mp4)]);
                 assert!(String::from_utf8_lossy(&out.stderr).contains("attach"), "{checker}: a path outside says how to copy it in");
                 assert!(run(&["append", l, &reply]).status.success(), "{checker}: {reply}");
@@ -456,6 +464,24 @@ mod tests {
                 let a = &got[0].attachments[0];
                 assert_eq!((a.caption.as_deref(), a.poster.as_deref()), (Some("scrolled to the credits"), Some(still.path.as_str())));
             }
+        }
+
+        #[test]
+        fn attach_then_append_works_under_a_folder_with_a_space_in_its_name() {
+            let tmp = tempfile::tempdir().unwrap();
+            let dir = tmp.path().join("my reviews");
+            std::fs::create_dir(&dir).unwrap();
+            let log = dir.join("r.jsonl");
+            let l = log.to_str().unwrap();
+            let png = tmp.path().join("a.png");
+            std::fs::write(&png, b"\x89PNG\r\n\x1a\nbody").unwrap();
+            let out = run(&["attach", l, png.to_str().unwrap()]);
+            assert!(out.status.success());
+            let a: threshold_core::Attachment = serde_json::from_slice(&out.stdout).unwrap();
+            let reply = format!(r#"{{"kind":"reply","text":"x","attachments":[{{"path":"{}","media_type":"image/png"}}]}}"#, a.path);
+            let out = run(&["append", l, &reply]);
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            assert_eq!(threshold_core::read_session(&log)[0].attachments, vec![a]);
         }
 
         #[test]

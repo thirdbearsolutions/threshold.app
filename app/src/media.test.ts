@@ -23,5 +23,9 @@ test("stepping through attachments wraps at both ends", () => {
 
 test("a broken tile says what it was and why", () => {
   assert.equal(brokenLabel(a("video/mp4"), "reading /x: No such file"), "video not found");
+  assert.equal(brokenLabel(a("video/mp4"), "/r.assets/x.mp4 was not found"), "video not found");
+  assert.equal(brokenLabel(a("image/png"), "/r.assets/x.png is larger than an attachment can be"), "image too large to show");
+  assert.equal(brokenLabel(a("video/mp4"), "/r.assets/x.mp4 could not be played"), "video won't play");
+  assert.equal(brokenLabel(a("image/png"), "reading /r.assets/x.png: Permission denied (os error 13)"), "image can't be read");
   assert.equal(brokenLabel(a("image/png"), "/etc/x is not in this review's attachments folder"), "image not in this review's folder");
 });

@@ -631,10 +631,26 @@ function mediaUrl(path: string): string | "loading" | { error: string; at: numbe
 /** Video elements, kept across renders by key: the DOM is rebuilt on
  *  every render, and a new element would start the video over. */
 const videoNodes = new Map<string, HTMLVideoElement>();
-function videoNode(key: string, src: string, full: boolean): HTMLVideoElement {
+/** How many times each message's attachment has been drawn in the render
+ *  under way. One message can show in two places at once (beside its line
+ *  and in the conversation), and each needs its own element. */
+const drawnThisRender = new Map<string, number>();
+function occurrence(key: string): string {
+  const n = (drawnThisRender.get(key) ?? 0) + 1;
+  drawnThisRender.set(key, n);
+  return `${key}#${n}`;
+}
+function videoNode(key: string, src: string, full: boolean, path: string): HTMLVideoElement {
   const have = videoNodes.get(key);
   if (have && have.dataset.src === src) return have;
   const v = h("video", { src, preload: "metadata", playsinline: true, "data-src": src, "aria-label": "attached video" });
+  // A file that claims to be a video but won't play becomes a broken
+  // tile, not an empty box.
+  v.addEventListener("error", () => {
+    imageCache.set(path, { error: `${path} could not be played`, at: Date.now() });
+    videoNodes.delete(key);
+    render();
+  });
   // The property, not just the attribute: only a muted video may play
   // on its own.
   v.muted = true;
@@ -659,6 +675,7 @@ function renderAttachments(e: SessionEvent): HTMLElement | "" {
     "div",
     { class: "msg-images" },
     ...items.map((a, index) => {
+      const at = occurrence(`${e.seq}|${index}`);
       const got = mediaUrl(a.path);
       // Shown as what the file is, whatever the event declared.
       const video = typeof got === "string" && got !== "loading" ? got.startsWith("data:video/") : isVideo(a);
@@ -670,13 +687,13 @@ function renderAttachments(e: SessionEvent): HTMLElement | "" {
           const poster = a.poster ? mediaUrl(a.poster) : null;
           face = typeof poster === "string" && poster !== "loading"
             ? h("img", { src: poster, alt: a.caption || "attached video" })
-            : videoNode(`thumb|${e.seq}|${index}`, got, false);
+            : videoNode(`thumb|${at}`, got, false, a.path);
         }
-        const open = () => { state.lightbox = { items, index, opener: `${e.seq}|${index}` }; render(); };
+        const open = () => { state.lightbox = { items, index, opener: at }; render(); };
         return h(
           "figure",
           { class: `msg-media${video ? " video" : ""}` },
-          h("button", { class: "msg-image", "data-media": `${e.seq}|${index}`, title: `${a.caption ? `${a.caption}\n` : ""}${a.path}\nOpen full size`, onClick: open }, face, video ? h("span", { class: "msg-play", "aria-hidden": "true", text: "▶" }) : ""),
+          h("button", { class: "msg-image", "data-media": at, title: `${a.caption ? `${a.caption}\n` : ""}${a.path}\nOpen full size`, onClick: open }, face, video ? h("span", { class: "msg-play", "aria-hidden": "true", text: "▶" }) : ""),
           caption,
         );
       }
@@ -731,10 +748,12 @@ function lightboxKeys(e: KeyboardEvent): void {
 window.addEventListener("keydown", lightboxKeys, true);
 
 /** Step the full-size view through the message's attachments. */
-function stepLightbox(by: number): void {
+function stepLightbox(by: number, fromButton = false): void {
   if (!state.lightbox || state.lightbox.items.length < 2) return;
   state.lightbox = { ...state.lightbox, index: stepIndex(state.lightbox.index, state.lightbox.items.length, by) };
   render();
+  // Pressed again, the same button steps again rather than closing.
+  if (fromButton) document.querySelector<HTMLElement>(`.lightbox-step.${by < 0 ? "prev" : "next"}`)?.focus();
 }
 
 /** An attachment at full size, over everything: an image at its natural
@@ -756,7 +775,7 @@ function renderLightbox(): HTMLElement | "" {
   const media =
     typeof got === "string" && got !== "loading"
       ? got.startsWith("data:video/")
-        ? videoNode(key, got, true)
+        ? videoNode(key, got, true, a.path)
         : h("img", { src: got, alt: a.caption || "attached image" })
       : h("div", { class: "lightbox-missing", text: got === "loading" ? "…" : `${brokenLabel(a, got.error)}: ${a.path}` });
   const many = box.items.length > 1;
@@ -772,8 +791,8 @@ function renderLightbox(): HTMLElement | "" {
         ? h("figcaption", { class: "lightbox-caption", onClick: (ev) => ev.stopPropagation() }, a.caption ? h("span", { text: a.caption }) : "", many ? h("span", { class: "muted", text: `${box.index + 1} of ${box.items.length}` }) : "")
         : "",
     ),
-    many ? h("button", { class: "btn small lightbox-step prev", text: "‹", title: "Previous (←)", "aria-label": "Previous", onClick: stop(() => stepLightbox(-1)) }) : "",
-    many ? h("button", { class: "btn small lightbox-step next", text: "›", title: "Next (→)", "aria-label": "Next", onClick: stop(() => stepLightbox(1)) }) : "",
+    many ? h("button", { class: "btn small lightbox-step prev", text: "‹", title: "Previous (←)", "aria-label": "Previous", onClick: stop(() => stepLightbox(-1, true)) }) : "",
+    many ? h("button", { class: "btn small lightbox-step next", text: "›", title: "Next (→)", "aria-label": "Next", onClick: stop(() => stepLightbox(1, true)) }) : "",
     h("button", { class: "btn small lightbox-close", text: "Close", "data-autofocus": "1", onClick: close }),
   );
 }
@@ -3642,6 +3661,7 @@ async function startTour(): Promise<void> {
 }
 
 function render(): void {
+  drawnThisRender.clear();
   const header = h(
     "header",
     { class: "bar" },

@@ -342,11 +342,16 @@ pub const MEDIA_TYPES: [(&str, &str, &[u8]); 7] = [
     ("video/mp4", "mp4", b""),
 ];
 
+/// The MP4 major brands shown as video.
+const MP4_BRANDS: [&[u8]; 11] = [b"isom", b"iso2", b"iso4", b"iso5", b"iso6", b"mp41", b"mp42", b"avc1", b"M4V ", b"dash", b"mmp4"];
+
 /// Whether `bytes` start the way a file of `media_type` does.
 fn looks_like(media_type: &str, magic: &[u8], bytes: &[u8]) -> bool {
     match media_type {
         "image/webp" => bytes.starts_with(magic) && bytes.get(8..12) == Some(b"WEBP"),
-        "video/mp4" => bytes.get(4..8) == Some(b"ftyp"),
+        // ftyp, then a brand that is an MP4 a browser plays: not a
+        // QuickTime movie, an M4A or a HEIC photo, which share the box.
+        "video/mp4" => bytes.get(4..8) == Some(b"ftyp") && bytes.get(8..12).is_some_and(|b| MP4_BRANDS.contains(&b)),
         _ => bytes.starts_with(magic),
     }
 }
@@ -1792,6 +1797,8 @@ mod tests {
         let webm = save_attachment(&log, b"\x1a\x45\xdf\xa3 webm body", "video/webm").unwrap();
         assert!(webm.path.ends_with(".webm") && webm.is_video());
         let mp4 = save_attachment(&log, b"\0\0\0\x20ftypisom rest", "video/mp4").unwrap();
+        assert!(save_attachment(&log, b"\0\0\0\x20ftypheic rest", "video/mp4").is_err(), "a HEIC photo is not a video");
+        assert!(save_attachment(&log, b"\0\0\0\x20ftypqt   rest", "video/mp4").is_err(), "nor a QuickTime movie");
         assert!(mp4.path.ends_with(".mp4"));
         let apng = save_attachment(&log, b"\x89PNG\r\n\x1a\nacTL", "image/apng").unwrap();
         assert!(apng.path.ends_with(".png"), "an animated PNG is saved as a PNG");

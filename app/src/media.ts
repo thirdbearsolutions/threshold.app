@@ -24,9 +24,13 @@ export function stepIndex(index: number, count: number, by: number): number {
   return (((index + by) % count) + count) % count;
 }
 
-/** What a tile says when its file can't be shown: what it was, why,
- *  and where it was meant to be. */
+/** What a tile says when its file can't be shown: what it was, and why. */
 export function brokenLabel(a: Attachment, error: string): string {
   const what = isVideo(a) ? "video" : "image";
-  return /not in this review/.test(error) ? `${what} not in this review's folder` : `${what} not found`;
+  if (/not in this review/.test(error)) return `${what} not in this review's folder`;
+  if (/not found|No such file|os error 2\b/.test(error)) return `${what} not found`;
+  if (/larger than/.test(error)) return `${what} too large to show`;
+  if (/not an image or video/.test(error)) return "not a type Threshold shows";
+  if (/could not be played/.test(error)) return `${what} won't play`;
+  return `${what} can't be read`;
 }
