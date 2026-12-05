@@ -241,6 +241,18 @@ if (typeof location !== "undefined" && new URLSearchParams(location.search).has(
   const n = () => events.length + 1;
   events.push({ seq: n(), at_ms: at(), from: "human", revision: rev, kind: "note", text: "The placeholder renders like this on the book page. Is that the intended size?", in_reply_to: null, attachments: [{ path: `${dir}/a1.png`, media_type: "image/png" }] });
   events.push({ seq: n(), at_ms: at(), from: "agent", revision: rev, kind: "reply", text: "No, it should fill the card. Here it is after the fix:", in_reply_to: events.length, attachments: [{ path: `${dir}/b2.png`, media_type: "image/png" }, { path: `${dir}/missing.png`, media_type: "image/png" }] });
+  // Claude shows a scroll effect as a short recording: one video with a
+  // poster, one with only its first frame, and a captioned still.
+  PREVIEW_IMAGES[`${dir}/c3.webm`] = "record:#d97706";
+  PREVIEW_IMAGES[`${dir}/d4.webm`] = "record:#7c3aed";
+  PREVIEW_IMAGES[`${dir}/c3-poster.png`] = dot("#92400e");
+  events.push({ seq: n(), at_ms: at(), from: "human", revision: rev, kind: "note", text: "Does the credits block still fade in when you scroll to it?", in_reply_to: null });
+  events.push({ seq: n(), at_ms: at(), from: "agent", revision: rev, kind: "reply", text: "Yes. Recorded in the browser after the change, at 1440 and at phone width:", in_reply_to: events.length, attachments: [
+    { path: `${dir}/c3.webm`, media_type: "video/webm", caption: "1440px: fades in over 2s", poster: `${dir}/c3-poster.png` },
+    { path: `${dir}/d4.webm`, media_type: "video/webm", caption: "390px: same fade" },
+    { path: `${dir}/b2.png`, media_type: "image/png", caption: "where it settles" },
+    { path: `${dir}/e5.mp4`, media_type: "video/mp4", caption: "deleted since" },
+  ] });
 }
 
 export const reviews = [

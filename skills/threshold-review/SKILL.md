@@ -356,6 +356,8 @@ each is its own thread.
   how you find the code, since line numbers shift once you revise.
 - **`attachments`** on a note (an answer to a question included) — images the reviewer dropped or pasted
   in, `[{"path":"/…/<log>.assets/<hash>.png","media_type":"image/png"}]`.
+  Your own replies can carry images and videos the same way (see
+  "Showing a picture or a recording" below).
   The path is absolute: **Read each image before you answer**, since it
   is often the whole point of the note (a screenshot of what they see).
 - **`kind: "resolved"`** — the reviewer has settled the thread that
@@ -392,29 +394,36 @@ without the event Threshold goes on rendering the commit you replaced.
 ~/.claude/skills/threshold-review/threshold-log append ~/.threshold/reviews/2026-09-10-143005-shop.jsonl '{"kind":"revised","to":"main...HEAD","note":"dropped the cascade"}'
 ```
 
-**Showing a picture in a reply.** To show the reviewer a screenshot
-or a rendered result without committing it, copy it into the folder
-beside the log named after it, `<log without .jsonl>.assets/`, and
-list it on your reply or note:
+**Showing a picture or a recording in a reply.** When the answer is
+about something on screen, show it: a screenshot, or a few seconds of
+video from Playwright or shot-scraper, beats a paragraph describing
+the screen. Copy each file in beside the log with `threshold-log
+attach`, which prints what to list on your reply or note:
 
 ```bash
-A=~/.threshold/reviews/2026-09-10-143005-shop.assets
-mkdir -p "$A"
-N=$(shasum -a 256 /tmp/after.png | cut -c1-16).png    # sha256sum on Linux
-cp /tmp/after.png "$A/.$N.part" && mv "$A/.$N.part" "$A/$N"
-echo "$A/$N"    # the absolute path to put in the event
-~/.claude/skills/threshold-review/threshold-log append ~/.threshold/reviews/2026-09-10-143005-shop.jsonl '{"kind":"reply","in_reply_to":2,"text":"Here it is after the fix.","attachments":[{"path":"/Users/you/.threshold/reviews/2026-09-10-143005-shop.assets/3f9e1c2b7a0d4e51.png","media_type":"image/png"}]}'
+~/.claude/skills/threshold-review/threshold-log attach ~/.threshold/reviews/2026-09-10-143005-shop.jsonl /tmp/after.png
+# {"path":"/Users/you/.threshold/reviews/2026-09-10-143005-shop.assets/3f9e…c2.png","media_type":"image/png"}
+~/.claude/skills/threshold-review/threshold-log append ~/.threshold/reviews/2026-09-10-143005-shop.jsonl '{"kind":"reply","in_reply_to":2,"text":"Here it is after the fix.","attachments":[{"path":"/Users/you/.threshold/reviews/2026-09-10-143005-shop.assets/3f9e…c2.png","media_type":"image/png","caption":"the card at 1440px"}]}'
 ```
 
-Name each file by its content, as above, never a fixed name like
-`after.png`: a second image under the same name would replace the
-first under an earlier message. Copy it in under a hidden name and
-rename it, so Threshold never shows half a file. Copy the file in
-before you append the event that names it.
+- **Types:** PNG, JPEG, GIF and WebP images (an animated one plays as
+  it is), and WebM and MP4 videos, up to 20 MB each. `attach` reads the
+  type from the file's first bytes and refuses anything else. Keep a
+  video to a few seconds.
+- **`caption`**, optional: one line shown under the thumbnail and the
+  full-size view.
+- **`poster`**, optional, for a video: a still image, attached the same
+  way, shown as its thumbnail. Without one the thumbnail is its first
+  frame. Full size, a video plays muted and looping, with controls.
+- `attach` names the copy by its content and writes it under a hidden
+  name first, so Threshold never shows half a file, and the copy lasts
+  as long as the review even when `/tmp` is cleared. Attach before you
+  append the event that names it.
 
-`path` must be absolute (no `~`) and inside that log's own folder;
-Threshold shows nothing from anywhere else, and says so, and
-`threshold-log` refuses it. PNG, JPEG, GIF and WebP are shown.
+`path` and `poster` must be absolute (no `~`) and inside that log's
+own `<log without .jsonl>.assets/` folder; Threshold shows nothing from
+anywhere else, and says so, and `threshold-log` refuses them. A file
+that has gone missing shows as a tile with its path.
 
 **Resolving a thread.** A thread that is settled can be folded away,
 by either side:

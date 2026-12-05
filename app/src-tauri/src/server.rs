@@ -484,9 +484,8 @@ fn threads_in(inbox: &std::path::Path) -> Threads {
                 .iter()
                 .filter_map(|e| match &e.body {
                     Body::Note { text, .. } | Body::Reply { text, .. } => {
-                        // The phone doesn't show images yet; it says they are there.
-                        let n = e.attachments.len();
-                        let pics = match n { 0 => String::new(), 1 => "🖼 1 image (open it on the Mac)".into(), _ => format!("🖼 {n} images (open them on the Mac)") };
+                        // The phone doesn't show attachments yet; it says they are there.
+                        let pics = attachments_line(&e.attachments);
                         let text = match (text.trim().is_empty(), pics.is_empty()) { (_, true) => text.clone(), (true, false) => pics, (false, false) => format!("{text}\n\n{pics}") };
                         Some(Message { seq: e.seq, from: e.from, text, at_ms: e.at_ms })
                     }
@@ -757,6 +756,21 @@ pub async fn serve(ctx: Ctx, port: u16) -> std::io::Result<()> {
     axum::serve(listener, router(ctx)).await
 }
 
+/// What the phone says in place of a message's images and videos, which
+/// it doesn't show yet: how many of each, and where to see them.
+fn attachments_line(attachments: &[threshold_core::Attachment]) -> String {
+    let videos = attachments.iter().filter(|a| a.is_video()).count();
+    let images = attachments.len() - videos;
+    let count = |n: usize, one: &str| match n { 0 => None, 1 => Some(format!("1 {one}")), _ => Some(format!("{n} {one}s")) };
+    let parts: Vec<String> = [count(images, "image"), count(videos, "video")].into_iter().flatten().collect();
+    if parts.is_empty() {
+        return String::new();
+    }
+    let icon = if images == 0 { "🎞" } else { "🖼" };
+    let them = if attachments.len() == 1 { "it" } else { "them" };
+    format!("{icon} {} (open {them} on the Mac)", parts.join(" and "))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -767,6 +781,15 @@ mod tests {
     use std::process::Command;
     use threshold_core::Author;
     use tower::ServiceExt;
+
+    #[test]
+    fn the_phone_says_which_attachments_a_message_has() {
+        let a = |t: &str| threshold_core::Attachment { path: "/x".into(), media_type: t.into(), caption: None, poster: None };
+        assert_eq!(attachments_line(&[]), "");
+        assert_eq!(attachments_line(&[a("image/png")]), "🖼 1 image (open it on the Mac)");
+        assert_eq!(attachments_line(&[a("video/mp4")]), "🎞 1 video (open it on the Mac)");
+        assert_eq!(attachments_line(&[a("image/png"), a("image/gif"), a("video/webm")]), "🖼 2 images and 1 video (open them on the Mac)");
+    }
 
     struct World {
         _dirs: Vec<tempfile::TempDir>,

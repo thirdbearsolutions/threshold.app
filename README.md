@@ -112,8 +112,14 @@ diff:
   saved beside the review's log in `<log>.assets/`, named by its hash,
   with its path on the note so the agent can open it. Images show as
   thumbnails under the message and full size on a click. The agent can
-  attach one the same way. Threshold shows only files in that folder,
-  whatever path a log names.
+  attach images the same way, and short videos too (WebM or MP4, an
+  animated PNG, GIF or WebP plays as it is), each with an optional
+  caption and, for a video, a poster still; `threshold-log attach`
+  copies a file in. A video's thumbnail is its poster or first frame,
+  and full size it plays muted and looping, with controls. ← and →
+  step through a message's attachments. Threshold shows only files in
+  that folder, whatever path a log names, and a missing one as a tile
+  with its path.
 - **Markdown in the conversation.** The brief, chapter summaries, notes,
   flags and replies are rendered as Markdown, whoever wrote them: lists,
   code blocks, tables, links. Raw HTML is shown as text. A clipped

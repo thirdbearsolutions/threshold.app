@@ -380,9 +380,108 @@ mod tests {
             let reply = |p: &str| format!(r#"{{"kind":"reply","text":"x","attachments":[{{"path":"{p}","media_type":"image/png"}}]}}"#);
             assert_eq!(run(&["append", l, &reply(&elsewhere)]).status.code(), Some(2), "another log's folder");
             let canon = tmp.path().canonicalize().unwrap().join("r.jsonl");
+            assert_eq!(run(&["append", canon.to_str().unwrap(), &reply(&own)]).status.code(), Some(2), "not there yet");
+            std::fs::create_dir_all(threshold_core::assets_dir(&canon)).unwrap();
+            std::fs::write(&own, b"\x89PNG\r\n\x1a\n").unwrap();
             assert!(run(&["append", canon.to_str().unwrap(), &reply(&own)]).status.success());
             let got = threshold_core::read_session(&log);
             assert_eq!(got[0].attachments[0].path, own, "and it reads back with its image");
+        }
+
+        #[test]
+        fn attach_copies_a_picture_or_video_in_and_every_checker_takes_video_caption_and_poster() {
+            let tmp = tempfile::tempdir().unwrap();
+            let src = tmp.path().join("src");
+            std::fs::create_dir(&src).unwrap();
+            let file = |name: &str, bytes: &[u8]| {
+                let p = src.join(name);
+                std::fs::write(&p, bytes).unwrap();
+                p.to_string_lossy().into_owned()
+            };
+            let mp4 = file("fade.mp4", b"\0\0\0\x20ftypisom body");
+            let png = file("still.png", b"\x89PNG\r\n\x1a\nbody");
+            let webm = file("clip.webm", b"\x1a\x45\xdf\xa3body");
+            let txt = file("notes.txt", b"hello");
+            let paths = [
+                (std::env::var_os("PATH").unwrap(), "node"),
+                (path_without(tmp.path(), &["node"]).into_os_string(), "python"),
+                (path_without(tmp.path(), &["node", "python", "osascript"]).into_os_string(), "shell"),
+            ];
+            for (i, (path, checker)) in paths.iter().enumerate() {
+                let log = tmp.path().join(format!("r{i}.jsonl"));
+                let l = log.to_str().unwrap();
+                let run = |args: &[&str]| Command::new("sh").arg(SCRIPT).args(args).env("PATH", path).output().unwrap();
+                let attach = |f: &str| {
+                    let out = run(&["attach", l, f]);
+                    assert!(out.status.success(), "{checker}: attach {f}: {}", String::from_utf8_lossy(&out.stderr));
+                    serde_json::from_slice::<threshold_core::Attachment>(&out.stdout).unwrap()
+                };
+                let video = attach(&mp4);
+                assert_eq!(video.media_type, "video/mp4");
+                assert!(threshold_core::is_attachment_of(&log, &video.path), "{checker}: copied into the log's own folder");
+                assert_eq!(attach(&mp4), video, "{checker}: the same file twice is one copy");
+                let still = attach(&png);
+                assert_eq!(still.media_type, "image/png");
+                assert_eq!(attach(&webm).media_type, "video/webm");
+                assert_eq!(run(&["attach", l, &txt]).status.code(), Some(2), "{checker}: not a picture or video");
+                assert_eq!(run(&["attach", l, "/no/such/file.png"]).status.code(), Some(2));
+                // The copy outlives the original.
+                let reply = format!(r#"{{"kind":"reply","text":"the fade","attachments":[{{"path":"{}","media_type":"video/mp4","caption":"scrolled to the credits","poster":"{}"}}]}}"#, video.path, still.path);
+                let bad = [
+                    reply.replace("video/mp4", "video/quicktime"),
+                    reply.replace(&still.path, &png),
+                    reply.replace(&video.path, &mp4),
+                ];
+                for b in &bad {
+                    assert_eq!(run(&["append", l, b]).status.code(), Some(2), "{checker}: {b}");
+                }
+                let one = format!(r#"{{"path":"{}","media_type":"image/png"}}"#, still.path);
+                let list = |items: &str| format!(r#"{{"kind":"reply","text":"x","attachments":[{one},{items}]}}"#);
+                for b in [
+                    reply.replace(r#""scrolled to the credits""#, "3"),
+                    reply.replace("scrolled to the credits", "two\\nlines"),
+                    list(&format!(r#"{{"path":"{}"}}"#, still.path)),
+                    list(r#"{"media_type":"image/png"}"#),
+                    list(&format!(r#""{}""#, still.path)),
+                    list(&format!(r#"{{"path":"{}","media_type":"text/plain"}}"#, still.path)),
+                    list(&format!(r#"{{"path":"{}/gone.png","media_type":"image/png"}}"#, std::path::Path::new(&still.path).parent().unwrap().display())),
+                ] {
+                    assert_eq!(run(&["append", l, &b]).status.code(), Some(2), "{checker}: {b}");
+                }
+                let b = reply.replace("scrolled to the credits", "two\\u000alines");
+                assert_eq!(run(&["append", l, &b]).status.code(), Some(2), "{checker}: {b}");
+                if *checker == "shell" {
+                    let b = reply.replace(r#""media_type":"video/mp4""#, r#""media_type":"video/mp4","media_type":"image/png""#);
+                    assert_eq!(run(&["append", l, &b]).status.code(), Some(2), "{checker}: a key twice");
+                }
+                let heic = file("photo.heic", b"\0\0\0\x18ftypheic rest");
+                assert_eq!(run(&["attach", l, &heic]).status.code(), Some(2), "{checker}: a HEIC photo is not an MP4");
+                let out = run(&["append", l, &reply.replace(&video.path, &mp4)]);
+                assert!(String::from_utf8_lossy(&out.stderr).contains("attach"), "{checker}: a path outside says how to copy it in");
+                assert!(run(&["append", l, &reply]).status.success(), "{checker}: {reply}");
+                let got = threshold_core::read_session(&log);
+                assert_eq!(got.len(), 1, "{checker}: only the good line");
+                let a = &got[0].attachments[0];
+                assert_eq!((a.caption.as_deref(), a.poster.as_deref()), (Some("scrolled to the credits"), Some(still.path.as_str())));
+            }
+        }
+
+        #[test]
+        fn attach_then_append_works_under_a_folder_with_a_space_in_its_name() {
+            let tmp = tempfile::tempdir().unwrap();
+            let dir = tmp.path().join("my reviews");
+            std::fs::create_dir(&dir).unwrap();
+            let log = dir.join("r.jsonl");
+            let l = log.to_str().unwrap();
+            let png = tmp.path().join("a.png");
+            std::fs::write(&png, b"\x89PNG\r\n\x1a\nbody").unwrap();
+            let out = run(&["attach", l, png.to_str().unwrap()]);
+            assert!(out.status.success());
+            let a: threshold_core::Attachment = serde_json::from_slice(&out.stdout).unwrap();
+            let reply = format!(r#"{{"kind":"reply","text":"x","attachments":[{{"path":"{}","media_type":"image/png"}}]}}"#, a.path);
+            let out = run(&["append", l, &reply]);
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            assert_eq!(threshold_core::read_session(&log)[0].attachments, vec![a]);
         }
 
         #[test]

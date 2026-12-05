@@ -297,32 +297,80 @@ pub struct Event {
     pub revision: Option<String>,
     #[serde(flatten)]
     pub body: Body,
-    /// Images that go with a note or reply, by absolute path. Each lives
+    /// Images and videos that go with a note or reply, by absolute path. Each lives
     /// in the review's own assets folder (see [`assets_dir`]), so the line
     /// stays one short line and the agent can open the file directly.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<Attachment>,
 }
 
-/// An image that goes with a message.
+/// An image or a short video that goes with a message.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Attachment {
     /// Absolute path, inside the review's assets folder.
     pub path: String,
-    /// `image/png`, `image/jpeg`, `image/gif` or `image/webp`.
+    /// One of [`MEDIA_TYPES`]: `image/png`, `image/apng`, `image/jpeg`,
+    /// `image/gif`, `image/webp`, `video/webm` or `video/mp4`.
     pub media_type: String,
+    /// A line shown under the thumbnail and the full-size view.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caption: Option<String>,
+    /// For a video, a still image to show as its thumbnail, by absolute
+    /// path in the same assets folder. Without one the thumbnail is the
+    /// video's first frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub poster: Option<String>,
 }
 
-/// The image types a message can carry, with the extension each is
-/// saved under and the bytes its files start with.
-const IMAGE_TYPES: [(&str, &str, &[u8]); 4] = [
+impl Attachment {
+    pub fn is_video(&self) -> bool {
+        self.media_type.starts_with("video/")
+    }
+}
+
+/// The types a message can carry, with the extension each is saved
+/// under and the bytes its files start with. An animated PNG is a PNG,
+/// and saved as one.
+pub const MEDIA_TYPES: [(&str, &str, &[u8]); 7] = [
     ("image/png", "png", b"\x89PNG\r\n\x1a\n"),
+    ("image/apng", "png", b"\x89PNG\r\n\x1a\n"),
     ("image/jpeg", "jpg", b"\xff\xd8\xff"),
     ("image/gif", "gif", b"GIF8"),
     ("image/webp", "webp", b"RIFF"),
+    ("video/webm", "webm", b"\x1a\x45\xdf\xa3"),
+    // An MP4 starts with a box size, then "ftyp": checked below.
+    ("video/mp4", "mp4", b""),
 ];
 
-/// The largest image a message can carry.
+/// The MP4 major brands shown as video.
+const MP4_BRANDS: [&[u8]; 11] = [b"isom", b"iso2", b"iso4", b"iso5", b"iso6", b"mp41", b"mp42", b"avc1", b"M4V ", b"dash", b"mmp4"];
+
+/// Whether `bytes` start the way a file of `media_type` does.
+fn looks_like(media_type: &str, magic: &[u8], bytes: &[u8]) -> bool {
+    match media_type {
+        "image/webp" => bytes.starts_with(magic) && bytes.get(8..12) == Some(b"WEBP"),
+        // ftyp, then a brand that is an MP4 a browser plays: not a
+        // QuickTime movie, an M4A or a HEIC photo, which share the box.
+        "video/mp4" => bytes.get(4..8) == Some(b"ftyp") && bytes.get(8..12).is_some_and(|b| MP4_BRANDS.contains(&b)),
+        _ => bytes.starts_with(magic),
+    }
+}
+
+/// The media type a file in an assets folder is shown as, from its
+/// extension: what [`save_attachment`] names it.
+pub fn media_type_of(path: &Path) -> Option<&'static str> {
+    match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "png" | "apng" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        "webp" => Some("image/webp"),
+        "webm" => Some("video/webm"),
+        "mp4" => Some("video/mp4"),
+        _ => None,
+    }
+}
+
+/// The largest file a message can carry.
 pub const MAX_ATTACHMENT_BYTES: usize = 20 * 1024 * 1024;
 
 /// The folder a review's attachments live in: beside its log, named
@@ -335,19 +383,21 @@ pub fn assets_dir(log: &Path) -> std::path::PathBuf {
 /// Save an image into the review's assets folder, named by its SHA-256 so
 /// the same picture twice is one file, and return where it went.
 ///
-/// Refused unless it is one of the four image types and its bytes start
-/// the way that type's files do: a file named `.png` is not trusted to be
-/// one.
+/// Refused unless it is one of [`MEDIA_TYPES`] and its bytes start the
+/// way that type's files do: a file named `.png` is not trusted to be one.
 pub fn save_attachment(log: &Path, bytes: &[u8], media_type: &str) -> Result<Attachment, String> {
     use sha2::{Digest, Sha256};
-    let Some((_, ext, magic)) = IMAGE_TYPES.iter().find(|(t, _, _)| *t == media_type) else {
-        return Err(format!("only PNG, JPEG, GIF and WebP images can be attached, not {media_type}"));
+    let Some((_, ext, magic)) = MEDIA_TYPES.iter().find(|(t, _, _)| *t == media_type) else {
+        return Err(format!("only PNG, JPEG, GIF and WebP images and WebM and MP4 videos can be attached, not {media_type}"));
     };
+    let what = if media_type.starts_with("video/") { "video" } else { "image" };
     if bytes.len() > MAX_ATTACHMENT_BYTES {
-        return Err(format!("that image is over {} MB, the most an attachment can be", MAX_ATTACHMENT_BYTES / (1024 * 1024)));
+        return Err(format!("that {what} is over {} MB, the most an attachment can be", MAX_ATTACHMENT_BYTES / (1024 * 1024)));
     }
-    if !bytes.starts_with(magic) || (media_type == "image/webp" && bytes.get(8..12) != Some(b"WEBP")) {
-        return Err(format!("that file is not a {} image", ext.to_uppercase().replace("JPG", "JPEG")));
+    if !looks_like(media_type, magic, bytes) {
+        let name = ext.to_uppercase().replace("JPG", "JPEG").replace("WEBM", "WebM").replace("WEBP", "WebP");
+        let a = if name == "MP4" { "an" } else { "a" };
+        return Err(format!("that file is not {a} {name} {what}"));
     }
     let dir = assets_dir(log);
     std::fs::create_dir_all(&dir).map_err(|e| format!("making {}: {e}", dir.display()))?;
@@ -361,11 +411,11 @@ pub fn save_attachment(log: &Path, bytes: &[u8], media_type: &str) -> Result<Att
         let tmp = dir.join(format!(".{hash}.{}.{nanos}.part", std::process::id()));
         if let Err(e) = std::fs::write(&tmp, bytes).and_then(|_| std::fs::rename(&tmp, &file)) {
             let _ = std::fs::remove_file(&tmp);
-            return Err(format!("saving the image: {e}"));
+            return Err(format!("saving the {what}: {e}"));
         }
     }
-    let path = file.canonicalize().map_err(|e| format!("saving the image: {e}"))?;
-    Ok(Attachment { path: path.to_string_lossy().into_owned(), media_type: media_type.into() })
+    let path = file.canonicalize().map_err(|e| format!("saving the {what}: {e}"))?;
+    Ok(Attachment { path: path.to_string_lossy().into_owned(), media_type: media_type.into(), caption: None, poster: None })
 }
 
 /// Whether `path` is a file in the review's assets folder, after
@@ -1754,6 +1804,41 @@ mod tests {
         assert_eq!(e.seq, 1);
         append(&log, Author::Agent, None, Body::Reply { text: "ok".into(), in_reply_to: Some(1) }).unwrap();
         assert!(!std::fs::read_to_string(&log).unwrap().lines().nth(1).unwrap().contains("attachments"));
+    }
+
+    #[test]
+    fn a_video_and_its_poster_and_caption_ride_on_an_agent_reply() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("2026-01-01-v.jsonl");
+        let webm = save_attachment(&log, b"\x1a\x45\xdf\xa3 webm body", "video/webm").unwrap();
+        assert!(webm.path.ends_with(".webm") && webm.is_video());
+        let mp4 = save_attachment(&log, b"\0\0\0\x20ftypisom rest", "video/mp4").unwrap();
+        assert!(save_attachment(&log, b"\0\0\0\x20ftypheic rest", "video/mp4").is_err(), "a HEIC photo is not a video");
+        assert!(save_attachment(&log, b"\0\0\0\x20ftypqt   rest", "video/mp4").is_err(), "nor a QuickTime movie");
+        assert!(mp4.path.ends_with(".mp4"));
+        let apng = save_attachment(&log, b"\x89PNG\r\n\x1a\nacTL", "image/apng").unwrap();
+        assert!(apng.path.ends_with(".png"), "an animated PNG is saved as a PNG");
+        assert_eq!(save_attachment(&log, b"\0\0\0\x20moov", "video/mp4").unwrap_err(), "that file is not an MP4 video");
+        assert_eq!(save_attachment(&log, b"GIF89a", "video/webm").unwrap_err(), "that file is not a WebM video");
+        assert!(save_attachment(&log, b"x", "video/quicktime").is_err());
+        assert_eq!(media_type_of(Path::new(&mp4.path)), Some("video/mp4"));
+        assert_eq!(media_type_of(Path::new("/a/b.WEBM")), Some("video/webm"));
+        assert_eq!(media_type_of(Path::new("/a/b.svg")), None);
+
+        let still = save_attachment(&log, b"\x89PNG\r\n\x1a\nposter", "image/png").unwrap();
+        let line = format!(
+            r#"{{"seq":1,"at_ms":1,"from":"agent","kind":"reply","text":"see","in_reply_to":null,"attachments":[{{"path":"{}","media_type":"video/webm","caption":"the fade, scrolled","poster":"{}"}}]}}"#,
+            webm.path, still.path
+        );
+        std::fs::write(&log, format!("{line}\n")).unwrap();
+        let got = &read(&log)[0].attachments[0];
+        assert_eq!(got.caption.as_deref(), Some("the fade, scrolled"));
+        assert_eq!(got.poster.as_deref(), Some(still.path.as_str()));
+        // Without them the line stays as short as before.
+        append_attached(&log, Author::Human, None, Body::Reply { text: "ok".into(), in_reply_to: Some(1) }, vec![still]).unwrap();
+        let written = std::fs::read_to_string(&log).unwrap();
+        let second = written.lines().nth(1).unwrap();
+        assert!(!second.contains("caption") && !second.contains("poster"));
     }
 
     fn line(json: &str) -> Event {

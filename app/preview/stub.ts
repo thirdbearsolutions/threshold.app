@@ -77,9 +77,17 @@ const handlers: Record<string, (a: any) => unknown> = {
     images.set(path, `data:${a.mediaType};base64,${a.data}`);
     return { path, media_type: a.mediaType };
   },
-  attachment_image: (a) => {
+  attachment_image: async (a) => {
     const url = images.get(a.path);
+    if (!url && String(a.path).startsWith(`/Users/you/.threshold/reviews/${REVIEW.replace(/\.jsonl$/, "")}.assets/`)) throw `${a.path} was not found`;
     if (!url) throw `${a.path} is not in this review's attachments folder`;
+    // ?images' videos are recorded in the browser on first view, so the
+    // fixture carries no video file.
+    if (url.startsWith("record:")) {
+      const got = await recordVideo(url.slice("record:".length));
+      images.set(a.path, got);
+      return got;
+    }
     return url;
   },
   resolve_thread: (a) => {
@@ -136,7 +144,35 @@ let nextId = 1;
     if (cmd.startsWith("plugin:")) return cmd.endsWith("is_permission_granted") ? true : null;
     const h = (empty && !sampled && fresh[cmd]) || handlers[cmd];
     if (!h) { console.warn("preview: no stub for", cmd, args); return null; }
-    return structuredClone(h(args ?? {}));
+    return structuredClone(await h(args ?? {}));
   },
 };
 (window as any).__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
+
+/** A two-second WebM of a colour fading across a card, recorded from a
+ *  canvas: a stand-in for an agent's screen recording. */
+async function recordVideo(colour: string): Promise<string> {
+  const c = document.createElement("canvas");
+  c.width = 480; c.height = 300;
+  const g = c.getContext("2d")!;
+  const rec = new MediaRecorder(c.captureStream(30), { mimeType: "video/webm" });
+  const parts: Blob[] = [];
+  rec.ondataavailable = (e) => parts.push(e.data);
+  const done = new Promise<void>((r) => (rec.onstop = () => r()));
+  rec.start();
+  const t0 = performance.now();
+  await new Promise<void>((resolve) => {
+    const frame = () => {
+      const t = Math.min(1, (performance.now() - t0) / 2000);
+      g.fillStyle = "#222"; g.fillRect(0, 0, 480, 300);
+      g.globalAlpha = t; g.fillStyle = colour; g.fillRect(40, 60, 400, 180); g.globalAlpha = 1;
+      g.fillStyle = "#fff"; g.font = "28px sans-serif"; g.fillText(`credits fade ${Math.round(t * 100)}%`, 60, 160);
+      if (t < 1) requestAnimationFrame(frame); else resolve();
+    };
+    frame();
+  });
+  rec.stop();
+  await done;
+  const blob = new Blob(parts, { type: "video/webm" });
+  return await new Promise((r) => { const f = new FileReader(); f.onload = () => r(String(f.result)); f.readAsDataURL(blob); });
+}
