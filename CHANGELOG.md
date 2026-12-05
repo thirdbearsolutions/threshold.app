@@ -6,7 +6,8 @@ What changed in Threshold, newest first, for anyone deciding whether to update.
 
 ### Added
 
-- Your agent can now answer with a short screen recording as well as a screenshot. Both show as thumbnails under its reply. Click one to see it full size: a video plays on a loop, and the arrow keys step through the rest. The files are kept beside the review, so they outlive a cleared temp folder.
+- When your agent replies to a comment, it can now attach a short screen recording (up to 20 MB) as well as screenshots. They show as thumbnails under the reply. Click one to see it full size: a video loops, and the arrow keys move between that reply's attachments. Threshold keeps its own copy of each file.
+- You can now permanently delete a review that should never have existed, like a test. Archive it, then use Delete… in the Archived list, which names the review and asks first. Its images and videos go too. An agent waiting on it is told it was deleted, unless its Threshold skill is older than today's; then tell it yourself.
 
 ## 2026-12-04
 

@@ -105,6 +105,53 @@ pub fn set_archived(dir: &Path, review: &Path, archived: bool) -> std::io::Resul
     std::fs::rename(tmp, dir.join(ARCHIVE_FILE))
 }
 
+/// Delete a review for good: its log, its images and videos, and its line
+/// in the archive. The agent's read cursor is left saying `deleted`, which
+/// keeps every writer from creating the log again.
+///
+/// For a review that should never have existed, a test seed or one sent
+/// to the wrong repo, where archiving would keep a record nobody wants.
+/// Only a `.jsonl` directly in `dir` is touched, after symlinks, so a path
+/// from the UI can't reach anything else. The assets folder goes only if
+/// it is a real folder; a link there is removed, never followed.
+pub fn delete_review(dir: &Path, review: &Path) -> Result<(), String> {
+    let (Ok(dir), Some(name)) = (dir.canonicalize(), review.file_name().map(|n| n.to_string_lossy().into_owned())) else {
+        return Err("only a review in the inbox can be deleted".into());
+    };
+    let in_inbox = review.parent().and_then(|p| p.canonicalize().ok()).as_deref() == Some(dir.as_path());
+    let is_log = name.ends_with(".jsonl") && !name.starts_with('.');
+    if !in_inbox || !is_log {
+        return Err("only a review in the inbox can be deleted".into());
+    }
+    match std::fs::symlink_metadata(review) {
+        Err(_) => return Err(format!("{name} is not there any more")),
+        Ok(m) if !m.is_file() => return Err(format!("{name} is a link or a folder, not a review file; remove it by hand")),
+        Ok(_) => {}
+    }
+    let review = dir.join(&name);
+    // The mark first, so nothing writes the log back into being between
+    // its removal and the mark: every writer checks it (see
+    // `session::is_deleted`), the agent's threshold-log included.
+    std::fs::write(dir.join(format!("{name}.cursor")), format!("{}\n", session::DELETED_MARK)).map_err(|e| format!("marking {name} deleted: {e}"))?;
+    std::fs::remove_file(&review).map_err(|e| format!("deleting {name}: {e}"))?;
+    // The archive line after the file: a line with no file is harmless, a
+    // file that has lost its line would jump back into the inbox.
+    let mut archive = load_archive(&dir);
+    if archive.remove(&name).is_some() {
+        let tmp = dir.join(format!("{ARCHIVE_FILE}.tmp"));
+        std::fs::write(&tmp, serde_json::to_string_pretty(&archive).unwrap_or_default())
+            .and_then(|_| std::fs::rename(&tmp, dir.join(ARCHIVE_FILE)))
+            .map_err(|e| format!("updating the archive: {e}"))?;
+    }
+    let assets = session::assets_dir(&review);
+    match std::fs::symlink_metadata(&assets) {
+        Ok(m) if m.is_dir() => std::fs::remove_dir_all(&assets).map_err(|e| format!("deleting {}: {e}", assets.display()))?,
+        Ok(_) => { let _ = std::fs::remove_file(&assets); }
+        Err(_) => {}
+    }
+    Ok(())
+}
+
 fn summarise(path: &Path, archive: &Archive) -> ReviewSummary {
     let events = session::read(path);
     // The brief the review was last sent with: a re-send may retitle it.
@@ -219,6 +266,56 @@ mod tests {
     use super::*;
     use crate::log::Verdict;
     use crate::session::{append, Author};
+
+    #[test]
+    fn deleting_a_review_removes_its_log_images_cursor_and_archive_line_and_nothing_else() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("reviews");
+        std::fs::create_dir(&dir).unwrap();
+        let r = dir.join("2026-01-01-seed.jsonl");
+        let keep = dir.join("2026-01-02-real.jsonl");
+        append(&r, Author::Agent, None, brief("seed", "/r")).unwrap();
+        append(&keep, Author::Agent, None, brief("real", "/r")).unwrap();
+        crate::session::save_attachment(&r, b"\x89PNG\r\n\x1a\nx", "image/png").unwrap();
+        crate::session::save_attachment(&keep, b"\x89PNG\r\n\x1a\ny", "image/png").unwrap();
+        std::fs::write(dir.join("2026-01-01-seed.jsonl.cursor"), "1").unwrap();
+        set_archived(&dir, &r, true).unwrap();
+        set_archived(&dir, &keep, true).unwrap();
+
+        delete_review(&dir, &r).unwrap();
+        assert!(!r.exists() && !crate::session::assets_dir(&r).exists());
+        assert_eq!(std::fs::read_to_string(dir.join("2026-01-01-seed.jsonl.cursor")).unwrap().trim(), session::DELETED_MARK, "the cursor marks it deleted");
+        assert!(append(&r, Author::Threshold, None, Body::Reply { text: "late check".into(), in_reply_to: None }).is_err(), "no writer brings it back");
+        assert!(!r.exists());
+        let left = list(&dir);
+        assert_eq!(left.len(), 1);
+        assert!(left[0].archived, "the other review keeps its archive line");
+        assert!(crate::session::assets_dir(&keep).exists());
+        assert!(!load_archive(&dir).contains_key("2026-01-01-seed.jsonl"));
+
+        // Nothing outside the inbox, and nothing that isn't a review.
+        let outside = tmp.path().join("other.jsonl");
+        std::fs::write(&outside, "").unwrap();
+        assert!(delete_review(&dir, &outside).is_err());
+        assert!(delete_review(&dir, &dir.join("../other.jsonl")).is_err());
+        assert!(outside.exists());
+        assert!(delete_review(&dir, &dir.join("archive.json")).is_err());
+        assert!(delete_review(&dir, &dir.join("missing.jsonl")).is_err());
+        // A review that is a link elsewhere is not followed.
+        std::os::unix::fs::symlink(&outside, dir.join("link.jsonl")).unwrap();
+        assert!(delete_review(&dir, &dir.join("link.jsonl")).is_err());
+        assert!(outside.exists());
+        // An assets folder that is a link loses the link, not its target.
+        let away = tmp.path().join("away");
+        std::fs::create_dir(&away).unwrap();
+        std::fs::write(away.join("p.png"), "x").unwrap();
+        let l = dir.join("2026-01-03-l.jsonl");
+        append(&l, Author::Agent, None, brief("l", "/r")).unwrap();
+        std::os::unix::fs::symlink(&away, crate::session::assets_dir(&l)).unwrap();
+        delete_review(&dir, &l).unwrap();
+        assert!(away.join("p.png").exists());
+        assert!(std::fs::symlink_metadata(crate::session::assets_dir(&l)).is_err());
+    }
 
     fn brief(title: &str, repo: &str) -> Body {
         Body::Brief {

@@ -767,6 +767,19 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .review-row.decided .review-archive { opacity: 0; }
 .review-row.decided:hover .review-archive { opacity: 1; }
 
+/* An archived row's two actions sit over the end of its date line, shown
+   on hover, so they never take the title's width. */
+.review-row.archived .review-archive { position: absolute; bottom: 6px; margin: 0; display: none; }
+.review-row.archived .review-archive:not(.review-delete) { right: 78px; }
+.review-row.archived .review-delete { right: 8px; }
+.review-row.archived:hover .review-archive, .review-row.archived:focus-within .review-archive { display: inline-block; opacity: 1; }
+/* Delete asks first, under the row it would remove. */
+.review-delete:hover { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, transparent); }
+.review-delete-confirm { margin: 0 8px 8px; padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent); border-radius: var(--r-md); background: var(--bg-2); font-size: var(--fs-sm); }
+.review-delete-confirm p { margin: 0 0 6px; }
+.review-delete-warn { color: var(--muted); }
+.review-delete-actions { display: flex; gap: 6px; }
+
 /* --- Phone access -------------------------------------------------- */
 
 .phone-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }

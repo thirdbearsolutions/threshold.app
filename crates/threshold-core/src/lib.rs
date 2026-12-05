@@ -20,12 +20,12 @@ mod session;
 pub use anchor::{map_line, pin_when, resolve as resolve_anchors, Anchor, AnchorStatus};
 pub use bundle::{coverage, hunk_refs, not_shown_in, Chapter, Coverage, HunkRef};
 pub use diff::{line_at, parse_unified_diff, DiffFile, DiffLine, FileStatus, Hunk, LineKind};
-pub use inbox::{inbox_dir, list as list_reviews, resolve_name as resolve_review_name, set_archived, waiting, ReviewNameError, ReviewSummary, INBOX_SUBPATH};
+pub use inbox::{delete_review, inbox_dir, list as list_reviews, resolve_name as resolve_review_name, set_archived, waiting, ReviewNameError, ReviewSummary, INBOX_SUBPATH};
 pub use log::{append as append_decision, load as load_decisions, now_ms, Decision, Verdict};
 pub use pin::{digest, is_object_id, parse_range, Pin, Range};
 pub use revision::{validate_revision, RevisionError, MAX_REVISION_LEN};
 pub use facts::{summarize, DiffFacts};
 pub use session::{
     append as append_event, chapter_state, flag_counts, flagged, repeated_flags, thread, current_bundle, current_pin, current_repo, current_revision, current_view, diagnose, last_seq, read as read_session, read_since, open_threads, open_questions, questions, current_verdict, resolution, restarted_at, skipped_notes, verdict as session_verdict,
-    Author, Body, ChapterState, Event, Flag, Mark, QuestionState, Attachment, append_attached, assets_dir, save_attachment, is_attachment_of, media_type_of, MAX_ATTACHMENT_BYTES, MEDIA_TYPES,
+    Author, Body, ChapterState, Event, Flag, Mark, QuestionState, Attachment, append_attached, is_deleted, DELETED_MARK, assets_dir, save_attachment, is_attachment_of, media_type_of, MAX_ATTACHMENT_BYTES, MEDIA_TYPES,
 };

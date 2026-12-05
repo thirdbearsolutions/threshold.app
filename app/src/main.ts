@@ -4,7 +4,7 @@
 
 import type { BundlePayload, Pairing, PhoneStatus, UiPlace, Update, Chapter, ChapterState, Decision, DiffFile, DiffSize, HunkRef, LineAnchor, Mark, NotificationTarget, Pin, Place, ReviewSummary, DiffFacts, SessionEvent, Verdict } from "./api";
 import { attachmentsLabel, brokenLabel, isVideo, stepIndex } from "./media";
-import { activeReview, chapterStates, decide, hasSession, loadPlace, savePlace, initialRepo, initialRevision, lineAnchors, listDecisions, listReviews, fileText, loadBundle, loadDiff, markChapter, nativeNotifications, notify, openReview, phonePairing, phoneRevoke, phoneStatus, pickRepoFolder, postNote, reviewRepo, reviewSizes, sessionEvents, setArchived, fileImage, updateReady, restartForUpdate, skillStatus, installSkill, revealSkill, startSample, isSample, openExternal, resolveThread, answerQuestion, saveAttachment, attachmentImage, type Attachment, type SkillStatus } from "./api";
+import { activeReview, chapterStates, decide, hasSession, loadPlace, savePlace, initialRepo, initialRevision, lineAnchors, listDecisions, listReviews, fileText, loadBundle, loadDiff, markChapter, nativeNotifications, notify, openReview, phonePairing, phoneRevoke, phoneStatus, pickRepoFolder, postNote, reviewRepo, reviewSizes, sessionEvents, setArchived, deleteReview, fileImage, updateReady, restartForUpdate, skillStatus, installSkill, revealSkill, startSample, isSample, openExternal, resolveThread, answerQuestion, saveAttachment, attachmentImage, type Attachment, type SkillStatus } from "./api";
 import { listen } from "@tauri-apps/api/event";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { gapsAround, layout, open as openGap, sizeOf, spanOf, STEP, type Gap, type Opened } from "./context";
@@ -93,6 +93,8 @@ const state = {
   // The inbox, or what has been archived. Not remembered: the archive is
   // somewhere you visit, and reopening on it would hide what is waiting.
   inboxView: "inbox" as InboxView,
+  // The archived review whose Delete is asking to be confirmed.
+  confirmDelete: null as string | null,
   // Count of waiting reviews at last check, so a genuinely new one can be
   // distinguished from a review merely gaining events.
   waitingSeen: 0,
@@ -942,6 +944,7 @@ async function selectReview(r: ReviewSummary): Promise<void> {
     find.open = false;
     find.current = -1;
   }
+  state.confirmDelete = null;
   rememberPlace();
   state.activeReview = r.path;
   scroll.load(`${r.path}|`, state.place.scroll[r.path]);
@@ -2258,6 +2261,20 @@ function ago(ms: number): string {
   return `${Math.round(s / 86400)}d ago`;
 }
 
+/** A delete is on its way; a second click waits for it. */
+let deleting = false;
+
+/** Put a Delete… question away, and give the keyboard back to its
+ *  button. */
+function cancelDelete(): void {
+  const path = state.confirmDelete;
+  state.confirmDelete = null;
+  render();
+  // The row's own button: Delete… shows only on hover, so can't hold focus.
+  const del = path ? [...document.querySelectorAll<HTMLElement>(".review-delete")].find((b) => b.dataset.path === path) : undefined;
+  del?.closest(".review-row")?.querySelector<HTMLElement>(".review-open")?.focus();
+}
+
 /** The inbox: every review on disk, waiting ones first.
  *
  *  Built from the directory alone, so a review outlives the agent that
@@ -2275,6 +2292,7 @@ function renderInbox(): HTMLElement {
   const archivedCount = state.reviews.filter((r) => r.archived).length;
 
   const archive = async (r: ReviewSummary, archived: boolean) => {
+    if (state.confirmDelete === r.path) state.confirmDelete = null;
     try {
       state.reviews = await setArchived(r.path, archived);
     } catch (e) {
@@ -2285,12 +2303,68 @@ function renderInbox(): HTMLElement {
     if (!archived) void refreshSizes();
   };
 
-  // The row is a container, not a button: opening the review and archiving
-  // it are two actions, and a button inside a button is not a thing.
-  const row = (r: ReviewSummary) =>
+  // Deleting is for a review that should never have existed. It is
+  // offered only among the archived, so it can't be taken for Archive,
+  // and it asks first, naming the review.
+  const remove = async (r: ReviewSummary) => {
+    // One request per question, however many clicks.
+    if (deleting) return;
+    deleting = true;
+    const wasOpen = state.activeReview === r.path;
+    // Nothing of a deleted review is remembered: leave it before opening
+    // the next, so its place isn't saved back.
+    if (wasOpen) state.activeReview = null;
+    try {
+      state.reviews = await deleteReview(r.path);
+    } catch (e) {
+      if (wasOpen) state.activeReview = r.path;
+      state.error = String(e);
+      render();
+      return;
+    } finally {
+      deleting = false;
+    }
+    // Forget where you were in it.
+    delete state.place.scroll[r.path];
+    delete state.place.chapter[r.path];
+    delete state.place.read[r.path];
+    if (state.place.review === r.path) state.place.review = null;
+    void savePlace(state.place);
+    state.confirmDelete = null;
+    if (wasOpen) {
+      // Nothing is left to show; open what is waiting, or start afresh.
+      const next = state.reviews.find((x) => !x.archived && !x.decided) ?? state.reviews.find((x) => !x.archived);
+      if (next) {
+        await selectReview(next);
+        // You were tidying the list: it stays open.
+        state.showInbox = true;
+        render();
+      } else location.reload();
+      return;
+    }
+    render();
+  };
+  const confirmRow = (r: ReviewSummary) =>
     h(
       "div",
-      { class: `review-row${state.activeReview === r.path ? " active" : ""}${r.decided ? " decided" : ""}` },
+      { class: "review-delete-confirm", role: "group", "aria-label": `Delete ${r.title}` },
+      h("p", {}, "Delete ", h("b", { text: `“${r.title}”` }), " for good? Its conversation and images go too, and it can't be brought back."),
+      // An agent may still be tailing it for a verdict that will now never come.
+      !r.decided ? h("p", { class: "review-delete-warn", text: "It has no verdict yet. If Claude is still waiting on it, an up-to-date threshold-review skill tells it the review is gone; an older one keeps waiting, so tell it yourself." }) : "",
+      h(
+        "div",
+        { class: "review-delete-actions" },
+        h("button", { class: "btn small danger", text: "Delete", onClick: () => void remove(r) }),
+        h("button", { class: "btn small ghost review-delete-cancel", text: "Cancel", onClick: () => cancelDelete() }),
+      ),
+    );
+
+  // The row is a container, not a button: opening the review and archiving
+  // it are two actions, and a button inside a button is not a thing.
+  const row = (r: ReviewSummary) => [
+    h(
+      "div",
+      { class: `review-row${state.activeReview === r.path ? " active" : ""}${r.decided ? " decided" : ""}${r.archived ? " archived" : ""}` },
       h(
         "button",
         { class: "review-open", title: r.path, onClick: () => void selectReview(r) },
@@ -2320,7 +2394,23 @@ function renderInbox(): HTMLElement {
           : "Put away without approving or rejecting. It comes back if Claude says anything more.",
         onClick: () => void archive(r, !r.archived),
       }),
-    );
+      r.archived
+        ? h("button", {
+            class: "review-archive review-delete",
+            text: "Delete…",
+            title: "Delete this review for good, for one that should never have existed",
+            "data-path": r.path,
+            onClick: () => {
+              state.confirmDelete = r.path;
+              render();
+              // The question takes the keyboard, on its safe answer.
+              document.querySelector<HTMLElement>(".review-delete-cancel")?.focus();
+            },
+          })
+        : "",
+    ),
+    state.confirmDelete === r.path && r.archived ? confirmRow(r) : "",
+  ];
 
   const groups: (HTMLElement | string)[] = sections.flatMap((sec) => [
     h(
@@ -2329,7 +2419,7 @@ function renderInbox(): HTMLElement {
       h("span", { text: grouping === "project" ? `${sec.title} · ${sec.reviews.length}` : sec.title }),
       sec.detail ? h("span", { class: "inbox-group-detail", text: sec.detail }) : "",
     ),
-    ...sec.reviews.map(row),
+    ...sec.reviews.flatMap(row),
   ]);
   if (!sections.length) {
     groups.push(
@@ -2358,8 +2448,8 @@ function renderInbox(): HTMLElement {
       h(
         "div",
         { class: "toggle-group inbox-views" },
-        h("button", { class: `toggle-btn${view === "inbox" ? " active" : ""}`, text: `Inbox${waitingCount() ? ` ${waitingCount()}` : ""}`, onClick: () => { state.inboxView = "inbox"; render(); } }),
-        h("button", { class: `toggle-btn${view === "archived" ? " active" : ""}`, text: `Archived${archivedCount ? ` ${archivedCount}` : ""}`, onClick: () => { state.inboxView = "archived"; render(); } }),
+        h("button", { class: `toggle-btn${view === "inbox" ? " active" : ""}`, text: `Inbox${waitingCount() ? ` ${waitingCount()}` : ""}`, onClick: () => { state.inboxView = "inbox"; state.confirmDelete = null; render(); } }),
+        h("button", { class: `toggle-btn${view === "archived" ? " active" : ""}`, text: `Archived${archivedCount ? ` ${archivedCount}` : ""}`, onClick: () => { state.inboxView = "archived"; state.confirmDelete = null; render(); } }),
       ),
       h("button", { class: "btn ghost small", text: "↻", title: "Refresh", onClick: () => void refreshReviews() }),
     ),
@@ -4073,6 +4163,11 @@ document.addEventListener("click", onLinkEvent);
 document.addEventListener("auxclick", onLinkEvent);
 
 window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && state.confirmDelete) {
+    e.preventDefault();
+    cancelDelete();
+    return;
+  }
   // The full-size view's keys are lightboxKeys, which runs first.
   if (state.lightbox) return;
   // ⌘S finds in the review. The menu item has the same shortcut, which

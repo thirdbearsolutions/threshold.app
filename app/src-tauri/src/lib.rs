@@ -571,7 +571,8 @@ fn session_path_for(app: &AppHandle) -> Option<PathBuf> {
         .lock()
         .unwrap()
         .clone()
-        .or_else(|| parse_launch_args().session)
+        // A launch review the reviewer has since deleted is not one.
+        .or_else(|| parse_launch_args().session.filter(|p| !threshold_core::is_deleted(p)))
 }
 
 /// The repo a session log is about, from its brief.
@@ -1034,6 +1035,33 @@ fn set_archived(app: AppHandle, path: String, archived: bool) -> Result<Vec<Revi
         return Err("only a review in the inbox can be archived".into());
     }
     threshold_core::set_archived(&dir, &p, archived).map_err(|e| format!("writing the archive: {e}"))?;
+    refresh_badge(&app);
+    Ok(threshold_core::list_reviews(&dir))
+}
+
+/// Delete a review for good: its log, its images, and its archive line.
+/// Returns the list as it now stands. Only a review in the inbox, as with
+/// archiving. A review open on screen is closed first, so nothing goes on
+/// reading or writing a file that is gone.
+#[tauri::command]
+fn delete_review(app: AppHandle, path: String) -> Result<Vec<ReviewSummary>, String> {
+    let dir = inbox();
+    let p = PathBuf::from(&path);
+    if p.parent() != Some(dir.as_path()) {
+        return Err("only a review in the inbox can be deleted".into());
+    }
+    // Not while a check is part way through: it would write its finding
+    // into the log after the delete. Writers that come later find it
+    // marked deleted and write nothing.
+    let _checking = CHECKING.lock().unwrap_or_else(|e| e.into_inner());
+    {
+        let state = app.state::<SessionState>();
+        let mut active = state.active.lock().unwrap();
+        if active.as_deref() == Some(p.as_path()) {
+            *active = None;
+        }
+    }
+    threshold_core::delete_review(&dir, &p)?;
     refresh_badge(&app);
     Ok(threshold_core::list_reviews(&dir))
 }
@@ -1896,6 +1924,7 @@ pub fn run() {
             list_reviews,
             review_sizes,
             set_archived,
+            delete_review,
             open_review,
             review_repo,
             has_session,
