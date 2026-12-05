@@ -3,7 +3,7 @@
 // repo's working tree, staged or revision diff directly. No framework.
 
 import type { BundlePayload, Pairing, PhoneStatus, UiPlace, Update, Chapter, ChapterState, Decision, DiffFile, DiffSize, HunkRef, LineAnchor, Mark, NotificationTarget, Pin, Place, ReviewSummary, DiffFacts, SessionEvent, Verdict } from "./api";
-import { activeReview, chapterStates, decide, hasSession, loadPlace, savePlace, initialRepo, initialRevision, lineAnchors, listDecisions, listReviews, fileText, loadBundle, loadDiff, markChapter, nativeNotifications, notify, openReview, phonePairing, phoneRevoke, phoneStatus, pickRepoFolder, postNote, reviewRepo, reviewSizes, sessionEvents, setArchived, fileImage, updateReady, restartForUpdate, skillStatus, installSkill, revealSkill, startSample, isSample, openExternal, resolveThread, answerQuestion, saveAttachment, attachmentImage, type Attachment, type SkillStatus } from "./api";
+import { activeReview, chapterStates, decide, hasSession, loadPlace, savePlace, initialRepo, initialRevision, lineAnchors, listDecisions, listReviews, fileText, loadBundle, loadDiff, markChapter, nativeNotifications, notify, openReview, phonePairing, phoneRevoke, phoneStatus, pickRepoFolder, postNote, reviewRepo, reviewSizes, sessionEvents, setArchived, deleteReview, fileImage, updateReady, restartForUpdate, skillStatus, installSkill, revealSkill, startSample, isSample, openExternal, resolveThread, answerQuestion, saveAttachment, attachmentImage, type Attachment, type SkillStatus } from "./api";
 import { listen } from "@tauri-apps/api/event";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { gapsAround, layout, open as openGap, sizeOf, spanOf, STEP, type Gap, type Opened } from "./context";
@@ -92,6 +92,8 @@ const state = {
   // The inbox, or what has been archived. Not remembered: the archive is
   // somewhere you visit, and reopening on it would hide what is waiting.
   inboxView: "inbox" as InboxView,
+  // The archived review whose Delete is asking to be confirmed.
+  confirmDelete: null as string | null,
   // Count of waiting reviews at last check, so a genuinely new one can be
   // distinguished from a review merely gaining events.
   waitingSeen: 0,
@@ -2137,9 +2139,46 @@ function renderInbox(): HTMLElement {
     if (!archived) void refreshSizes();
   };
 
+  // Deleting is for a review that should never have existed. It is
+  // offered only among the archived, so it can't be taken for Archive,
+  // and it asks first, naming the review.
+  const remove = async (r: ReviewSummary) => {
+    const wasOpen = state.activeReview === r.path;
+    try {
+      state.reviews = await deleteReview(r.path);
+    } catch (e) {
+      state.error = String(e);
+      render();
+      return;
+    }
+    state.confirmDelete = null;
+    if (wasOpen) {
+      // Nothing is left to show; open what is waiting, or start afresh.
+      const next = state.reviews.find((x) => !x.archived && !x.decided) ?? state.reviews.find((x) => !x.archived);
+      if (next) await selectReview(next);
+      else location.reload();
+      return;
+    }
+    render();
+  };
+  const confirmRow = (r: ReviewSummary) =>
+    h(
+      "div",
+      { class: "review-delete-confirm", role: "group", "aria-label": `Delete ${r.title}` },
+      h("p", {}, "Delete ", h("b", { text: `“${r.title}”` }), " for good? Its conversation and images go too, and it can't be brought back."),
+      // An agent may still be tailing it for a verdict that will now never come.
+      !r.decided ? h("p", { class: "review-delete-warn", text: "It has no verdict yet. If Claude is still waiting on it, it will wait for nothing: tell it the review is gone." }) : "",
+      h(
+        "div",
+        { class: "review-delete-actions" },
+        h("button", { class: "btn small danger", text: "Delete", onClick: () => void remove(r) }),
+        h("button", { class: "btn small ghost", text: "Cancel", "data-autofocus": "1", onClick: () => { state.confirmDelete = null; render(); } }),
+      ),
+    );
+
   // The row is a container, not a button: opening the review and archiving
   // it are two actions, and a button inside a button is not a thing.
-  const row = (r: ReviewSummary) =>
+  const row = (r: ReviewSummary) => [
     h(
       "div",
       { class: `review-row${state.activeReview === r.path ? " active" : ""}${r.decided ? " decided" : ""}` },
@@ -2172,7 +2211,17 @@ function renderInbox(): HTMLElement {
           : "Put away without approving or rejecting. It comes back if Claude says anything more.",
         onClick: () => void archive(r, !r.archived),
       }),
-    );
+      r.archived
+        ? h("button", {
+            class: "review-archive review-delete",
+            text: "Delete…",
+            title: "Delete this review for good, for one that should never have existed",
+            onClick: () => { state.confirmDelete = r.path; render(); },
+          })
+        : "",
+    ),
+    state.confirmDelete === r.path && r.archived ? confirmRow(r) : "",
+  ];
 
   const groups: (HTMLElement | string)[] = sections.flatMap((sec) => [
     h(
@@ -2181,7 +2230,7 @@ function renderInbox(): HTMLElement {
       h("span", { text: grouping === "project" ? `${sec.title} · ${sec.reviews.length}` : sec.title }),
       sec.detail ? h("span", { class: "inbox-group-detail", text: sec.detail }) : "",
     ),
-    ...sec.reviews.map(row),
+    ...sec.reviews.flatMap(row),
   ]);
   if (!sections.length) {
     groups.push(

@@ -329,6 +329,12 @@ see whether anything else arrived, deal with it, then start `wait`
 again. `wait <log> <seconds>` gives up by itself after that
 long, with exit code 124, if you would rather choose the limit.
 
+**If the review is deleted.** The reviewer can delete a review that
+should never have existed (a test, the wrong repo). `wait` then exits
+with code 5 and says the log is gone, and `read` says there is no log.
+No verdict will come: stop waiting, tell the person you're working for
+that the review was deleted, and don't push it again unless they ask.
+
 ### 3. Read what arrived, and respond in kind
 
 `wait` has already printed what arrived, numbered by line. At any other

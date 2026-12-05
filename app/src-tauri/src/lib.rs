@@ -1038,6 +1038,29 @@ fn set_archived(app: AppHandle, path: String, archived: bool) -> Result<Vec<Revi
     Ok(threshold_core::list_reviews(&dir))
 }
 
+/// Delete a review for good: its log, its images, and its archive line.
+/// Returns the list as it now stands. Only a review in the inbox, as with
+/// archiving. A review open on screen is closed first, so nothing goes on
+/// reading or writing a file that is gone.
+#[tauri::command]
+fn delete_review(app: AppHandle, path: String) -> Result<Vec<ReviewSummary>, String> {
+    let dir = inbox();
+    let p = PathBuf::from(&path);
+    if p.parent() != Some(dir.as_path()) {
+        return Err("only a review in the inbox can be deleted".into());
+    }
+    {
+        let state = app.state::<SessionState>();
+        let mut active = state.active.lock().unwrap();
+        if active.as_deref() == Some(p.as_path()) {
+            *active = None;
+        }
+    }
+    threshold_core::delete_review(&dir, &p)?;
+    refresh_badge(&app);
+    Ok(threshold_core::list_reviews(&dir))
+}
+
 /// The Dock badge: reviews waiting on a decision and not archived.
 fn refresh_badge(app: &AppHandle) {
     let waiting = threshold_core::waiting(&inbox());
@@ -1891,6 +1914,7 @@ pub fn run() {
             list_reviews,
             review_sizes,
             set_archived,
+            delete_review,
             open_review,
             review_repo,
             has_session,

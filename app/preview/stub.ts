@@ -113,7 +113,17 @@ const handlers: Record<string, (a: any) => unknown> = {
   install_skill: () => (skillState = "installed"),
   reveal_skill: () => null,
   start_sample: () => { sampled = true; return REVIEW; },
-  set_archived: () => reviews,
+  set_archived: (a) => {
+    const r = reviews.find((x) => x.path === a.path);
+    if (r) r.archived = !!a.archived;
+    return reviews;
+  },
+  delete_review: (a) => {
+    const i = reviews.findIndex((x) => x.path === a.path);
+    if (i < 0) throw "only a review in the inbox can be deleted";
+    reviews.splice(i, 1);
+    return reviews;
+  },
 };
 
 let nextId = 1;

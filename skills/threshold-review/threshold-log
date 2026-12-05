@@ -17,7 +17,7 @@
 # writes cannot step over a reviewer's note. It checks the event is JSON
 # (with osascript on a Mac, node or python3 elsewhere) and has a "kind".
 # `wait` exits 124 if the optional time limit passes with nothing new;
-# run it again.
+# run it again. It exits 5 if the reviewer deletes the review.
 #
 # Only POSIX sh, awk, wc, head, tail and date, plus osascript on a Mac:
 # it runs on a Mac with nothing installed.
@@ -232,6 +232,11 @@ case "$cmd" in
     esac
     start=$(date +%s)
     while [ "$(unread_count "$(lines)")" -eq 0 ]; do
+      # The reviewer deleted the review: no verdict is coming.
+      if [ ! -f "$log" ]; then
+        echo "threshold-log: $log is gone: the reviewer deleted this review, so no verdict will come. Stop waiting on it." >&2
+        exit 5
+      fi
       if [ "$limit" -gt 0 ] && [ $(( $(date +%s) - start )) -ge "$limit" ]; then
         echo "threshold-log: nothing new after ${limit}s; wait again" >&2
         exit 124

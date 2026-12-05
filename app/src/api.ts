@@ -215,6 +215,8 @@ export interface DiffSize { files: number; added: number; removed: number }
 export const reviewSizes = () => invoke<Record<string, DiffSize>>("review_sizes");
 /** Archive a review without deciding it, or bring it back. Returns the list. */
 export const setArchived = (path: string, archived: boolean) => invoke<ReviewSummary[]>("set_archived", { path, archived });
+/** Delete a review for good: its log, images and archive line. */
+export const deleteReview = (path: string) => invoke<ReviewSummary[]>("delete_review", { path });
 export const openReview = (path: string) => invoke<SessionEvent[]>("open_review", { path });
 export const reviewRepo = () => invoke<string | null>("review_repo");
 

@@ -408,6 +408,23 @@ mod tests {
         }
 
         #[test]
+        fn a_wait_on_a_review_that_is_deleted_ends_and_says_so() {
+            let tmp = tempfile::tempdir().unwrap();
+            let log = tmp.path().join("r.jsonl");
+            let l = log.to_str().unwrap().to_string();
+            run(&["append", &l, r#"{"kind":"brief"}"#]);
+            let waiting = std::thread::spawn({
+                let l = l.clone();
+                move || run(&["wait", &l, "20"])
+            });
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            std::fs::remove_file(&log).unwrap();
+            let out = waiting.join().unwrap();
+            assert_eq!(out.status.code(), Some(5));
+            assert!(String::from_utf8_lossy(&out.stderr).contains("deleted"));
+        }
+
+        #[test]
         fn a_line_still_being_written_is_not_read() {
             let tmp = tempfile::tempdir().unwrap();
             let log = tmp.path().join("r.jsonl");

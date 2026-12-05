@@ -143,8 +143,12 @@ diff:
 - **Mark chapters** as you go, then **Approve** or **Reject**. A
   rejection needs a reason, and the agent treats it as an instruction.
 
-Reviews can be archived. **History** shows every past verdict and what
-it was about.
+Reviews can be archived. An archived review that should never have
+existed, a test or one sent to the wrong repo, can be deleted for good
+from the Archived list: **Delete…** names it and asks first, and warns
+when it has no verdict yet. Its log, images and archive line go; an
+agent still waiting on it is told the review is gone. **History** shows
+every past verdict and what it was about.
 
 ## Someone else's pull request
 
