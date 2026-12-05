@@ -330,8 +330,9 @@ again. `wait <log> <seconds>` gives up by itself after that
 long, with exit code 124, if you would rather choose the limit.
 
 **If the review is deleted.** The reviewer can delete a review that
-should never have existed (a test, the wrong repo). `wait` then exits
-with code 5 and says the log is gone, and `read` says there is no log.
+should never have existed (a test, the wrong repo). From then on
+`wait`, `read` and `append` exit with code 5 and say the log is gone;
+`append` won't write it back into being.
 No verdict will come: stop waiting, tell the person you're working for
 that the review was deleted, and don't push it again unless they ask.
 

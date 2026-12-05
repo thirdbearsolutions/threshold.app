@@ -17,7 +17,8 @@
 # writes cannot step over a reviewer's note. It checks the event is JSON
 # (with osascript on a Mac, node or python3 elsewhere) and has a "kind".
 # `wait` exits 124 if the optional time limit passes with nothing new;
-# run it again. It exits 5 if the reviewer deletes the review.
+# run it again. Every command exits 5 once the reviewer has deleted the
+# review, and append will not write it back into being.
 #
 # Only POSIX sh, awk, wc, head, tail and date, plus osascript on a Mac:
 # it runs on a Mac with nothing installed.
@@ -38,6 +39,16 @@ cursor_file="$log.cursor"
 # must not be counted, read or numbered past.
 lines() {
   if [ -f "$log" ]; then wc -l < "$log" | tr -d ' '; else echo 0; fi
+}
+
+# Threshold marks a deleted review's cursor file "deleted": the log is
+# gone on purpose, and must not be written back into being.
+deleted() {
+  [ ! -f "$log" ] && [ -f "$cursor_file" ] && grep -q '^deleted' "$cursor_file"
+}
+say_deleted() {
+  echo "threshold-log: $log is gone: the reviewer deleted this review, so no verdict will come. Stop waiting on it, and don't write to it again." >&2
+  exit 5
 }
 
 get_cursor() {
@@ -166,6 +177,7 @@ ends_mid_line() {
 case "$cmd" in
   append)
     [ $# -eq 3 ] || usage
+    deleted && say_deleted
     # Spaces and a CR around a pasted line are not part of the event.
     body=$(printf '%s' "$3" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
     case "$body" in
@@ -221,10 +233,12 @@ case "$cmd" in
     fi
     ;;
   read)
+    deleted && say_deleted
     [ -f "$log" ] || { echo "threshold-log: no log at $log" >&2; exit 1; }
     do_read
     ;;
   wait)
+    deleted && say_deleted
     [ -f "$log" ] || { echo "threshold-log: no log at $log" >&2; exit 1; }
     limit=${3:-0}
     case "$limit" in
@@ -233,10 +247,7 @@ case "$cmd" in
     start=$(date +%s)
     while [ "$(unread_count "$(lines)")" -eq 0 ]; do
       # The reviewer deleted the review: no verdict is coming.
-      if [ ! -f "$log" ]; then
-        echo "threshold-log: $log is gone: the reviewer deleted this review, so no verdict will come. Stop waiting on it." >&2
-        exit 5
-      fi
+      [ -f "$log" ] || say_deleted
       if [ "$limit" -gt 0 ] && [ $(( $(date +%s) - start )) -ge "$limit" ]; then
         echo "threshold-log: nothing new after ${limit}s; wait again" >&2
         exit 124

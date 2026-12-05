@@ -105,8 +105,11 @@ pub fn set_archived(dir: &Path, review: &Path, archived: bool) -> std::io::Resul
     std::fs::rename(tmp, dir.join(ARCHIVE_FILE))
 }
 
-/// Delete a review for good: its log, its images and videos, the agent's
-/// read cursor, and its line in the archive.
+/// What a deleted review's cursor file says instead of a line number.
+pub const DELETED_MARK: &str = "deleted";
+
+/// Delete a review for good: its log, its images and videos, and its line
+/// in the archive. The agent's read cursor is left saying `deleted`.
 ///
 /// For a review that should never have existed, a test seed or one sent
 /// to the wrong repo, where archiving would keep a record nobody wants.
@@ -119,9 +122,13 @@ pub fn delete_review(dir: &Path, review: &Path) -> Result<(), String> {
     };
     let in_inbox = review.parent().and_then(|p| p.canonicalize().ok()).as_deref() == Some(dir.as_path());
     let is_log = name.ends_with(".jsonl") && !name.starts_with('.');
-    let meta = std::fs::symlink_metadata(review);
-    if !in_inbox || !is_log || !meta.as_ref().is_ok_and(|m| m.is_file()) {
+    if !in_inbox || !is_log {
         return Err("only a review in the inbox can be deleted".into());
+    }
+    match std::fs::symlink_metadata(review) {
+        Err(_) => return Err(format!("{name} is not there any more")),
+        Ok(m) if !m.is_file() => return Err(format!("{name} is a link or a folder, not a review file; remove it by hand")),
+        Ok(_) => {}
     }
     let review = dir.join(&name);
     // The archive line first: a review left listed as archived with no
@@ -134,7 +141,10 @@ pub fn delete_review(dir: &Path, review: &Path) -> Result<(), String> {
             .map_err(|e| format!("updating the archive: {e}"))?;
     }
     std::fs::remove_file(&review).map_err(|e| format!("deleting {name}: {e}"))?;
-    let _ = std::fs::remove_file(dir.join(format!("{name}.cursor")));
+    // The agent's read cursor becomes a marker that the review was
+    // deleted, so threshold-log refuses to write the log back into being
+    // and tells a waiting agent no verdict is coming.
+    let _ = std::fs::write(dir.join(format!("{name}.cursor")), format!("{DELETED_MARK}\n"));
     let assets = session::assets_dir(&review);
     match std::fs::symlink_metadata(&assets) {
         Ok(m) if m.is_dir() => std::fs::remove_dir_all(&assets).map_err(|e| format!("deleting {}: {e}", assets.display()))?,
@@ -275,7 +285,8 @@ mod tests {
         set_archived(&dir, &keep, true).unwrap();
 
         delete_review(&dir, &r).unwrap();
-        assert!(!r.exists() && !crate::session::assets_dir(&r).exists() && !dir.join("2026-01-01-seed.jsonl.cursor").exists());
+        assert!(!r.exists() && !crate::session::assets_dir(&r).exists());
+        assert_eq!(std::fs::read_to_string(dir.join("2026-01-01-seed.jsonl.cursor")).unwrap().trim(), DELETED_MARK, "the cursor marks it deleted");
         let left = list(&dir);
         assert_eq!(left.len(), 1);
         assert!(left[0].archived, "the other review keeps its archive line");

@@ -422,6 +422,19 @@ mod tests {
             let out = waiting.join().unwrap();
             assert_eq!(out.status.code(), Some(5));
             assert!(String::from_utf8_lossy(&out.stderr).contains("deleted"));
+
+            // Deleted by Threshold, the review stays deleted: every command
+            // says so, and nothing writes it back into being.
+            let dir = tmp.path().join("inbox");
+            std::fs::create_dir(&dir).unwrap();
+            let log = dir.join("2026-01-01-x.jsonl");
+            let l = log.to_str().unwrap();
+            run(&["append", l, r#"{"kind":"brief"}"#]);
+            threshold_core::delete_review(&dir, &log).unwrap();
+            for args in [vec!["append", l, r#"{"kind":"note","text":"hi"}"#], vec!["read", l], vec!["wait", l, "1"]] {
+                assert_eq!(run(&args).status.code(), Some(5), "{args:?}");
+            }
+            assert!(!log.exists(), "not written back");
         }
 
         #[test]

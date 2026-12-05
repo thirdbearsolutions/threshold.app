@@ -2112,6 +2112,17 @@ function ago(ms: number): string {
   return `${Math.round(s / 86400)}d ago`;
 }
 
+/** Put a Delete… question away, and give the keyboard back to its
+ *  button. */
+function cancelDelete(): void {
+  const path = state.confirmDelete;
+  state.confirmDelete = null;
+  render();
+  // The row's own button: Delete… shows only on hover, so can't hold focus.
+  const del = path ? [...document.querySelectorAll<HTMLElement>(".review-delete")].find((b) => b.dataset.path === path) : undefined;
+  del?.closest(".review-row")?.querySelector<HTMLElement>(".review-open")?.focus();
+}
+
 /** The inbox: every review on disk, waiting ones first.
  *
  *  Built from the directory alone, so a review outlives the agent that
@@ -2129,6 +2140,7 @@ function renderInbox(): HTMLElement {
   const archivedCount = state.reviews.filter((r) => r.archived).length;
 
   const archive = async (r: ReviewSummary, archived: boolean) => {
+    if (state.confirmDelete === r.path) state.confirmDelete = null;
     try {
       state.reviews = await setArchived(r.path, archived);
     } catch (e) {
@@ -2155,8 +2167,12 @@ function renderInbox(): HTMLElement {
     if (wasOpen) {
       // Nothing is left to show; open what is waiting, or start afresh.
       const next = state.reviews.find((x) => !x.archived && !x.decided) ?? state.reviews.find((x) => !x.archived);
-      if (next) await selectReview(next);
-      else location.reload();
+      if (next) {
+        await selectReview(next);
+        // You were tidying the list: it stays open.
+        state.showInbox = true;
+        render();
+      } else location.reload();
       return;
     }
     render();
@@ -2172,7 +2188,7 @@ function renderInbox(): HTMLElement {
         "div",
         { class: "review-delete-actions" },
         h("button", { class: "btn small danger", text: "Delete", onClick: () => void remove(r) }),
-        h("button", { class: "btn small ghost", text: "Cancel", "data-autofocus": "1", onClick: () => { state.confirmDelete = null; render(); } }),
+        h("button", { class: "btn small ghost review-delete-cancel", text: "Cancel", onClick: () => cancelDelete() }),
       ),
     );
 
@@ -2181,7 +2197,7 @@ function renderInbox(): HTMLElement {
   const row = (r: ReviewSummary) => [
     h(
       "div",
-      { class: `review-row${state.activeReview === r.path ? " active" : ""}${r.decided ? " decided" : ""}` },
+      { class: `review-row${state.activeReview === r.path ? " active" : ""}${r.decided ? " decided" : ""}${r.archived ? " archived" : ""}` },
       h(
         "button",
         { class: "review-open", title: r.path, onClick: () => void selectReview(r) },
@@ -2216,7 +2232,13 @@ function renderInbox(): HTMLElement {
             class: "review-archive review-delete",
             text: "Delete…",
             title: "Delete this review for good, for one that should never have existed",
-            onClick: () => { state.confirmDelete = r.path; render(); },
+            "data-path": r.path,
+            onClick: () => {
+              state.confirmDelete = r.path;
+              render();
+              // The question takes the keyboard, on its safe answer.
+              document.querySelector<HTMLElement>(".review-delete-cancel")?.focus();
+            },
           })
         : "",
     ),
@@ -2259,8 +2281,8 @@ function renderInbox(): HTMLElement {
       h(
         "div",
         { class: "toggle-group inbox-views" },
-        h("button", { class: `toggle-btn${view === "inbox" ? " active" : ""}`, text: `Inbox${waitingCount() ? ` ${waitingCount()}` : ""}`, onClick: () => { state.inboxView = "inbox"; render(); } }),
-        h("button", { class: `toggle-btn${view === "archived" ? " active" : ""}`, text: `Archived${archivedCount ? ` ${archivedCount}` : ""}`, onClick: () => { state.inboxView = "archived"; render(); } }),
+        h("button", { class: `toggle-btn${view === "inbox" ? " active" : ""}`, text: `Inbox${waitingCount() ? ` ${waitingCount()}` : ""}`, onClick: () => { state.inboxView = "inbox"; state.confirmDelete = null; render(); } }),
+        h("button", { class: `toggle-btn${view === "archived" ? " active" : ""}`, text: `Archived${archivedCount ? ` ${archivedCount}` : ""}`, onClick: () => { state.inboxView = "archived"; state.confirmDelete = null; render(); } }),
       ),
       h("button", { class: "btn ghost small", text: "↻", title: "Refresh", onClick: () => void refreshReviews() }),
     ),
@@ -3973,6 +3995,11 @@ document.addEventListener("click", onLinkEvent);
 document.addEventListener("auxclick", onLinkEvent);
 
 window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && state.confirmDelete) {
+    e.preventDefault();
+    cancelDelete();
+    return;
+  }
   if (e.key === "Escape" && state.lightbox) {
     e.preventDefault();
     state.lightbox = null;
