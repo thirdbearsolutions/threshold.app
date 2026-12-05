@@ -3,6 +3,7 @@
 // repo's working tree, staged or revision diff directly. No framework.
 
 import type { BundlePayload, Pairing, PhoneStatus, UiPlace, Update, Chapter, ChapterState, Decision, DiffFile, DiffSize, HunkRef, LineAnchor, Mark, NotificationTarget, Pin, Place, ReviewSummary, DiffFacts, SessionEvent, Verdict } from "./api";
+import { attachmentsLabel, brokenLabel, isVideo, stepIndex } from "./media";
 import { activeReview, chapterStates, decide, hasSession, loadPlace, savePlace, initialRepo, initialRevision, lineAnchors, listDecisions, listReviews, fileText, loadBundle, loadDiff, markChapter, nativeNotifications, notify, openReview, phonePairing, phoneRevoke, phoneStatus, pickRepoFolder, postNote, reviewRepo, reviewSizes, sessionEvents, setArchived, fileImage, updateReady, restartForUpdate, skillStatus, installSkill, revealSkill, startSample, isSample, openExternal, resolveThread, answerQuestion, saveAttachment, attachmentImage, type Attachment, type SkillStatus } from "./api";
 import { listen } from "@tauri-apps/api/event";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
@@ -110,8 +111,8 @@ const state = {
   // Belongs to the review pane: opened from a note where it sits, and it
   // leaves the chat pane exactly as it was.
   openThread: null as number | null,
-  // An attached image shown full size, as a data: URL.
-  lightbox: null as string | null,
+  // A message's images and videos shown full size, and which of them.
+  lightbox: null as { items: Attachment[]; index: number } | null,
   // The thread open in the chat pane, or null for the channel. Belongs to
   // the chat pane, and nothing the review pane does moves it.
   chatThread: null as number | null,
@@ -596,55 +597,148 @@ function composer(key: string, placeholder: string, rows: number, onSubmit: () =
 }
 
 /** What a message says, as plain words for a clipped preview. A message
- *  that is only images says so. */
+ *  that is only images or videos says so. */
 function saysText(e: SessionEvent): string {
-  const n = e.attachments?.length ?? 0;
   const words = proseText(e.text ?? "");
-  const pics = n ? `🖼 ${n} image${n === 1 ? "" : "s"}` : "";
+  const pics = attachmentsLabel(e.attachments);
   return words && pics ? `${words} · ${pics}` : words || pics;
 }
 
-/** Each image's data: URL once loaded, by path, or why it couldn't be. */
+/** Each attachment's data: URL once loaded, by path, or why it couldn't be. */
 const imageCache = new Map<string, string | "loading" | { error: string; at: number }>();
 
-/** The images on a message, as thumbnails that open full size. */
+/** A file's data: URL, or "loading" while it is fetched, or why it can't
+ *  be shown. A failed load is tried again a little later: the agent may
+ *  write its reply before it has copied the file in. */
+function mediaUrl(path: string): string | "loading" | { error: string; at: number } {
+  let got = imageCache.get(path);
+  if (typeof got === "object" && Date.now() - got.at > 10_000) {
+    imageCache.delete(path);
+    got = undefined;
+  }
+  if (got === undefined) {
+    imageCache.set(path, "loading");
+    attachmentImage(path)
+      .then((url) => imageCache.set(path, url))
+      .catch((err) => imageCache.set(path, { error: String(err), at: Date.now() }))
+      .finally(render);
+    return "loading";
+  }
+  return got;
+}
+
+/** Video elements, kept across renders by key: the DOM is rebuilt on
+ *  every render, and a new element would start the video over. */
+const videoNodes = new Map<string, HTMLVideoElement>();
+function videoNode(key: string, src: string, full: boolean): HTMLVideoElement {
+  const have = videoNodes.get(key);
+  if (have && have.dataset.src === src) return have;
+  const v = h("video", { src, preload: "metadata", playsinline: true, "data-src": src, "aria-label": "attached video" });
+  // The property, not just the attribute: only a muted video may play
+  // on its own.
+  v.muted = true;
+  if (full) {
+    v.autoplay = true;
+    v.loop = true;
+    v.controls = true;
+    v.addEventListener("click", (ev) => ev.stopPropagation());
+  } else {
+    v.tabIndex = -1;
+  }
+  videoNodes.set(key, v);
+  return v;
+}
+
+/** The images and videos on a message, as thumbnails that open full size.
+ *  A video shows its poster, or its first frame. */
 function renderAttachments(e: SessionEvent): HTMLElement | "" {
-  if (!e.attachments?.length) return "";
+  const items = e.attachments ?? [];
+  if (!items.length) return "";
   return h(
     "div",
     { class: "msg-images" },
-    ...e.attachments.map((a) => {
-      let got = imageCache.get(a.path);
-      // A failed load is tried again a little later: the agent may write
-      // its reply before it has copied the file in.
-      if (typeof got === "object" && Date.now() - got.at > 10_000) {
-        imageCache.delete(a.path);
-        got = undefined;
-      }
-      if (got === undefined) {
-        imageCache.set(a.path, "loading");
-        attachmentImage(a.path)
-          .then((url) => imageCache.set(a.path, url))
-          .catch((err) => imageCache.set(a.path, { error: String(err), at: Date.now() }))
-          .finally(render);
-      }
+    ...items.map((a, index) => {
+      const video = isVideo(a);
+      const got = mediaUrl(a.path);
+      const caption = a.caption ? h("span", { class: "msg-image-caption", text: a.caption }) : "";
       if (typeof got === "string" && got !== "loading") {
-        return h("button", { class: "msg-image", title: `${a.path}\nOpen full size`, onClick: () => { state.lightbox = got; render(); } }, h("img", { src: got, alt: "attached image" }));
+        let face: HTMLElement;
+        if (!video) face = h("img", { src: got, alt: a.caption || "attached image" });
+        else {
+          const poster = a.poster ? mediaUrl(a.poster) : null;
+          face = typeof poster === "string" && poster !== "loading"
+            ? h("img", { src: poster, alt: a.caption || "attached video" })
+            : videoNode(`thumb|${e.seq}|${index}`, got, false);
+        }
+        const open = () => { state.lightbox = { items, index }; render(); };
+        return h(
+          "figure",
+          { class: `msg-media${video ? " video" : ""}` },
+          h("button", { class: "msg-image", title: `${a.caption ? `${a.caption}\n` : ""}${a.path}\nOpen full size`, onClick: open }, face, video ? h("span", { class: "msg-play", "aria-hidden": "true", text: "▶" }) : ""),
+          caption,
+        );
       }
       // Missing or unreadable says so, with where it was meant to be.
-      return h("span", { class: `msg-image broken${got === "loading" || got === undefined ? " loading" : ""}`, title: typeof got === "object" ? got.error : a.path, text: got === "loading" || got === undefined ? "…" : `${/not in this review/.test(got.error) ? "not in this review's images" : "image not found"}: ${a.path.split("/").pop()}` });
+      const loading = got === "loading";
+      return h(
+        "figure",
+        { class: "msg-media" },
+        h(
+          "span",
+          { class: `msg-image broken${loading ? " loading" : ""}`, title: typeof got === "object" ? got.error : a.path },
+          loading ? "…" : h("span", { class: "broken-what", text: brokenLabel(a, typeof got === "object" ? got.error : "") }),
+          loading ? "" : h("span", { class: "broken-path", text: a.path }),
+        ),
+        caption,
+      );
     }),
   );
 }
 
-/** An attached image at full size, over everything. */
+/** Step the full-size view through the message's attachments. */
+function stepLightbox(by: number): void {
+  if (!state.lightbox || state.lightbox.items.length < 2) return;
+  state.lightbox = { ...state.lightbox, index: stepIndex(state.lightbox.index, state.lightbox.items.length, by) };
+  render();
+}
+
+/** An attachment at full size, over everything: an image at its natural
+ *  size up to the window, a video playing muted and looping, with
+ *  controls. The arrow keys step through the message's others. */
 function renderLightbox(): HTMLElement | "" {
-  if (!state.lightbox) return "";
+  const box = state.lightbox;
+  if (!box) {
+    for (const [k, v] of videoNodes) if (k.startsWith("full|")) { v.pause(); videoNodes.delete(k); }
+    return "";
+  }
+  const a = box.items[box.index];
+  if (!a) return "";
   const close = () => { state.lightbox = null; render(); };
+  const got = mediaUrl(a.path);
+  const key = `full|${a.path}`;
+  // Only the one on screen plays.
+  for (const [k, v] of videoNodes) if (k.startsWith("full|") && k !== key) { v.pause(); videoNodes.delete(k); }
+  const media =
+    typeof got === "string" && got !== "loading"
+      ? isVideo(a)
+        ? videoNode(key, got, true)
+        : h("img", { src: got, alt: a.caption || "attached image" })
+      : h("div", { class: "lightbox-missing", text: got === "loading" ? "…" : `${brokenLabel(a, got.error)}: ${a.path}` });
+  const many = box.items.length > 1;
+  const stop = (f: () => void) => (ev: Event) => { ev.stopPropagation(); f(); };
   return h(
     "div",
-    { class: "modal-backdrop lightbox", role: "dialog", "aria-modal": "true", "aria-label": "Attached image", onClick: close, title: "Close (Esc)" },
-    h("img", { src: state.lightbox, alt: "attached image" }),
+    { class: "modal-backdrop lightbox", role: "dialog", "aria-modal": "true", "aria-label": isVideo(a) ? "Attached video" : "Attached image", onClick: close, title: "Close (Esc)" },
+    h(
+      "figure",
+      { class: "lightbox-figure" },
+      media,
+      a.caption || many
+        ? h("figcaption", { class: "lightbox-caption", onClick: (ev) => ev.stopPropagation() }, a.caption ? h("span", { text: a.caption }) : "", many ? h("span", { class: "muted", text: `${box.index + 1} of ${box.items.length}` }) : "")
+        : "",
+    ),
+    many ? h("button", { class: "btn small lightbox-step prev", text: "‹", title: "Previous (←)", "aria-label": "Previous", onClick: stop(() => stepLightbox(-1)) }) : "",
+    many ? h("button", { class: "btn small lightbox-step next", text: "›", title: "Next (→)", "aria-label": "Next", onClick: stop(() => stepLightbox(1)) }) : "",
     h("button", { class: "btn small lightbox-close", text: "Close", "data-autofocus": "1", onClick: close }),
   );
 }
@@ -3928,6 +4022,11 @@ window.addEventListener("keydown", (e) => {
     e.preventDefault();
     state.lightbox = null;
     render();
+    return;
+  }
+  if (state.lightbox && state.lightbox.items.length > 1 && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+    e.preventDefault();
+    stepLightbox(e.key === "ArrowLeft" ? -1 : 1);
     return;
   }
   // ⌘S finds in the review. The menu item has the same shortcut, which

@@ -1166,7 +1166,8 @@ fn save_attachment(app: AppHandle, data: String, media_type: String, review: Opt
     threshold_core::save_attachment(&path, &bytes, &media_type)
 }
 
-/// An attachment of this review, as a data: URL to show. Only a file in
+/// An attachment of this review (an image, a video, or a video's
+/// poster), as a data: URL to show. Only a file in
 /// the review's own assets folder is read, whatever path a log names.
 #[tauri::command]
 fn attachment_image(app: AppHandle, path: String) -> Result<String, String> {
@@ -1183,12 +1184,8 @@ pub(crate) fn attachment_data_url(log: &Path, path: &str) -> Result<String, Stri
     if std::fs::metadata(&real).map_err(|e| format!("reading {path}: {e}"))?.len() > threshold_core::MAX_ATTACHMENT_BYTES as u64 {
         return Err(format!("{path} is larger than an attachment can be"));
     }
-    let mime = match real.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase().as_str() {
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "gif" => "image/gif",
-        "webp" => "image/webp",
-        _ => return Err(format!("{path} is not an image Threshold shows")),
+    let Some(mime) = threshold_core::media_type_of(&real) else {
+        return Err(format!("{path} is not an image or video Threshold shows"));
     };
     let bytes = std::fs::read(&real).map_err(|e| format!("reading {path}: {e}"))?;
     Ok(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))

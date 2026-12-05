@@ -386,6 +386,65 @@ mod tests {
         }
 
         #[test]
+        fn attach_copies_a_picture_or_video_in_and_every_checker_takes_video_caption_and_poster() {
+            let tmp = tempfile::tempdir().unwrap();
+            let src = tmp.path().join("src");
+            std::fs::create_dir(&src).unwrap();
+            let file = |name: &str, bytes: &[u8]| {
+                let p = src.join(name);
+                std::fs::write(&p, bytes).unwrap();
+                p.to_string_lossy().into_owned()
+            };
+            let mp4 = file("fade.mp4", b"\0\0\0\x20ftypisom body");
+            let png = file("still.png", b"\x89PNG\r\n\x1a\nbody");
+            let webm = file("clip.webm", b"\x1a\x45\xdf\xa3body");
+            let txt = file("notes.txt", b"hello");
+            let paths = [
+                (std::env::var_os("PATH").unwrap(), "node"),
+                (path_without(tmp.path(), &["node"]).into_os_string(), "python"),
+                (path_without(tmp.path(), &["node", "python", "osascript"]).into_os_string(), "shell"),
+            ];
+            for (i, (path, checker)) in paths.iter().enumerate() {
+                let log = tmp.path().join(format!("r{i}.jsonl"));
+                let l = log.to_str().unwrap();
+                let run = |args: &[&str]| Command::new("sh").arg(SCRIPT).args(args).env("PATH", path).output().unwrap();
+                let attach = |f: &str| {
+                    let out = run(&["attach", l, f]);
+                    assert!(out.status.success(), "{checker}: attach {f}: {}", String::from_utf8_lossy(&out.stderr));
+                    serde_json::from_slice::<threshold_core::Attachment>(&out.stdout).unwrap()
+                };
+                let video = attach(&mp4);
+                assert_eq!(video.media_type, "video/mp4");
+                assert!(threshold_core::is_attachment_of(&log, &video.path), "{checker}: copied into the log's own folder");
+                assert_eq!(attach(&mp4), video, "{checker}: the same file twice is one copy");
+                let still = attach(&png);
+                assert_eq!(still.media_type, "image/png");
+                assert_eq!(attach(&webm).media_type, "video/webm");
+                assert_eq!(run(&["attach", l, &txt]).status.code(), Some(2), "{checker}: not a picture or video");
+                assert_eq!(run(&["attach", l, "/no/such/file.png"]).status.code(), Some(2));
+                // The copy outlives the original.
+                let reply = format!(r#"{{"kind":"reply","text":"the fade","attachments":[{{"path":"{}","media_type":"video/mp4","caption":"scrolled to the credits","poster":"{}"}}]}}"#, video.path, still.path);
+                let bad = [
+                    reply.replace("video/mp4", "video/quicktime"),
+                    reply.replace(&still.path, &png),
+                    reply.replace(&video.path, &mp4),
+                ];
+                for b in &bad {
+                    assert_eq!(run(&["append", l, b]).status.code(), Some(2), "{checker}: {b}");
+                }
+                if *checker != "shell" {
+                    let b = reply.replace(r#""scrolled to the credits""#, "3");
+                    assert_eq!(run(&["append", l, &b]).status.code(), Some(2), "{checker}: {b}");
+                }
+                assert!(run(&["append", l, &reply]).status.success(), "{checker}: {reply}");
+                let got = threshold_core::read_session(&log);
+                assert_eq!(got.len(), 1, "{checker}: only the good line");
+                let a = &got[0].attachments[0];
+                assert_eq!((a.caption.as_deref(), a.poster.as_deref()), (Some("scrolled to the credits"), Some(still.path.as_str())));
+            }
+        }
+
+        #[test]
         fn writing_never_moves_the_cursor_so_wait_still_finds_an_earlier_note() {
             let tmp = tempfile::tempdir().unwrap();
             let log = tmp.path().join("r.jsonl");
