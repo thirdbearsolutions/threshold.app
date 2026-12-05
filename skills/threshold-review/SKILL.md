@@ -335,6 +335,8 @@ should never have existed (a test, the wrong repo). From then on
 `append` won't write it back into being.
 No verdict will come: stop waiting, tell the person you're working for
 that the review was deleted, and don't push it again unless they ask.
+If they do, start a new review with a new log name, as in step 1; the
+deleted log's name stays refused.
 
 ### 3. Read what arrived, and respond in kind
 

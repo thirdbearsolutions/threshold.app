@@ -44,7 +44,7 @@ lines() {
 # Threshold marks a deleted review's cursor file "deleted": the log is
 # gone on purpose, and must not be written back into being.
 deleted() {
-  [ ! -f "$log" ] && [ -f "$cursor_file" ] && grep -q '^deleted' "$cursor_file"
+  [ -f "$cursor_file" ] && grep -q '^deleted' "$cursor_file"
 }
 say_deleted() {
   echo "threshold-log: $log is gone: the reviewer deleted this review, so no verdict will come. Stop waiting on it, and don't write to it again." >&2
@@ -59,6 +59,8 @@ get_cursor() {
 }
 
 set_cursor() {
+  # Never over a deleted mark: the review is gone for good.
+  deleted && return 0
   tmp="$cursor_file.$$"
   echo "$1" > "$tmp" && mv "$tmp" "$cursor_file"
 }
@@ -223,6 +225,8 @@ case "$cmd" in
     rest=$(printf '%s' "$rest" | sed 's/^[[:space:]]*//')
     sep=","
     seq=$((n + 1))
+    # Deleted while this was being checked: write nothing.
+    deleted && say_deleted
     printf '{"seq":%s,"at_ms":%s000,"from":"agent"%s%s\n' "$seq" "$(date +%s)" "$sep" "$rest" >> "$log"
     # A question is named by its number, Q1 for the first in the log.
     if printf '%s' "$body" | grep -Eq '"kind"[[:space:]]*:[[:space:]]*"question"'; then

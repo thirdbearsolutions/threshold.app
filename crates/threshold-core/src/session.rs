@@ -963,6 +963,17 @@ pub fn append(path: &Path, from: Author, revision: Option<String>, body: Body) -
     append_attached(path, from, revision, body, Vec::new())
 }
 
+/// What a deleted review's cursor file says instead of a line number.
+pub const DELETED_MARK: &str = "deleted";
+
+/// Whether the reviewer deleted this review: Threshold leaves the agent's
+/// cursor file beside it saying so (see `inbox::delete_review`).
+pub fn is_deleted(log: &Path) -> bool {
+    let mut cursor = log.as_os_str().to_owned();
+    cursor.push(".cursor");
+    std::fs::read_to_string(Path::new(&cursor)).is_ok_and(|t| t.starts_with(DELETED_MARK))
+}
+
 /// [`append`], with images attached to the message.
 pub fn append_attached(path: &Path, from: Author, revision: Option<String>, body: Body, attachments: Vec<Attachment>) -> std::io::Result<Event> {
     let event = Event {
@@ -978,6 +989,11 @@ pub fn append_attached(path: &Path, from: Author, revision: Option<String>, body
     }
     let mut line = serde_json::to_string(&event)?;
     line.push('\n');
+    // A review the reviewer deleted stays deleted: no writer, Threshold's
+    // own checks or the phone included, brings it back into being.
+    if is_deleted(path) {
+        return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "this review was deleted"));
+    }
     let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
     f.write_all(line.as_bytes())?;
     Ok(event)

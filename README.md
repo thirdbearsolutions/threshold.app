@@ -147,7 +147,7 @@ Reviews can be archived. An archived review that should never have
 existed, a test or one sent to the wrong repo, can be deleted for good
 from the Archived list: **Delete…** names it and asks first, and warns
 when it has no verdict yet. Its log, images and archive line go; an
-agent still waiting on it is told the review is gone. **History** shows
+agent still waiting on it is told the review is gone, once it has the current threshold-review skill. **History** shows
 every past verdict and what it was about.
 
 ## Someone else's pull request

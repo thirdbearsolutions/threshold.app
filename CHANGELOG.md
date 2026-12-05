@@ -6,7 +6,7 @@ What changed in Threshold, newest first, for anyone deciding whether to update.
 
 ### Added
 
-- You can now delete a review that should never have existed, such as a test or one sent to the wrong repo, instead of only archiving it. In the Archived list, Delete… names the review, asks first, and warns if it has no verdict yet. An agent still waiting on it is told the review is gone.
+- You can now delete a review that should never have existed, such as a test or one sent to the wrong repo, instead of only archiving it. In the Archived list, Delete… names the review, asks first, and warns if it has no verdict yet. An agent using the current skill is told it is gone.
 
 ## 2026-12-04
 

@@ -105,11 +105,9 @@ pub fn set_archived(dir: &Path, review: &Path, archived: bool) -> std::io::Resul
     std::fs::rename(tmp, dir.join(ARCHIVE_FILE))
 }
 
-/// What a deleted review's cursor file says instead of a line number.
-pub const DELETED_MARK: &str = "deleted";
-
 /// Delete a review for good: its log, its images and videos, and its line
-/// in the archive. The agent's read cursor is left saying `deleted`.
+/// in the archive. The agent's read cursor is left saying `deleted`, which
+/// keeps every writer from creating the log again.
 ///
 /// For a review that should never have existed, a test seed or one sent
 /// to the wrong repo, where archiving would keep a record nobody wants.
@@ -131,8 +129,13 @@ pub fn delete_review(dir: &Path, review: &Path) -> Result<(), String> {
         Ok(_) => {}
     }
     let review = dir.join(&name);
-    // The archive line first: a review left listed as archived with no
-    // file is harmless, a file with a stale line is not.
+    // The mark first, so nothing writes the log back into being between
+    // its removal and the mark: every writer checks it (see
+    // `session::is_deleted`), the agent's threshold-log included.
+    std::fs::write(dir.join(format!("{name}.cursor")), format!("{}\n", session::DELETED_MARK)).map_err(|e| format!("marking {name} deleted: {e}"))?;
+    std::fs::remove_file(&review).map_err(|e| format!("deleting {name}: {e}"))?;
+    // The archive line after the file: a line with no file is harmless, a
+    // file that has lost its line would jump back into the inbox.
     let mut archive = load_archive(&dir);
     if archive.remove(&name).is_some() {
         let tmp = dir.join(format!("{ARCHIVE_FILE}.tmp"));
@@ -140,11 +143,6 @@ pub fn delete_review(dir: &Path, review: &Path) -> Result<(), String> {
             .and_then(|_| std::fs::rename(&tmp, dir.join(ARCHIVE_FILE)))
             .map_err(|e| format!("updating the archive: {e}"))?;
     }
-    std::fs::remove_file(&review).map_err(|e| format!("deleting {name}: {e}"))?;
-    // The agent's read cursor becomes a marker that the review was
-    // deleted, so threshold-log refuses to write the log back into being
-    // and tells a waiting agent no verdict is coming.
-    let _ = std::fs::write(dir.join(format!("{name}.cursor")), format!("{DELETED_MARK}\n"));
     let assets = session::assets_dir(&review);
     match std::fs::symlink_metadata(&assets) {
         Ok(m) if m.is_dir() => std::fs::remove_dir_all(&assets).map_err(|e| format!("deleting {}: {e}", assets.display()))?,
@@ -286,7 +284,9 @@ mod tests {
 
         delete_review(&dir, &r).unwrap();
         assert!(!r.exists() && !crate::session::assets_dir(&r).exists());
-        assert_eq!(std::fs::read_to_string(dir.join("2026-01-01-seed.jsonl.cursor")).unwrap().trim(), DELETED_MARK, "the cursor marks it deleted");
+        assert_eq!(std::fs::read_to_string(dir.join("2026-01-01-seed.jsonl.cursor")).unwrap().trim(), session::DELETED_MARK, "the cursor marks it deleted");
+        assert!(append(&r, Author::Threshold, None, Body::Reply { text: "late check".into(), in_reply_to: None }).is_err(), "no writer brings it back");
+        assert!(!r.exists());
         let left = list(&dir);
         assert_eq!(left.len(), 1);
         assert!(left[0].archived, "the other review keeps its archive line");

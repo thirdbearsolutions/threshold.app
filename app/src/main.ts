@@ -796,6 +796,7 @@ async function selectReview(r: ReviewSummary): Promise<void> {
     find.open = false;
     find.current = -1;
   }
+  state.confirmDelete = null;
   rememberPlace();
   state.activeReview = r.path;
   scroll.load(`${r.path}|`, state.place.scroll[r.path]);
@@ -2112,6 +2113,9 @@ function ago(ms: number): string {
   return `${Math.round(s / 86400)}d ago`;
 }
 
+/** A delete is on its way; a second click waits for it. */
+let deleting = false;
+
 /** Put a Delete… question away, and give the keyboard back to its
  *  button. */
 function cancelDelete(): void {
@@ -2155,14 +2159,29 @@ function renderInbox(): HTMLElement {
   // offered only among the archived, so it can't be taken for Archive,
   // and it asks first, naming the review.
   const remove = async (r: ReviewSummary) => {
+    // One request per question, however many clicks.
+    if (deleting) return;
+    deleting = true;
     const wasOpen = state.activeReview === r.path;
+    // Nothing of a deleted review is remembered: leave it before opening
+    // the next, so its place isn't saved back.
+    if (wasOpen) state.activeReview = null;
     try {
       state.reviews = await deleteReview(r.path);
     } catch (e) {
+      if (wasOpen) state.activeReview = r.path;
       state.error = String(e);
       render();
       return;
+    } finally {
+      deleting = false;
     }
+    // Forget where you were in it.
+    delete state.place.scroll[r.path];
+    delete state.place.chapter[r.path];
+    delete state.place.read[r.path];
+    if (state.place.review === r.path) state.place.review = null;
+    void savePlace(state.place);
     state.confirmDelete = null;
     if (wasOpen) {
       // Nothing is left to show; open what is waiting, or start afresh.
@@ -2183,7 +2202,7 @@ function renderInbox(): HTMLElement {
       { class: "review-delete-confirm", role: "group", "aria-label": `Delete ${r.title}` },
       h("p", {}, "Delete ", h("b", { text: `“${r.title}”` }), " for good? Its conversation and images go too, and it can't be brought back."),
       // An agent may still be tailing it for a verdict that will now never come.
-      !r.decided ? h("p", { class: "review-delete-warn", text: "It has no verdict yet. If Claude is still waiting on it, it will wait for nothing: tell it the review is gone." }) : "",
+      !r.decided ? h("p", { class: "review-delete-warn", text: "It has no verdict yet. If Claude is still waiting on it, an up-to-date threshold-review skill tells it the review is gone; an older one keeps waiting, so tell it yourself." }) : "",
       h(
         "div",
         { class: "review-delete-actions" },

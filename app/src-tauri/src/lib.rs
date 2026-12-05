@@ -571,7 +571,8 @@ fn session_path_for(app: &AppHandle) -> Option<PathBuf> {
         .lock()
         .unwrap()
         .clone()
-        .or_else(|| parse_launch_args().session)
+        // A launch review the reviewer has since deleted is not one.
+        .or_else(|| parse_launch_args().session.filter(|p| !threshold_core::is_deleted(p)))
 }
 
 /// The repo a session log is about, from its brief.
@@ -1049,6 +1050,10 @@ fn delete_review(app: AppHandle, path: String) -> Result<Vec<ReviewSummary>, Str
     if p.parent() != Some(dir.as_path()) {
         return Err("only a review in the inbox can be deleted".into());
     }
+    // Not while a check is part way through: it would write its finding
+    // into the log after the delete. Writers that come later find it
+    // marked deleted and write nothing.
+    let _checking = CHECKING.lock().unwrap_or_else(|e| e.into_inner());
     {
         let state = app.state::<SessionState>();
         let mut active = state.active.lock().unwrap();
