@@ -98,6 +98,46 @@ pub fn line_at<'a>(files: &'a [DiffFile], path: &str, line: u32) -> Option<&'a s
     None
 }
 
+/// A path as git writes it in a diff, unquoted: git puts a path with
+/// unusual bytes (an accented letter, a tab) in double quotes with C
+/// escapes, octal for each byte past ASCII.
+pub fn unquote_path(p: &str) -> String {
+    let Some(inner) = p.strip_prefix('"').and_then(|s| s.strip_suffix('"')) else { return p.to_string() };
+    let b = inner.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] != b'\\' || i + 1 >= b.len() {
+            out.push(b[i]);
+            i += 1;
+            continue;
+        }
+        let c = b[i + 1];
+        i += 2;
+        out.push(match c {
+            b'n' => b'\n',
+            b't' => b'\t',
+            b'r' => b'\r',
+            b'a' => 7,
+            b'b' => 8,
+            b'f' => 12,
+            b'v' => 11,
+            b'0'..=b'7' => {
+                let mut v = (c - b'0') as u32;
+                for _ in 0..2 {
+                    if i < b.len() && (b'0'..=b'7').contains(&b[i]) {
+                        v = v * 8 + (b[i] - b'0') as u32;
+                        i += 1;
+                    }
+                }
+                v as u8
+            }
+            other => other,
+        });
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 fn strip_prefix<'a>(path: &'a str, prefix: &str) -> &'a str {
     path.strip_prefix(prefix).unwrap_or(path)
 }
@@ -111,8 +151,8 @@ fn parse_path_line(line: &str, marker: &str) -> Option<String> {
         return None;
     }
     let side = if marker.starts_with('-') { "a/" } else { "b/" };
-    if let Some(inner) = rest.strip_prefix('"').and_then(|r| r.strip_suffix('"')) {
-        return Some(format!("\"{}\"", strip_prefix(inner, side)));
+    if rest.starts_with('"') {
+        return Some(strip_prefix(&unquote_path(rest), side).to_string());
     }
     Some(strip_prefix(rest, side).to_string())
 }
@@ -140,7 +180,7 @@ fn same_path(line: &str) -> Option<String> {
         return None;
     }
     let p = rest.get(3..3 + n / 2)?;
-    (rest == format!("\"a/{p}\" \"b/{p}\"")).then(|| format!("\"{p}\""))
+    (rest == format!("\"a/{p}\" \"b/{p}\"")).then(|| unquote_path(&format!("\"{p}\"")))
 }
 
 /// Parse the full output of `git diff` (or `git diff --cached`) into one
@@ -175,10 +215,10 @@ pub fn parse_unified_diff(text: &str) -> Vec<DiffFile> {
         while i < lines.len() && !lines[i].starts_with("@@") && !lines[i].starts_with("diff --git ") {
             let line = lines[i];
             if let Some(p) = line.strip_prefix("rename from ") {
-                old_path = Some(p.trim().to_string());
+                old_path = Some(unquote_path(p.trim()));
                 status = FileStatus::Renamed;
             } else if let Some(p) = line.strip_prefix("rename to ") {
-                new_path = Some(p.trim().to_string());
+                new_path = Some(unquote_path(p.trim()));
                 status = FileStatus::Renamed;
             } else if line.starts_with("new file mode") {
                 status = FileStatus::Added;
@@ -392,7 +432,7 @@ index 1..2 100644
     fn a_quoted_path_with_no_file_lines_is_still_named() {
         let diff = "diff --git \"a/r\\303\\274n.sh\" \"b/r\\303\\274n.sh\"\nold mode 100644\nnew mode 100755\n";
         let files = parse_unified_diff(diff);
-        assert_eq!(files[0].new_path.as_deref(), Some("\"r\\303\\274n.sh\""));
+        assert_eq!(files[0].new_path.as_deref(), Some("rün.sh"));
         assert_eq!(files[0].old_path, files[0].new_path);
     }
 
@@ -403,5 +443,20 @@ index 1..2 100644
         assert_eq!(files[0].old_path.as_deref(), Some("b/x.txt"));
         assert_eq!(files[1].old_path.as_deref(), Some("a/y.txt"));
         assert_eq!(files[1].new_path.as_deref(), Some("a/y.txt"));
+    }
+
+    #[test]
+    fn a_quoted_path_reads_as_its_name_on_every_kind_of_line() {
+        let diff = concat!(
+            "diff --git \"a/caf\\303\\251.txt\" \"b/caf\\303\\251.txt\"\n--- \"a/caf\\303\\251.txt\"\n+++ \"b/caf\\303\\251.txt\"\n@@ -1 +1 @@\n-a\n+b\n",
+            "diff --git \"a/\\303\\244.txt\" \"b/b/\\303\\266.txt\"\nsimilarity index 100%\nrename from \"\\303\\244.txt\"\nrename to \"b/\\303\\266.txt\"\n",
+            "diff --git \"a/tab\\there\" \"b/tab\\there\"\nnew file mode 100644\n--- /dev/null\n+++ \"b/tab\\there\"\n@@ -0,0 +1 @@\n+x\n",
+        );
+        let files = parse_unified_diff(diff);
+        assert_eq!(files[0].new_path.as_deref(), Some("café.txt"));
+        assert_eq!(files[0].old_path.as_deref(), Some("café.txt"));
+        assert_eq!((files[1].old_path.as_deref(), files[1].new_path.as_deref()), (Some("ä.txt"), Some("b/ö.txt")));
+        assert_eq!(files[2].new_path.as_deref(), Some("tab\there"));
+        assert_eq!(unquote_path("plain.txt"), "plain.txt");
     }
 }

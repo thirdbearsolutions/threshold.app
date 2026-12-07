@@ -197,44 +197,10 @@ fn entries(repo: &str, commit: &str, paths: &[String]) -> Result<HashMap<String,
     Ok(out)
 }
 
-/// A path as git wrote it in the diff, unquoted: git puts a path with
-/// unusual bytes (an accented letter, a tab) in double quotes with C
-/// escapes, octal for each byte past ASCII.
+/// A path as git wrote it in the diff, unquoted. The parser already
+/// unquotes the paths it reads; this is for text that quotes one.
 pub(crate) fn unquote(p: &str) -> String {
-    let Some(inner) = p.strip_prefix('"').and_then(|s| s.strip_suffix('"')) else { return p.to_string() };
-    let b = inner.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] != b'\\' || i + 1 >= b.len() {
-            out.push(b[i]);
-            i += 1;
-            continue;
-        }
-        let c = b[i + 1];
-        i += 2;
-        out.push(match c {
-            b'n' => b'\n',
-            b't' => b'\t',
-            b'r' => b'\r',
-            b'a' => 7,
-            b'b' => 8,
-            b'f' => 12,
-            b'v' => 11,
-            b'0'..=b'7' => {
-                let mut v = (c - b'0') as u32;
-                for _ in 0..2 {
-                    if i < b.len() && (b'0'..=b'7').contains(&b[i]) {
-                        v = v * 8 + (b[i] - b'0') as u32;
-                        i += 1;
-                    }
-                }
-                v as u8
-            }
-            other => other,
-        });
-    }
-    String::from_utf8_lossy(&out).into_owned()
+    threshold_core::unquote_path(p)
 }
 
 /// The paths a file has on each side: where it is in the base, and in the
@@ -677,6 +643,10 @@ mod tests {
         let log = review(inbox.path(), d, make);
         let p = preview(&log, Some("main...HEAD")).unwrap();
         assert!(p.branches[0].files.contains(&"é.txt".to_string()), "{:?}", p.branches[0].files);
+        // The review names the file as it is, and its text can be shown.
+        let (repo, _, pin, files) = rendered_at(&log, Some("main...HEAD")).unwrap();
+        assert!(files.iter().any(|f| f.new_path.as_deref() == Some("é.txt")));
+        assert_eq!(crate::file_text_at(&repo, false, Some("main...HEAD"), pin.as_ref(), "é.txt").unwrap(), vec!["a".to_string(), "b".to_string()]);
         assert!(p.problems.iter().any(|x| x.contains("t changes type")), "{:?}", p.problems);
         let made = cut(&log, Some("main...HEAD"), None).unwrap();
         assert_eq!(run(d, &["show", &format!("{}:é.txt", made[0].name)]), "a\nb\n");

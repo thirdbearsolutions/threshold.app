@@ -22,7 +22,7 @@ mod session;
 pub use anchor::{map_line, pin_when, resolve as resolve_anchors, Anchor, AnchorStatus};
 pub use bundle::{coverage, hunk_refs, not_shown_in, Chapter, Coverage, HunkRef};
 pub use cut::{branch_name, partial_path, plan as cut_plan, whole_only, CutPlan, CutProblem, CutStep, Side as CutSide};
-pub use diff::{line_at, parse_unified_diff, DiffFile, DiffLine, FileStatus, Hunk, LineKind};
+pub use diff::{line_at, parse_unified_diff, unquote_path, DiffFile, DiffLine, FileStatus, Hunk, LineKind};
 pub use inbox::{delete_review, inbox_dir, list as list_reviews, resolve_name as resolve_review_name, set_archived, waiting, ReviewNameError, ReviewSummary, INBOX_SUBPATH};
 pub use log::{append as append_decision, load as load_decisions, now_ms, Decision, Verdict};
 pub use pin::{digest, is_object_id, parse_range, Pin, Range};
