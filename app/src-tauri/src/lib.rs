@@ -10,6 +10,7 @@
 //! reported rather than hidden. The verdict is appended to the review's
 //! session log, which the agent is already watching.
 
+mod branches;
 mod icon;
 mod links;
 mod mobile;
@@ -536,7 +537,7 @@ fn decide(app: AppHandle, summary: DiffFacts, verdict: VerdictArg, reason: Optio
 /// because the agent can move it mid-session with a `revised` event, and
 /// every note the human writes afterwards must record the new one.
 #[derive(Default)]
-struct SessionState {
+pub(crate) struct SessionState {
     revision: Mutex<Option<String>>,
     /// The review being read right now.
     ///
@@ -565,7 +566,7 @@ pub(crate) fn inbox() -> PathBuf {
 
 /// The session log currently being read: whatever the human selected,
 /// else the one passed at launch.
-fn session_path_for(app: &AppHandle) -> Option<PathBuf> {
+pub(crate) fn session_path_for(app: &AppHandle) -> Option<PathBuf> {
     app.state::<SessionState>()
         .active
         .lock()
@@ -1948,7 +1949,9 @@ pub fn run() {
             reveal_skill,
             start_sample,
             restart_for_update,
-            links::open_external
+            links::open_external,
+            branches::cut_preview,
+            branches::cut_branches
         ])
         .run(tauri::generate_context!())
         .expect("error while running Threshold");

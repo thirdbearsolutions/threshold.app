@@ -594,6 +594,32 @@ so the approval is not about what is in the tree. Re-push rather than
 proceed. A verdict with no `digest` at all came from a review that could
 not be pinned; treat it as covering only what the log says was reviewed.
 
+**If the reviewer cut the chapters into branches.** Threshold can turn a
+review's chapters into a stack of branches in the repo, one per chapter,
+each on the one before:
+`threshold/<log name without .jsonl>/01-<chapter title>`, `02-…`, and so
+on. Branch N holds the pinned base plus exactly chapters 1 to N, and the
+last is the reviewed change. Nothing about this is written to the log,
+so you only know if the reviewer tells you; list them with
+`git branch --list 'threshold/<log name>/*'`. Threshold won't cut a
+review again while any branch is under that prefix, so what's listed is
+one stack. When asked to check or open PRs from them:
+
+- Branch 01 sits on the pinned base, which is the merge base of your
+  range and not necessarily `main`'s tip; each commit message says which
+  commit the stack starts from. Open each PR against the branch before it.
+- Build and test each branch in order. The cut is textual: a chapter can
+  need code a later one adds.
+- Read each commit message: a "Not cut cleanly" section there says what
+  Threshold couldn't split, such as a lockfile spread across chapters.
+- A chapter with nothing of its own gets an empty commit; GitHub won't
+  open a PR for it, so say so rather than inventing a change.
+- In a bundle, a run of removed lines sits at one line, so `lines` can't
+  split it between chapters; give it to one chapter whole.
+
+Don't rename or rewrite these branches without asking; the reviewer
+read exactly what is on them.
+
 ## Gotchas
 
 - **This skill can go stale.** `scripts/install.sh --check` in the

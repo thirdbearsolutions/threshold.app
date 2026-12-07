@@ -223,6 +223,43 @@ export const reviewSizes = () => invoke<Record<string, DiffSize>>("review_sizes"
 export const setArchived = (path: string, archived: boolean) => invoke<ReviewSummary[]>("set_archived", { path, archived });
 /** Delete a review for good: its log, images and archive line. */
 export const deleteReview = (path: string) => invoke<ReviewSummary[]>("delete_review", { path });
+
+/** One branch cutting the review's chapters would make. */
+export interface PlannedBranch {
+  chapter: number;
+  title: string;
+  name: string;
+  /** Lines this chapter brings in of its own. */
+  added: number;
+  removed: number;
+  files: string[];
+}
+
+/** What cutting the open review into branches would do. Nothing is
+ *  written to get it. */
+export interface CutPreview {
+  repo: string;
+  /** The commit the first branch sits on. */
+  base: string;
+  branches: PlannedBranch[];
+  /** What can't be cut cleanly, a sentence each. */
+  problems: string[];
+  /** This cut's branch names that already exist; while any does,
+   *  nothing is made. */
+  existing: string[];
+  /** What was previewed; making the branches is refused if it moved. */
+  token: string;
+}
+
+export interface CutBranch {
+  chapter: number;
+  title: string;
+  name: string;
+  commit: string;
+}
+
+export const cutPreview = () => invoke<CutPreview>("cut_preview");
+export const cutBranches = (token: string) => invoke<CutBranch[]>("cut_branches", { token });
 export const openReview = (path: string) => invoke<SessionEvent[]>("open_review", { path });
 export const reviewRepo = () => invoke<string | null>("review_repo");
 

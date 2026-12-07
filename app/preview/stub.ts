@@ -22,6 +22,7 @@ export const images = new Map<string, string>(Object.entries(PREVIEW_IMAGES));
 // ?empty answers as a fresh install would: no reviews, nothing open,
 // nowhere saved. Add ?theme=first to see the picker over it.
 const empty = new URLSearchParams(location.search).has("empty");
+const cutParam = new URLSearchParams(location.search).get("cut");
 const fresh: Record<string, (a: any) => unknown> = {
   has_session: () => false,
   active_review: () => null,
@@ -125,6 +126,32 @@ const handlers: Record<string, (a: any) => unknown> = {
     const r = reviews.find((x) => x.path === a.path);
     if (r) r.archived = !!a.archived;
     return reviews;
+  },
+  // ?cut=problems shows what isn't cut cleanly, ?cut=existing a review
+  // cut before, ?cut=refused one that can't be cut.
+  cut_preview: () => {
+    if (cutParam === "refused") throw "1 change is in no chapter, so no branch would hold it";
+    const prefix = `threshold/${REVIEW.replace(/\.jsonl$/, "")}`;
+    const slug = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40).replace(/-$/, "");
+    const branches = chapters.map((c, i) => {
+      const own = files.filter((f) => c.hunks.some((r) => r.file === path(f)));
+      return { chapter: i + 1, title: c.title, name: `${prefix}/${String(i + 1).padStart(2, "0")}-${slug(c.title)}`, added: own.reduce((n, f) => n + f.additions, 0), removed: own.reduce((n, f) => n + f.deletions, 0), files: own.map(path) };
+    });
+    return {
+      repo: REPO,
+      base: "3f9e1c2b7a5d4e6f8a9b0c1d2e3f4a5b6c7d8e9f",
+      branches,
+      problems: cutParam === "problems"
+        ? ["The change at stacks/settings.py line 2 is in chapters 1 and 2; it goes in with chapter 1.", "requirements.lock is a lockfile split across chapters 1 and 3, so the branches before chapter 3 hold only part of it."]
+        : [],
+      existing: cutParam === "existing" ? [branches[0].name] : [],
+      token: "preview",
+    };
+  },
+  cut_branches: async () => {
+    await new Promise((r) => setTimeout(r, 400));
+    const p = handlers.cut_preview({}) as { branches: { chapter: number; title: string; name: string }[] };
+    return p.branches.map((b, i) => ({ chapter: b.chapter, title: b.title, name: b.name, commit: `${"c0ffee1d2"}${i}`.padEnd(40, "a") }));
   },
   delete_review: (a) => {
     const i = reviews.findIndex((x) => x.path === a.path);

@@ -6,7 +6,12 @@ What changed in Threshold, newest first, for anyone deciding whether to update.
 
 ### Added
 
+- You can now turn a review's chapters into a stack of branches, one per chapter, each on the one before, so a big change can land as smaller pull requests in the order you read it. Cut into branches…, under the chapters, first lists anything it can't split cleanly, like a lockfile spread across chapters.
 - You can now see whether your agent has read each of your comments: 👀 picked up, ⋯ working on it, or ✓ done, beside the comment in its thread on the Mac. If a comment goes a minute unseen by an agent that normally confirms, Threshold asks whether it is still watching. Reinstall the agent's instructions to get this.
+
+### Fixed
+
+- A file inside a top-level folder named `a` or `b` (such as `b/notes.txt`) now shows with its folder. Before, a deleted or renamed one lost the folder from its name, so notes and chapters couldn't point at it.
 
 ## 2026-12-05
 
