@@ -9,7 +9,7 @@ import { listen } from "@tauri-apps/api/event";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { gapsAround, layout, open as openGap, sizeOf, spanOf, STEP, type Gap, type Opened } from "./context";
 import { DraftMemory } from "./drafts";
-import { ACK_MARK, ackOf, openThreads, pendingText, repeatedFlags, resolutionOf, splitAtRestart } from "./threads";
+import { ACK_MARK, ackOf, openThreads, pendingText, unseenDue, repeatedFlags, resolutionOf, splitAtRestart } from "./threads";
 import { arrange, projectName, projectsIn, type InboxView } from "./inbox";
 import { countRefs, fileRun, hunkRows, pathOf, runsOf, type FileRun, type HunkEntry } from "./outline";
 import { ScrollMemory } from "./scroll";
@@ -1601,7 +1601,9 @@ function renderThreadMessages(root: SessionEvent, events: SessionEvent[]): HTMLE
         renderAttachments(e),
       ),
     ),
-    waitingOnClaude(root.seq) ? pendingNote(root.seq) : "",
+    // The reviewer's last message already carries its mark; the line
+    // under it is for a message with none yet.
+    waitingOnClaude(root.seq) && !ackOf(state.events, events[events.length - 1]?.seq ?? 0) ? pendingNote(root.seq) : "",
     settledNote(root),
   ];
   return out.filter((x): x is HTMLElement => x !== "");
@@ -2735,7 +2737,6 @@ function anchorKind(note: SessionEvent): "line" | "chapter" | "global" {
   return note.file ? "line" : note.chapter ? "chapter" : "global";
 }
 
-/** Waiting on Claude: the last word in the thread is the reviewer's. */
 /** Beside one of the reviewer's notes: how far Claude has got with it. */
 function ackMark(e: SessionEvent): HTMLElement | "" {
   if (e.from !== "human" || e.kind !== "note") return "";
@@ -2753,6 +2754,7 @@ function pendingNote(root: number, tag: "div" | "span" = "div"): HTMLElement {
   return h(tag, { class: `note-pending${p.state ? ` ack-${p.state}` : ""}`, text: p.text });
 }
 
+/** Waiting on Claude: the last word in the thread is the reviewer's. */
 function waitingOnClaude(root: number): boolean {
   const t = threadOf(root);
   const last = t[t.length - 1];
@@ -3769,6 +3771,17 @@ async function startTour(): Promise<void> {
   });
 }
 
+/** A thread can turn "not picked up" with nothing new in the log, just
+ *  time passing: render again when the next one is due. */
+let unseenTimer: ReturnType<typeof setTimeout> | null = null;
+function scheduleUnseen(): void {
+  if (unseenTimer) clearTimeout(unseenTimer);
+  unseenTimer = null;
+  const now = Date.now();
+  const due = unseenDue(state.events, now);
+  if (due != null) unseenTimer = setTimeout(() => { unseenTimer = null; render(); }, Math.max(250, due - now + 50));
+}
+
 function render(): void {
   drawnThisRender.clear();
   const header = h(
@@ -3941,6 +3954,7 @@ function render(): void {
   if (state.lightbox && !document.activeElement?.closest(".lightbox")) document.querySelector<HTMLElement>(".lightbox-close")?.focus();
   spy();
   persistUi();
+  scheduleUnseen();
 }
 
 async function init(): Promise<void> {

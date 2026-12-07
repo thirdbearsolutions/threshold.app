@@ -180,15 +180,42 @@ export const UNSEEN_AFTER_MS = 60_000;
 export function pendingText(events: SessionEvent[], last: SessionEvent | undefined, now: number): { text: string; state: AckState | "unseen" | null } {
   const state = last ? ackOf(events, last.seq) : null;
   if (state === "working") return { text: "⋯ Claude is working on it", state };
-  if (state === "seen") return { text: "👀 Claude has seen this", state };
+  if (state === "seen") return { text: "👀 Claude has picked this up", state };
   if (state === "done") return { text: "✓ Claude says it has dealt with this", state };
-  if (last && acksInUse(events) && now - last.at_ms > UNSEEN_AFTER_MS) return { text: "Not seen yet. Is Claude still watching this review?", state: "unseen" };
+  if (last && looksUnwatched(events, last, now)) return { text: "Claude hasn't picked this up in over a minute. Its wait may have stopped.", state: "unseen" };
   return { text: "waiting for Claude…", state: null };
+}
+
+/** Whether the reviewer's note `last` has gone unacknowledged long enough
+ *  to say so: Claude acks in this review, hasn't acked this, and isn't
+ *  busy on another note (it may simply not be waiting while it works). */
+function looksUnwatched(events: SessionEvent[], last: SessionEvent, now: number): boolean {
+  if (last.from !== "human" || last.kind !== "note" || !acksInUse(events) || ackOf(events, last.seq)) return false;
+  if (now - last.at_ms <= UNSEEN_AFTER_MS) return false;
+  return !busy(events);
+}
+
+/** Whether Claude has said it is working on a note it hasn't finished. */
+function busy(events: SessionEvent[]): boolean {
+  return events.some((e) => e.from === "human" && e.kind === "note" && ackOf(events, e.seq) === "working");
+}
+
+/** When the next of the reviewer's notes will look unwatched, if one
+ *  will: the moment to look again. */
+export function unseenDue(events: SessionEvent[], now: number): number | null {
+  if (!acksInUse(events) || busy(events)) return null;
+  let due: number | null = null;
+  for (const e of events) {
+    if (e.from !== "human" || e.kind !== "note" || ackOf(events, e.seq)) continue;
+    const at = e.at_ms + UNSEEN_AFTER_MS + 1;
+    if (at > now && (due == null || at < due)) due = at;
+  }
+  return due;
 }
 
 /** The mark beside one of the reviewer's messages: glyph and word. */
 export const ACK_MARK: Record<AckState, { glyph: string; word: string }> = {
-  seen: { glyph: "👀", word: "seen" },
+  seen: { glyph: "👀", word: "picked up" },
   working: { glyph: "⋯", word: "working on it" },
   done: { glyph: "✓", word: "done" },
 };

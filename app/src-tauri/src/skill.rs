@@ -319,6 +319,10 @@ mod tests {
                     r#"{"kind":"ack"}"#,
                     r#"{"kind":"ack","state":"pondering","of":[1]}"#,
                     r#"{"kind":"ack","state":"seen","of":[]}"#,
+                    r#"{"kind":"ack","state":"bogus","state":"seen","of":[2]}"#,
+                    r#"{"kind":"ack","state":"seen","of":[2],"of":[3]}"#,
+                    r#"{"kind":"ack","state":"seen","of":[2],"kind":"reply"}"#,
+                    r#"{"kind":"ack","state":"seen","of":[99999999999999999999]}"#,
                     r#"{"kind":"ack","state":"seen","of":1}"#,
                     r#"{"kind":"ack","state":"seen","of":["1"]}"#,
                     r#"{"kind":"ack","state":"seen","of":[0]}"#,
@@ -352,6 +356,23 @@ mod tests {
                 assert!(run(&["append", l, r#"{"kind":"ack","state":"working","of":[3]}"#]).status.success(), "{checker}");
                 assert_eq!(threshold_core::read_session(&log).last().unwrap().body, threshold_core::Body::Ack { state: threshold_core::AckState::Working, of: vec![3] });
             }
+        }
+
+        /// A note read while another writer's line is still landing gets
+        /// its ack once that line is whole, rather than none.
+        #[test]
+        fn a_note_read_beside_a_half_written_line_still_gets_its_ack() {
+            let tmp = tempfile::tempdir().unwrap();
+            let log = tmp.path().join("half.jsonl");
+            std::fs::write(&log, "{\"seq\":1,\"at_ms\":1,\"from\":\"human\",\"kind\":\"note\",\"text\":\"why?\"}\n{\"seq\":2,\"at_ms\":1,\"from\":\"human\",\"kind\":\"note\",\"text\":\"half").unwrap();
+            let child = Command::new("sh").arg(SCRIPT).args(["read", log.to_str().unwrap()]).stdout(std::process::Stdio::piped()).spawn().unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(600));
+            use std::io::Write;
+            std::fs::OpenOptions::new().append(true).open(&log).unwrap().write_all(b" done\"}\n").unwrap();
+            assert!(child.wait_with_output().unwrap().status.success());
+            let got = threshold_core::read_session(&log);
+            assert_eq!(got.last().unwrap().body, threshold_core::Body::Ack { state: threshold_core::AckState::Seen, of: vec![1] });
+            assert_eq!(got.last().unwrap().seq, 3);
         }
 
         #[test]

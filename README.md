@@ -101,12 +101,13 @@ diff:
   your count until you agree.
   Saying more in a resolved thread reopens it.
 - **Seen, working on it, done.** Each of your notes in a thread shows
-  how far the agent has got with it: 👀 seen once its `threshold-log`
-  has read it, ⋯ working on it when it says so, ✓ done once it replies
-  in the thread (or says so). A thread waiting on it says the same in a
-  line under it. Once an agent has acknowledged anything in a review, a
-  note that goes a minute without being seen says so in red: nothing may
-  be watching the log.
+  how far the agent has got with it: 👀 picked up once its
+  `threshold-log` has read it, ⋯ working on it when it says so, ✓ done
+  once it replies in the thread (or says so). A thread waiting on it
+  says the same in a line under it. Once an agent has acknowledged
+  anything in a review, a note that goes a minute without being picked
+  up, while the agent isn't working on another, says so in red: its
+  `wait` may have stopped.
 - **Claude's questions.** When the agent needs a decision, it asks it
   as a question rather than burying it in a reply. Questions are
   numbered Q1, Q2… and listed above the conversation: each with where

@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { SessionEvent } from "./api";
-import { ackOf, acksInUse, pendingText, UNSEEN_AFTER_MS, openThreads, repeatedFlags, resolutionOf, restartedAt, rootOf, splitAtRestart, threadOf, withoutRepeatedFlags } from "./threads.ts";
+import { ackOf, acksInUse, pendingText, unseenDue, UNSEEN_AFTER_MS, openThreads, repeatedFlags, resolutionOf, restartedAt, rootOf, splitAtRestart, threadOf, withoutRepeatedFlags } from "./threads.ts";
 
 function ev(seq: number, o: Partial<SessionEvent>): SessionEvent {
   return { seq, at_ms: seq, from: "agent", revision: null, kind: "note", ...o };
@@ -185,4 +185,17 @@ test("a thread waiting on Claude says where it stands, and calls a note unseen o
   assert.equal(pendingText([note, elsewhere], note, late).state, "unseen");
   const working = { ...elsewhere, seq: 3, state: "working", of: [1] };
   assert.match(pendingText([note, elsewhere, working], note, late).text, /working on it/);
+});
+
+test("a busy Claude isn't called unwatched, and the moment a note will be is known", () => {
+  const note = { seq: 1, at_ms: 0, from: "human", revision: null, kind: "note", text: "?" } as any;
+  const other = { seq: 2, at_ms: 0, from: "human", revision: null, kind: "note", text: "!" } as any;
+  const working = { seq: 3, at_ms: 0, from: "agent", revision: null, kind: "ack", state: "working", of: [2] } as any;
+  const late = UNSEEN_AFTER_MS + 5;
+  assert.equal(pendingText([note, other, working], note, late).state, null, "working on another note");
+  const seenOther = { seq: 3, at_ms: 0, from: "agent", revision: null, kind: "ack", state: "seen", of: [2] } as any;
+  assert.equal(pendingText([note, other, seenOther], note, late).state, "unseen");
+  assert.equal(unseenDue([note, other, seenOther], 10), UNSEEN_AFTER_MS + 1);
+  assert.equal(unseenDue([note, other, seenOther], late), null, "already due");
+  assert.equal(unseenDue([note], 10), null, "Claude never acks here");
 });
