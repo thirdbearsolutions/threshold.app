@@ -11,7 +11,7 @@ What changed in Threshold, newest first, for anyone deciding whether to update.
 
 ### Fixed
 
-- A file inside a top-level folder named `a` or `b` (such as `b/notes.txt`) now shows with its folder. Before, a deleted or renamed one lost the folder from its name, so notes and chapters couldn't point at it.
+- File names now show as they are. A name with an accent, like `café.txt`, appeared as `"caf\303\251.txt"`, and a deleted or renamed file in a folder named `b` lost the folder. Chapters and notes can now name such files plainly; ones already using the quoted form still match.
 
 ## 2026-12-05
 

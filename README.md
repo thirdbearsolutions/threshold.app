@@ -376,7 +376,8 @@ so when it isn't. `scripts/threshold-mobile-setup.sh --off` turns it off.
 - **The diff comes from real `git diff`**, parsed by a unified-diff
   parser (`crates/threshold-core`) that handles the shapes git actually
   produces: modified, added, deleted, renamed (including a pure rename),
-  and binary.
+  and binary. A path git prints quoted, for a name with an accented
+  letter or a tab, is read as the name itself.
 - **A permanent decision log**, alongside the per-review logs: every
   verdict, with the revision it was about and its digest. A plain,
   append-only JSON array.

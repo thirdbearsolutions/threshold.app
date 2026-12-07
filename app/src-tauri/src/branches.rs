@@ -83,7 +83,7 @@ fn prepare(log: &Path, revision: Option<&str>) -> Result<Cut, String> {
         "only a review pinned to two commits can be cut: this one compares against the working tree, which has no commit to build on",
     )?;
     let chapters = threshold_core::current_bundle(log, revision).ok_or("this review has no chapters to cut")?;
-    let plan = threshold_core::cut_plan(&files, &chapters).map_err(|e| unquote_in(&e))?;
+    let plan = threshold_core::cut_plan(&files, &chapters)?;
     let token = threshold_core::digest(&format!("{}\n{}\n{}", pin.base, pin.head, serde_json::to_string(&chapters).unwrap_or_default()));
 
     // The cut works on the files' own lines. A diff shown through a
@@ -97,7 +97,7 @@ fn prepare(log: &Path, revision: Option<&str>) -> Result<Cut, String> {
     }
     for f in &files {
         let (a, b) = sides(f);
-        if let Some(p) = a.iter().chain(b.iter()).find(|p| p.contains('\u{FFFD}')) {
+        if let Some(p) = a.iter().chain(b.iter()).find(|p| p.starts_with('"') && threshold_core::unquote_path(p) == **p) {
             return Err(format!("{p} has a name that isn't UTF-8 text, which the cut can't write back; rename it, or cut by hand."));
         }
     }
@@ -197,54 +197,9 @@ fn entries(repo: &str, commit: &str, paths: &[String]) -> Result<HashMap<String,
     Ok(out)
 }
 
-/// A path as git wrote it in the diff, unquoted: git puts a path with
-/// unusual bytes (an accented letter, a tab) in double quotes with C
-/// escapes, octal for each byte past ASCII.
-pub(crate) fn unquote(p: &str) -> String {
-    let Some(inner) = p.strip_prefix('"').and_then(|s| s.strip_suffix('"')) else { return p.to_string() };
-    let b = inner.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] != b'\\' || i + 1 >= b.len() {
-            out.push(b[i]);
-            i += 1;
-            continue;
-        }
-        let c = b[i + 1];
-        i += 2;
-        out.push(match c {
-            b'n' => b'\n',
-            b't' => b'\t',
-            b'r' => b'\r',
-            b'a' => 7,
-            b'b' => 8,
-            b'f' => 12,
-            b'v' => 11,
-            b'0'..=b'7' => {
-                let mut v = (c - b'0') as u32;
-                for _ in 0..2 {
-                    if i < b.len() && (b'0'..=b'7').contains(&b[i]) {
-                        v = v * 8 + (b[i] - b'0') as u32;
-                        i += 1;
-                    }
-                }
-                v as u8
-            }
-            other => other,
-        });
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
 /// The paths a file has on each side: where it is in the base, and in the
 /// head. `None` where it doesn't exist.
 fn sides(f: &DiffFile) -> (Option<String>, Option<String>) {
-    let (a, b) = quoted_sides(f);
-    (a.map(|p| unquote(&p)), b.map(|p| unquote(&p)))
-}
-
-fn quoted_sides(f: &DiffFile) -> (Option<String>, Option<String>) {
     use threshold_core::FileStatus::*;
     match f.status {
         Added => (None, f.new_path.clone()),
@@ -317,7 +272,7 @@ fn cut(log: &Path, revision: Option<&str>, token: Option<&str>) -> Result<Vec<Cu
                     let bytes = c.plan.partial(&c.files, i, step, &base_bytes, &head_bytes);
                     let oid = oid_of(git_in(repo, None, &["hash-object", "-w", "--no-filters", "--stdin"], Some(&bytes))?)?;
                     let mode = new.or(old).map(|(_, (m, _))| m).unwrap_or_else(|| "100644".into());
-                    Some((unquote(&threshold_core::partial_path(f)), (mode, oid)))
+                    Some((threshold_core::partial_path(f), (mode, oid)))
                 }
             };
             if let Some((p, (mode, oid))) = set {
@@ -395,7 +350,7 @@ fn message(c: &Cut, step: usize, n: usize) -> String {
         .problems
         .iter()
         .filter(|p| p.chapters().contains(&(step + 1)))
-        .map(|p| format!("- {}", unquote_in(&p.describe())))
+        .map(|p| format!("- {}", p.describe()))
         .chain(c.notes.iter().filter(|(s, _)| *s == step + 1).map(|(_, t)| format!("- {t}")))
         .collect();
     if !notes.is_empty() {
@@ -416,27 +371,13 @@ fn preview(log: &Path, revision: Option<&str>) -> Result<CutPreview, String> {
             .steps
             .iter()
             .enumerate()
-            .map(|(i, s)| PlannedBranch { chapter: i + 1, title: s.title.clone(), name: c.names[i].clone(), added: s.added, removed: s.removed, files: s.files.iter().map(|f| unquote(f)).collect() })
+            .map(|(i, s)| PlannedBranch { chapter: i + 1, title: s.title.clone(), name: c.names[i].clone(), added: s.added, removed: s.removed, files: s.files.clone() })
             .collect(),
-        problems: c.plan.problems.iter().map(|p| unquote_in(&p.describe())).chain(c.notes.iter().map(|(_, t)| t.clone())).collect(),
+        problems: c.plan.problems.iter().map(|p| p.describe()).chain(c.notes.iter().map(|(_, t)| t.clone())).collect(),
         token: c.token.clone(),
         existing,
         repo: c.repo,
     })
-}
-
-/// A problem's sentence with any quoted path in it unquoted.
-fn unquote_in(text: &str) -> String {
-    let mut out = String::new();
-    let mut rest = text;
-    while let Some(start) = rest.find('"') {
-        let Some(len) = rest[start + 1..].find('"') else { break };
-        out.push_str(&rest[..start]);
-        out.push_str(&unquote(&rest[start..start + len + 2]));
-        rest = &rest[start + len + 2..];
-    }
-    out.push_str(rest);
-    out
 }
 
 /// `s` as one word for a POSIX shell.
@@ -677,6 +618,10 @@ mod tests {
         let log = review(inbox.path(), d, make);
         let p = preview(&log, Some("main...HEAD")).unwrap();
         assert!(p.branches[0].files.contains(&"é.txt".to_string()), "{:?}", p.branches[0].files);
+        // The review names the file as it is, and its text can be shown.
+        let (repo, _, pin, files) = rendered_at(&log, Some("main...HEAD")).unwrap();
+        assert!(files.iter().any(|f| f.new_path.as_deref() == Some("é.txt")));
+        assert_eq!(crate::file_text_at(&repo, false, Some("main...HEAD"), pin.as_ref(), "é.txt").unwrap(), vec!["a".to_string(), "b".to_string()]);
         assert!(p.problems.iter().any(|x| x.contains("t changes type")), "{:?}", p.problems);
         let made = cut(&log, Some("main...HEAD"), None).unwrap();
         assert_eq!(run(d, &["show", &format!("{}:é.txt", made[0].name)]), "a\nb\n");
@@ -696,11 +641,32 @@ mod tests {
     }
 
     #[test]
+    fn a_name_with_quotes_in_it_is_cut_as_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        run(d, &["init", "-q", "-b", "main"]);
+        run(d, &["config", "user.email", "t@example.com"]);
+        run(d, &["config", "user.name", "Test"]);
+        std::fs::write(d.join("\"dq\""), "a\n").unwrap();
+        std::fs::write(d.join("say\"hi\".txt"), "x\n").unwrap();
+        run(d, &["add", "-A"]);
+        run(d, &["commit", "-q", "-m", "first"]);
+        run(d, &["checkout", "-q", "-b", "work"]);
+        std::fs::write(d.join("\"dq\""), "b\n").unwrap();
+        run(d, &["mv", "say\"hi\".txt", "say\"hi\".txt.2"]);
+        run(d, &["add", "-A"]);
+        run(d, &["commit", "-q", "-m", "change"]);
+        let inbox = tempfile::tempdir().unwrap();
+        let log = review(inbox.path(), d, |files| vec![Chapter { title: "All".into(), summary: String::new(), hunks: threshold_core::hunk_refs(files) }]);
+        let p = preview(&log, Some("main...HEAD")).unwrap();
+        assert!(p.branches[0].files.contains(&"\"dq\"".to_string()), "{:?}", p.branches[0].files);
+        assert!(p.problems.iter().any(|x| x.starts_with("say\"hi\".txt.2 is a rename")), "{:?}", p.problems);
+        let made = cut(&log, Some("main...HEAD"), Some(&p.token)).unwrap();
+        assert_eq!(run(d, &["rev-parse", &format!("{}^{{tree}}", made[0].name)]), run(d, &["rev-parse", "work^{tree}"]));
+    }
+
+    #[test]
     fn a_quoted_path_reads_as_its_name() {
-        assert_eq!(unquote("\"\\303\\251.txt\""), "é.txt");
-        assert_eq!(unquote("\"b/\\303\\251.txt\""), "b/é.txt", "a folder named b stays");
-        assert_eq!(unquote("plain.txt"), "plain.txt");
-        assert_eq!(unquote("\"a\\tb\""), "a\tb");
         assert_eq!(shell_word("threshold/x/01-a"), "threshold/x/01-a");
         assert_eq!(shell_word("/my repo"), "'/my repo'");
     }

@@ -194,6 +194,13 @@ it instead, verbatim:
 It counts toward coverage like any other hunk, so put each image in the
 chapter it illustrates.
 
+**Name every file by its real path**, even where `git diff` prints it in
+quotes with octal escapes (`"b/caf\303\251.txt"`, for a name with an
+accent or a tab): `"file":"café.txt"`. A header is copied as git prints
+it, quotes and all. (A name whose bytes aren't UTF-8 has no plain
+spelling; use it exactly as `git diff` prints it, without the `a/` or
+`b/` inside the quotes.)
+
 **Every hunk must be in a chapter.** Threshold audits this and shows the
 reviewer "10 of 13 hunks in a chapter" in red, lists whatever you left
 out as its own section, and refuses to open on your narrative at all when

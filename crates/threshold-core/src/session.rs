@@ -473,7 +473,28 @@ pub fn read(path: &Path) -> Vec<Event> {
     text.lines()
         .filter(|l| !l.trim().is_empty())
         .filter_map(|l| serde_json::from_str::<Event>(l).ok())
+        .map(plain_names)
         .collect()
+}
+
+/// A log written before Threshold read git's quoted paths as names may
+/// name a file the quoted way (`"caf\303\251.txt"`), in a note, a flag
+/// or a chapter. Read it as the name, so it still finds its file.
+fn plain_names(mut e: Event) -> Event {
+    // git quotes a name only when there is something to escape, so an old
+    // quoted name has a backslash; a name that merely starts and ends
+    // with a quote is left as it is.
+    let fix = |f: &mut String| {
+        if f.len() > 1 && f.starts_with('"') && f.ends_with('"') && f.contains('\\') {
+            *f = crate::diff::unquote_path(f);
+        }
+    };
+    match &mut e.body {
+        Body::Note { file: Some(f), .. } => fix(f),
+        Body::Bundle { chapters } => chapters.iter_mut().flat_map(|c| c.hunks.iter_mut()).for_each(|h| fix(&mut h.file)),
+        _ => {}
+    }
+    e
 }
 
 /// Events after `seq`, for a caller that has already seen up to it.
@@ -1956,6 +1977,25 @@ mod tests {
         assert_eq!(view, vec![1, 2, 3, 5]);
     }
 
+
+    #[test]
+    fn a_log_naming_a_file_the_quoted_way_still_finds_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("old.jsonl");
+        std::fs::write(
+            &p,
+            concat!(
+                r#"{"seq":1,"at_ms":1,"from":"agent","kind":"bundle","chapters":[{"title":"t","hunks":[{"file":"\"caf\\303\\251.txt\"","header":"@@ -1 +1 @@"}]}]}"#, "\n",
+                r#"{"seq":2,"at_ms":2,"from":"human","kind":"note","text":"?","file":"\"caf\\303\\251.txt\"","line":1}"#, "\n",
+            ),
+        )
+        .unwrap();
+        let events = read(&p);
+        let Body::Bundle { chapters } = &events[0].body else { panic!() };
+        assert_eq!(chapters[0].hunks[0].file, "café.txt");
+        let Body::Note { file, .. } = &events[1].body else { panic!() };
+        assert_eq!(file.as_deref(), Some("café.txt"));
+    }
 
     #[test]
     fn an_ack_reads_as_written_and_a_malformed_one_is_dropped_alone() {
