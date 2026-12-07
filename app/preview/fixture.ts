@@ -196,13 +196,17 @@ export const events: any[] = [
 
 // ?acks: Claude says how far it has got with the reviewer's notes. A
 // follow-up it is working on, the general question seen; ?acks=unseen
-// leaves the general question unacknowledged long enough to look unwatched.
+// has the follow-up picked up and the general question left long enough
+// to look unwatched.
 const acksParam = typeof location !== "undefined" ? new URLSearchParams(location.search).get("acks") : null;
 if (acksParam !== null) {
   events.push({ seq: 10, at_ms: at(), from: "human", revision: rev, kind: "note", in_reply_to: 8, text: "And when storage is down?" });
   events.push({ seq: 11, at_ms: at(), from: "agent", revision: rev, kind: "ack", state: "seen", of: [10] });
-  events.push({ seq: 12, at_ms: at(), from: "agent", revision: rev, kind: "ack", state: "working", of: [10] });
-  if (acksParam !== "unseen") events.push({ seq: 13, at_ms: at(), from: "agent", revision: rev, kind: "ack", state: "seen", of: [9] });
+  // Unseen: nothing is being worked on, so a note left alone goes red.
+  if (acksParam !== "unseen") {
+    events.push({ seq: 12, at_ms: at(), from: "agent", revision: rev, kind: "ack", state: "working", of: [10] });
+    events.push({ seq: 13, at_ms: at(), from: "agent", revision: rev, kind: "ack", state: "seen", of: [9] });
+  }
 }
 
 // ?prose rewrites the conversation the way agents and reviewers really
