@@ -102,13 +102,19 @@ fn strip_prefix<'a>(path: &'a str, prefix: &str) -> &'a str {
     path.strip_prefix(prefix).unwrap_or(path)
 }
 
+/// The path on a `---` or `+++` line, without git's `a/` or `b/`: only
+/// the one that side carries, so a file in a folder named `b` keeps it.
+/// A quoted path keeps its quotes, with the prefix taken from inside.
 fn parse_path_line(line: &str, marker: &str) -> Option<String> {
     let rest = line.strip_prefix(marker)?.trim();
     if rest == "/dev/null" {
-        None
-    } else {
-        Some(strip_prefix(strip_prefix(rest, "a/"), "b/").to_string())
+        return None;
     }
+    let side = if marker.starts_with('-') { "a/" } else { "b/" };
+    if let Some(inner) = rest.strip_prefix('"').and_then(|r| r.strip_suffix('"')) {
+        return Some(format!("\"{}\"", strip_prefix(inner, side)));
+    }
+    Some(strip_prefix(rest, side).to_string())
 }
 
 /// The path a `diff --git a/P b/P` line names, when both sides are the
@@ -128,13 +134,13 @@ fn same_path(line: &str) -> Option<String> {
         return Some(p.to_string());
     }
     // A path git quotes (an accented letter, a tab): `"a/P" "b/P"`, named
-    // as its `+++` line would name it, quotes and all.
+    // as its `+++` line would name it: quoted, without the `b/`.
     let n = rest.len().checked_sub(9)?;
     if n % 2 != 0 {
         return None;
     }
     let p = rest.get(3..3 + n / 2)?;
-    (rest == format!("\"a/{p}\" \"b/{p}\"")).then(|| format!("\"b/{p}\""))
+    (rest == format!("\"a/{p}\" \"b/{p}\"")).then(|| format!("\"{p}\""))
 }
 
 /// Parse the full output of `git diff` (or `git diff --cached`) into one
@@ -386,7 +392,16 @@ index 1..2 100644
     fn a_quoted_path_with_no_file_lines_is_still_named() {
         let diff = "diff --git \"a/r\\303\\274n.sh\" \"b/r\\303\\274n.sh\"\nold mode 100644\nnew mode 100755\n";
         let files = parse_unified_diff(diff);
-        assert_eq!(files[0].new_path.as_deref(), Some("\"b/r\\303\\274n.sh\""));
+        assert_eq!(files[0].new_path.as_deref(), Some("\"r\\303\\274n.sh\""));
         assert_eq!(files[0].old_path, files[0].new_path);
+    }
+
+    #[test]
+    fn a_file_in_a_folder_named_b_keeps_its_folder() {
+        let diff = "diff --git a/b/x.txt b/b/x.txt\ndeleted file mode 100644\n--- a/b/x.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\ndiff --git a/a/y.txt b/a/y.txt\n--- a/a/y.txt\n+++ b/a/y.txt\n@@ -1 +1 @@\n-y\n+Y\n";
+        let files = parse_unified_diff(diff);
+        assert_eq!(files[0].old_path.as_deref(), Some("b/x.txt"));
+        assert_eq!(files[1].old_path.as_deref(), Some("a/y.txt"));
+        assert_eq!(files[1].new_path.as_deref(), Some("a/y.txt"));
     }
 }

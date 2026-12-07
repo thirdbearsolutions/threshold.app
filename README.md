@@ -168,8 +168,9 @@ diff:
   with nothing of its own. It never touches your checkout or moves a
   branch that exists: while any branch of an earlier cut is there, it
   says so and gives the command to delete them. git needs your name and
-  email set to make the commits. Building and testing each branch is the
-  agent's job.
+  email set to make the commits, and a repo that shows files through a
+  converter (a `textconv`, `diff.external`) can't be cut by their lines.
+  Building and testing each branch is the agent's job.
 
 Reviews can be archived. An archived review that should never have
 existed, a test or one sent to the wrong repo, can be deleted for good

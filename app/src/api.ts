@@ -247,6 +247,8 @@ export interface CutPreview {
   /** This cut's branch names that already exist; while any does,
    *  nothing is made. */
   existing: string[];
+  /** What was previewed; making the branches is refused if it moved. */
+  token: string;
 }
 
 export interface CutBranch {
@@ -257,7 +259,7 @@ export interface CutBranch {
 }
 
 export const cutPreview = () => invoke<CutPreview>("cut_preview");
-export const cutBranches = () => invoke<CutBranch[]>("cut_branches");
+export const cutBranches = (token: string) => invoke<CutBranch[]>("cut_branches", { token });
 export const openReview = (path: string) => invoke<SessionEvent[]>("open_review", { path });
 export const reviewRepo = () => invoke<string | null>("review_repo");
 

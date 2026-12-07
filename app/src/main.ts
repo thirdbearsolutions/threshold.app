@@ -2674,8 +2674,10 @@ async function makeCut(): Promise<void> {
   state.cut = { review, phase: "cutting", preview };
   render();
   try {
-    const made = await cutBranches();
+    const made = await cutBranches(preview.token);
     if (state.cut?.review === review) state.cut = { review, phase: "done", preview, made };
+    // The reviewer moved on mid-cut: the branches were still made, so say so.
+    else toast(`Made ${made.length} branches`, branchList(made), { review, thread: null });
   } catch (e) {
     if (state.cut?.review === review) state.cut = { review, phase: "error", error: String(e), preview };
   }

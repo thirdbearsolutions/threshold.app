@@ -145,6 +145,7 @@ const handlers: Record<string, (a: any) => unknown> = {
         ? ["The change at stacks/settings.py line 2 is in chapters 1 and 2; it goes in with chapter 1.", "requirements.lock is a lockfile split across chapters 1 and 3, so the branches before chapter 3 hold only part of it."]
         : [],
       existing: cutParam === "existing" ? [branches[0].name] : [],
+      token: "preview",
     };
   },
   cut_branches: async () => {

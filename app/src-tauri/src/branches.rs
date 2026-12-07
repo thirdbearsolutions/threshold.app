@@ -41,6 +41,9 @@ pub(crate) struct CutPreview {
     /// Branch names of this cut that already exist. While any does,
     /// nothing is created.
     existing: Vec<String>,
+    /// What was previewed: the pin and the chapters. Making the branches
+    /// is refused if either has moved since.
+    token: String,
 }
 
 /// A branch the cut made.
@@ -53,6 +56,9 @@ pub(crate) struct CutBranch {
 }
 
 struct Cut {
+    token: String,
+    /// Notes about single files, by the 1-based chapters they concern.
+    notes: Vec<(usize, String)>,
     prefix: String,
     repo: String,
     pin: Pin,
@@ -78,6 +84,23 @@ fn prepare(log: &Path, revision: Option<&str>) -> Result<Cut, String> {
     )?;
     let chapters = threshold_core::current_bundle(log, revision).ok_or("this review has no chapters to cut")?;
     let plan = threshold_core::cut_plan(&files, &chapters).map_err(|e| unquote_in(&e))?;
+    let token = threshold_core::digest(&format!("{}\n{}\n{}", pin.base, pin.head, serde_json::to_string(&chapters).unwrap_or_default()));
+
+    // The cut works on the files' own lines. A diff shown through a
+    // converter (a textconv in .gitattributes, diff.external) numbers
+    // something else, and cutting by it would put changes in the wrong
+    // branches.
+    let shown = git_in(&repo, None, &["diff", &pin.base, &pin.head], None)?;
+    let raw = git_in(&repo, None, &["diff", "--no-ext-diff", "--no-textconv", &pin.base, &pin.head], None)?;
+    if shown != raw {
+        return Err("This repo shows some files through a converter (a textconv in .gitattributes, or diff.external), so the diff you read isn't the files' own lines and can't be cut by them.".into());
+    }
+    for f in &files {
+        let (a, b) = sides(f);
+        if let Some(p) = a.iter().chain(b.iter()).find(|p| p.contains('\u{FFFD}')) {
+            return Err(format!("{p} has a name that isn't UTF-8 text, which the cut can't write back; rename it, or cut by hand."));
+        }
+    }
     let pre = prefix(log);
     let n = plan.steps.len();
     let names: Vec<String> = plan.steps.iter().enumerate().map(|(i, s)| threshold_core::branch_name(&pre, i + 1, n, &s.title)).collect();
@@ -102,7 +125,28 @@ fn prepare(log: &Path, revision: Option<&str>) -> Result<Cut, String> {
             return Err("git doesn't know your name and email in this repo, so it can't make the commits. Set them with git config --global user.name \"Your Name\" and git config --global user.email you@example.com, then try again.".into());
         }
     }
-    Ok(Cut { prefix: pre, repo, pin, files, plan, names, title })
+    // A mode change (the exec bit) on a file whose lines are split goes in
+    // with the first chapter to take any of it: say so.
+    let mut notes = Vec::new();
+    let mut paths: Vec<String> = Vec::new();
+    for f in &files {
+        let (a, b) = sides(f);
+        paths.extend(a);
+        paths.extend(b);
+    }
+    let (base_e, head_e) = (entries(&repo, &pin.base, &paths)?, entries(&repo, &pin.head, &paths)?);
+    for (i, f) in files.iter().enumerate() {
+        let (Some(a), Some(b)) = sides(f) else { continue };
+        let (Some((ma, _)), Some((mb, _))) = (base_e.get(&a), head_e.get(&b)) else { continue };
+        if ma == mb || f.hunks.is_empty() {
+            continue;
+        }
+        let first = (0..n).find(|&s| plan.side(i, s) != threshold_core::CutSide::Base);
+        if let Some(s) = first.filter(|&s| plan.side(i, s) == threshold_core::CutSide::Partial) {
+            notes.push((s + 1, format!("{b}'s mode change ({ma} to {mb}) goes in with chapter {}, the first to take part of it.", s + 1)));
+        }
+    }
+    Ok(Cut { token, notes, prefix: pre, repo, pin, files, plan, names, title })
 }
 
 fn git_in(repo: &str, index: Option<&Path>, args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>, String> {
@@ -158,7 +202,6 @@ fn entries(repo: &str, commit: &str, paths: &[String]) -> Result<HashMap<String,
 /// escapes, octal for each byte past ASCII.
 pub(crate) fn unquote(p: &str) -> String {
     let Some(inner) = p.strip_prefix('"').and_then(|s| s.strip_suffix('"')) else { return p.to_string() };
-    let inner = inner.strip_prefix("a/").or_else(|| inner.strip_prefix("b/")).unwrap_or(inner);
     let b = inner.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
@@ -215,8 +258,11 @@ const ZERO: &str = "0000000000000000000000000000000000000000";
 
 /// Make the commits, check the last against the reviewed head, then
 /// create every branch in one transaction. Returns what was made.
-fn cut(log: &Path, revision: Option<&str>) -> Result<Vec<CutBranch>, String> {
+fn cut(log: &Path, revision: Option<&str>, token: Option<&str>) -> Result<Vec<CutBranch>, String> {
     let c = prepare(log, revision)?;
+    if token.is_some_and(|t| t != c.token) {
+        return Err("The chapters or the change have moved since this list was shown, so nothing was made. Look again before making branches.".into());
+    }
     let repo = c.repo.as_str();
     let existing = existing(repo, &c.prefix, &c.names)?;
     if !existing.is_empty() {
@@ -314,7 +360,10 @@ fn existing(repo: &str, prefix: &str, names: &[String]) -> Result<Vec<String>, S
         .filter(|l| !l.is_empty())
         .map(|l| String::from_utf8_lossy(l).into_owned())
         .collect();
-    for name in names.iter().chain(std::iter::once(&prefix.to_string())) {
+    // `threshold` itself, or the prefix, as a branch would stop any branch
+    // going under it.
+    let parents = [prefix.to_string(), prefix.split('/').next().unwrap_or(prefix).to_string()];
+    for name in names.iter().chain(parents.iter()) {
         if found.contains(name) {
             continue;
         }
@@ -341,7 +390,14 @@ fn message(c: &Cut, step: usize, n: usize) -> String {
     if !s.summary.trim().is_empty() {
         m.push_str(&format!("\n{}\n", s.summary.trim()));
     }
-    let notes: Vec<String> = c.plan.problems.iter().filter(|p| p.chapters().contains(&(step + 1))).map(|p| format!("- {}", unquote_in(&p.describe()))).collect();
+    let notes: Vec<String> = c
+        .plan
+        .problems
+        .iter()
+        .filter(|p| p.chapters().contains(&(step + 1)))
+        .map(|p| format!("- {}", unquote_in(&p.describe())))
+        .chain(c.notes.iter().filter(|(s, _)| *s == step + 1).map(|(_, t)| format!("- {t}")))
+        .collect();
     if !notes.is_empty() {
         m.push_str(&format!("\nNot cut cleanly:\n{}\n", notes.join("\n")));
     }
@@ -362,7 +418,8 @@ fn preview(log: &Path, revision: Option<&str>) -> Result<CutPreview, String> {
             .enumerate()
             .map(|(i, s)| PlannedBranch { chapter: i + 1, title: s.title.clone(), name: c.names[i].clone(), added: s.added, removed: s.removed, files: s.files.iter().map(|f| unquote(f)).collect() })
             .collect(),
-        problems: c.plan.problems.iter().map(|p| unquote_in(&p.describe())).collect(),
+        problems: c.plan.problems.iter().map(|p| unquote_in(&p.describe())).chain(c.notes.iter().map(|(_, t)| t.clone())).collect(),
+        token: c.token.clone(),
         existing,
         repo: c.repo,
     })
@@ -423,9 +480,9 @@ pub(crate) async fn cut_preview(app: AppHandle) -> Result<CutPreview, String> {
 
 /// Cut the open review's chapters into branches.
 #[tauri::command]
-pub(crate) async fn cut_branches(app: AppHandle) -> Result<Vec<CutBranch>, String> {
+pub(crate) async fn cut_branches(app: AppHandle, token: String) -> Result<Vec<CutBranch>, String> {
     let (log, revision) = active(&app)?;
-    tauri::async_runtime::spawn_blocking(move || cut(&log, revision.as_deref())).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || cut(&log, revision.as_deref(), Some(&token))).await.map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]
@@ -504,7 +561,7 @@ mod tests {
         assert_eq!(p.problems, vec!["new name.rs is a rename with no lines for a chapter to name; it goes in with chapter 1.".to_string()]);
         assert!(p.existing.is_empty());
 
-        let made = cut(&log, rev).unwrap();
+        let made = cut(&log, rev, None).unwrap();
         let d = dir.path();
         let one = &made[0].name;
         assert_eq!(run(d, &["show", &format!("{one}:x.txt")]), BEFORE.replace("b\n", "B\n"));
@@ -524,7 +581,7 @@ mod tests {
         assert_eq!(run(d, &["rev-parse", "HEAD"]), head_before);
 
         // Again: nothing is made over what is there.
-        let again = cut(&log, rev).unwrap_err();
+        let again = cut(&log, rev, None).unwrap_err();
         assert!(again.contains("cut before") && again.contains("branch -D threshold/2026-12-07-093000-stack/01-the-second-line"), "{again}");
         assert_eq!(preview(&log, rev).unwrap().existing.len(), 2);
     }
@@ -550,7 +607,7 @@ mod tests {
                 Chapter { title: "Import re".into(), summary: String::new(), hunks: vec![HunkRef { lines: Some([2, 2]), ..h }] },
             ]
         });
-        let made = cut(&log, Some("main...HEAD")).unwrap();
+        let made = cut(&log, Some("main...HEAD"), None).unwrap();
         assert_eq!(run(d, &["show", &format!("{}:s.py", made[0].name)]), "import os\n\ndef f():\n    return 2\n");
         assert_eq!(run(d, &["show", &format!("{}:s.py", made[1].name)]), "import os\nimport re\n\ndef f():\n    return 2\n");
     }
@@ -560,7 +617,7 @@ mod tests {
         let dir = repo();
         let inbox = tempfile::tempdir().unwrap();
         let log = review(inbox.path(), dir.path(), |files| vec![Chapter { title: "Half".into(), summary: String::new(), hunks: refs(files, &["x.txt"]) }]);
-        let e = cut(&log, Some("main...HEAD")).unwrap_err();
+        let e = cut(&log, Some("main...HEAD"), None).unwrap_err();
         assert!(e.contains("in no chapter"), "{e}");
         assert_eq!(run(dir.path(), &["branch", "--list", "threshold/*"]), "");
 
@@ -621,7 +678,7 @@ mod tests {
         let p = preview(&log, Some("main...HEAD")).unwrap();
         assert!(p.branches[0].files.contains(&"é.txt".to_string()), "{:?}", p.branches[0].files);
         assert!(p.problems.iter().any(|x| x.contains("t changes type")), "{:?}", p.problems);
-        let made = cut(&log, Some("main...HEAD")).unwrap();
+        let made = cut(&log, Some("main...HEAD"), None).unwrap();
         assert_eq!(run(d, &["show", &format!("{}:é.txt", made[0].name)]), "a\nb\n");
         assert_eq!(run(d, &["ls-tree", &made[0].name, "--", "t"]).split_whitespace().next(), Some("120000"));
         assert!(p.problems.iter().any(|x| x == "rün.sh is a mode change with no lines for a chapter to name; it goes in with chapter 1."), "{:?}", p.problems);
@@ -635,15 +692,69 @@ mod tests {
         threshold_core::append_event(&log, Author::Agent, rev.clone(), Body::Bundle { chapters: make(&files) }).unwrap();
         let p = preview(&log, rev.as_deref()).unwrap();
         assert_eq!(p.existing.len(), 2, "{:?}", p.existing);
-        assert!(cut(&log, rev.as_deref()).unwrap_err().contains("cut before"));
+        assert!(cut(&log, rev.as_deref(), None).unwrap_err().contains("cut before"));
     }
 
     #[test]
     fn a_quoted_path_reads_as_its_name() {
-        assert_eq!(unquote("\"b/\\303\\251.txt\""), "é.txt");
+        assert_eq!(unquote("\"\\303\\251.txt\""), "é.txt");
+        assert_eq!(unquote("\"b/\\303\\251.txt\""), "b/é.txt", "a folder named b stays");
         assert_eq!(unquote("plain.txt"), "plain.txt");
         assert_eq!(unquote("\"a\\tb\""), "a\tb");
         assert_eq!(shell_word("threshold/x/01-a"), "threshold/x/01-a");
         assert_eq!(shell_word("/my repo"), "'/my repo'");
+    }
+
+    #[test]
+    fn a_file_that_becomes_a_folder_a_folder_named_b_a_converter_and_a_stale_preview() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        run(d, &["init", "-q", "-b", "main"]);
+        run(d, &["config", "user.email", "t@example.com"]);
+        run(d, &["config", "user.name", "Test"]);
+        std::fs::write(d.join("foo"), "file\n").unwrap();
+        std::fs::create_dir(d.join("b")).unwrap();
+        std::fs::write(d.join("b/x.txt"), "x\n").unwrap();
+        std::fs::write(d.join("keep.txt"), "1\n").unwrap();
+        run(d, &["add", "-A"]);
+        run(d, &["commit", "-q", "-m", "first"]);
+        run(d, &["checkout", "-q", "-b", "work"]);
+        std::fs::remove_file(d.join("foo")).unwrap();
+        std::fs::create_dir(d.join("foo")).unwrap();
+        std::fs::write(d.join("foo/bar"), "inside\n").unwrap();
+        std::fs::remove_file(d.join("b/x.txt")).unwrap();
+        std::fs::write(d.join("keep.txt"), "2\n").unwrap();
+        run(d, &["add", "-A"]);
+        run(d, &["commit", "-q", "-m", "change"]);
+        let inbox = tempfile::tempdir().unwrap();
+        let log = review(inbox.path(), d, |files| {
+            let all = threshold_core::hunk_refs(files);
+            let pick = |f: &str| all.iter().filter(|r| r.file == f).cloned().collect::<Vec<_>>();
+            vec![
+                Chapter { title: "Keep".into(), summary: String::new(), hunks: [pick("keep.txt"), pick("foo/bar")].concat() },
+                Chapter { title: "Gone".into(), summary: String::new(), hunks: [pick("foo"), pick("b/x.txt")].concat() },
+            ]
+        });
+        let rev = Some("main...HEAD");
+        let p = preview(&log, rev).unwrap();
+        assert!(p.problems.iter().any(|x| x.starts_with("foo changes type")), "{:?}", p.problems);
+        assert!(p.branches[1].files.contains(&"b/x.txt".to_string()), "{:?}", p.branches[1].files);
+
+        // A preview from before the chapters changed is refused.
+        assert!(cut(&log, rev, Some("stale")).unwrap_err().contains("moved since"));
+        let made = cut(&log, rev, Some(&p.token)).unwrap();
+        assert_eq!(run(d, &["show", &format!("{}:foo/bar", made[0].name)]), "inside\n");
+        assert_eq!(run(d, &["show", &format!("{}:b/x.txt", made[0].name)]), "x\n", "deleted only in chapter 2");
+        assert!(run(d, &["ls-tree", &made[1].name, "--", "b"]).is_empty());
+
+        // A diff shown through a converter is refused, and a branch named
+        // `threshold` is in the way.
+        run(d, &["branch", "-D", &made[0].name, &made[1].name]);
+        std::fs::write(d.join(".git/info/attributes"), "*.txt diff=fold\n").unwrap();
+        run(d, &["config", "diff.fold.textconv", "sed s/^/C/"]);
+        assert!(preview(&log, rev).unwrap_err().contains("converter"));
+        std::fs::remove_file(d.join(".git/info/attributes")).unwrap();
+        run(d, &["branch", "threshold"]);
+        assert_eq!(preview(&log, rev).unwrap().existing, vec!["threshold".to_string()]);
     }
 }

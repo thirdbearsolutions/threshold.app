@@ -6,7 +6,9 @@
 //! changes go together. So branch N holds the base plus exactly the
 //! changes of chapters 1 to N: chapter 1's branch sits on the base, and
 //! each later one on the one before. The last holds the whole reviewed
-//! change, which is checked, so a cut can't quietly drop or add a line.
+//! change, which is checked against the reviewed head; the steps before
+//! it are built from git's own line numbers, which is why a diff shown
+//! through a converter is refused rather than cut.
 //!
 //! This module decides what goes where and builds each file's content at
 //! each step. It runs no git: the desktop reads the blobs and writes the
@@ -77,7 +79,7 @@ impl CutProblem {
                 list(chapters),
                 chapters[0]
             ),
-            CutProblem::TypeChange { file, chapter } => format!("{file} changes type, and its two halves are in different chapters; both go in with chapter {chapter}."),
+            CutProblem::TypeChange { file, chapter } => format!("{file} changes type (between a file, a link and a folder), and its parts are in different chapters; they all go in with chapter {chapter}."),
             CutProblem::SplitWhole { file, why, chapters } => format!(
                 "{file} is a {why} split across chapters {}, so the branches before chapter {} hold only part of it.",
                 list(chapters),
@@ -268,12 +270,14 @@ pub fn plan(files: &[DiffFile], chapters: &[Chapter]) -> Result<CutPlan, String>
         units.push(file_units);
     }
 
-    // A file that changes type (a file becoming a link, or back) is two
-    // entries in the diff for one path, a deletion and an addition. Neither
-    // makes sense without the other, so both go in with the earlier.
+    // A path that changes type (a file becoming a link or a folder, or
+    // back) is two or more entries in the diff, a deletion and an
+    // addition, at the path or under it. None makes sense without the
+    // others, so all go in with the earliest.
+    let related = |a: &str, b: &str| a == b || b.strip_prefix(a).is_some_and(|r| r.starts_with('/')) || a.strip_prefix(b).is_some_and(|r| r.starts_with('/'));
     for i in 0..files.len() {
         let path = path_of(&files[i]);
-        let same: Vec<usize> = (0..files.len()).filter(|&j| path_of(&files[j]) == path).collect();
+        let same: Vec<usize> = (0..files.len()).filter(|&j| related(&path, &path_of(&files[j]))).collect();
         if same.len() < 2 || same[0] != i {
             continue;
         }
