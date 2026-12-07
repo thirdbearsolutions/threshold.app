@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { SessionEvent } from "./api";
-import { openThreads, repeatedFlags, resolutionOf, restartedAt, rootOf, splitAtRestart, threadOf, withoutRepeatedFlags } from "./threads.ts";
+import { ackOf, acksInUse, pendingText, unseenDue, UNSEEN_AFTER_MS, openThreads, repeatedFlags, resolutionOf, restartedAt, rootOf, splitAtRestart, threadOf, withoutRepeatedFlags } from "./threads.ts";
 
 function ev(seq: number, o: Partial<SessionEvent>): SessionEvent {
   return { seq, at_ms: seq, from: "agent", revision: null, kind: "note", ...o };
@@ -152,4 +152,82 @@ test("a re-send starts a fresh view and keeps what the reviewer is still waiting
   events.push(ev(13, { kind: "resolved", from: "human", thread: 7 }));
   ({ view } = splitAtRestart(events));
   assert.ok(!view.some((e) => e.seq === 7));
+});
+
+test("a note shows the latest of Claude's acks and its replies, and only for the reviewer's notes", () => {
+  const ev = (seq: number, from: "human" | "agent", kind: string, more: object = {}) => ({ seq, at_ms: seq * 1000, from, revision: null, kind, ...more }) as any;
+  const events = [
+    ev(1, "human", "note", { text: "why?" }),
+    ev(2, "human", "note", { text: "and this?" }),
+    ev(3, "agent", "ack", { state: "seen", of: [1, 2] }),
+    ev(4, "agent", "ack", { state: "working", of: [1] }),
+    ev(5, "agent", "reply", { in_reply_to: 1, text: "because" }),
+    ev(6, "human", "note", { in_reply_to: 5, text: "ok, and?" }),
+    ev(7, "agent", "ack", { state: "pondering", of: [2] }),
+  ];
+  assert.equal(ackOf(events, 1), "done", "a reply in its thread after it");
+  assert.equal(ackOf(events, 2), "seen", "an unknown state changes nothing");
+  assert.equal(ackOf(events, 6), null, "the follow-up hasn't been seen");
+  assert.equal(ackOf(events, 5), null, "Claude's own message carries no mark");
+  const later = [...events, ev(8, "agent", "ack", { state: "working", of: [6] })];
+  assert.equal(ackOf(later, 6), "working");
+  // An ack that comes before the note doesn't count for it.
+  assert.equal(ackOf([ev(1, "agent", "ack", { state: "seen", of: [2] }), ev(2, "human", "note")], 2), null);
+});
+
+test("a thread waiting on Claude says where it stands, and calls a note unseen only once Claude is known to ack", () => {
+  // Written after Claude's first ack, so it can be called unseen.
+  const note = { seq: 5, at_ms: 0, from: "human", revision: null, kind: "note", text: "?" } as any;
+  const late = UNSEEN_AFTER_MS + 1;
+  assert.equal(pendingText([note], note, late).text, "waiting for Claude…", "an older skill never acks");
+  const elsewhere = { seq: 2, at_ms: 0, from: "agent", revision: null, kind: "ack", state: "seen", of: [99] } as any;
+  assert.equal(acksInUse([note, elsewhere]), true);
+  assert.equal(pendingText([elsewhere, note], note, 10).state, null, "not yet");
+  assert.equal(pendingText([elsewhere, note], note, late).state, "unseen");
+  const working = { ...elsewhere, seq: 6, state: "working", of: [5] };
+  assert.match(pendingText([elsewhere, note, working], note, late).text, /working on it/);
+});
+
+test("a busy Claude isn't called unwatched, and the moment a note will be is known", () => {
+  const other = { seq: 2, at_ms: 0, from: "human", revision: null, kind: "note", text: "!" } as any;
+  const working = { seq: 3, at_ms: 0, from: "agent", revision: null, kind: "ack", state: "working", of: [2] } as any;
+  const note = { seq: 4, at_ms: 0, from: "human", revision: null, kind: "note", text: "?" } as any;
+  const late = UNSEEN_AFTER_MS + 5;
+  assert.equal(pendingText([other, working, note], note, late).state, null, "working on another note");
+  const seenOther = { seq: 3, at_ms: 0, from: "agent", revision: null, kind: "ack", state: "seen", of: [2] } as any;
+  assert.equal(pendingText([other, seenOther, note], note, late).state, "unseen");
+  assert.equal(unseenDue([other, seenOther, note], 10), UNSEEN_AFTER_MS + 1);
+  assert.equal(unseenDue([other, seenOther, note], late), null, "already due");
+  assert.equal(unseenDue([note], 10), null, "Claude never acks here");
+});
+
+test("a leftover working ack stops holding back the warning once Claude revises, and older notes aren't flagged", () => {
+  const ev = (seq: number, from: "human" | "agent", kind: string, more: object = {}) => ({ seq, at_ms: 0, from, revision: null, kind, ...more }) as any;
+  const late = UNSEEN_AFTER_MS + 5;
+  // Note 1 was read by an older skill that never acked.
+  const events = [ev(1, "human", "note"), ev(2, "human", "note"), ev(3, "agent", "ack", { state: "working", of: [2] }), ev(4, "human", "note")];
+  assert.equal(pendingText(events, events[3], late).state, null, "busy on note 2");
+  const revised = [...events, ev(5, "agent", "revised", { to: "x" })];
+  assert.equal(pendingText(revised, events[3], late).state, "unseen", "the revision ended the work");
+  assert.equal(pendingText(revised, events[0], late).state, null, "from before the first ack");
+});
+
+test("a big log is quick to ask about", () => {
+  const events: any[] = [];
+  for (let i = 1; i <= 3000; i += 3) {
+    events.push({ seq: i, at_ms: 0, from: "human", revision: null, kind: "note", text: "?" });
+    events.push({ seq: i + 1, at_ms: 0, from: "agent", revision: null, kind: "ack", state: "seen", of: [i] });
+    events.push({ seq: i + 2, at_ms: 0, from: "agent", revision: null, kind: "reply", in_reply_to: i, text: "!" });
+  }
+  const t = performance.now();
+  for (const e of events) ackOf(events, e.seq);
+  unseenDue(events, 0);
+  assert.ok(performance.now() - t < 500, "linear, not quadratic");
+});
+
+test("after a re-send, a carried-over note keeps the ack it had", () => {
+  const ev = (seq: number, from: "human" | "agent", kind: string, more: object = {}) => ({ seq, at_ms: 0, from, revision: null, kind, ...more }) as any;
+  const events = [ev(1, "agent", "brief"), ev(2, "human", "note"), ev(3, "agent", "ack", { state: "working", of: [2] }), ev(4, "agent", "revised", { to: "x", restart: true }), ev(5, "agent", "brief")];
+  const { view } = splitAtRestart(events);
+  assert.equal(ackOf(view, 2), "working");
 });

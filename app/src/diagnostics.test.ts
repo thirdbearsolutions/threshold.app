@@ -38,6 +38,14 @@ test("only the agent replaces things", () => {
   assert.deepEqual(currentDiagnostics(events).map((e) => e.seq), [1]);
 });
 
+test("a skipped-note finding is retired by Claude saying it dealt with the note", () => {
+  const skipped = { ...diag(3, "note_skipped"), detail: ["seq 1: why?"] };
+  const events = [ev(1, { from: "human", text: "why?" }), ev(2, { kind: "revised" }), skipped];
+  assert.equal(isRetired(events, skipped), false);
+  events.push(ev(4, { kind: "ack", state: "done", of: [1] }));
+  assert.equal(isRetired(events, skipped), true);
+});
+
 test("a skipped-note finding is retired once each note it names is answered", () => {
   const skipped = { ...diag(19, "note_skipped"), detail: ["seq 17: hoping for a better type"] };
   const events = [

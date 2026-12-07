@@ -2,6 +2,12 @@
 
 What changed in Threshold, newest first, for anyone deciding whether to update.
 
+## 2026-12-07
+
+### Added
+
+- You can now see whether your agent has read each of your comments: 👀 picked up, ⋯ working on it, or ✓ done, beside the comment in its thread on the Mac. If a comment goes a minute unseen by an agent that normally confirms, Threshold asks whether it is still watching. Reinstall the agent's instructions to get this.
+
 ## 2026-12-05
 
 ### Added

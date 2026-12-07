@@ -1,7 +1,7 @@
 // Which messages make up a conversation. Shared by the phone and its
 // tests; the desktop and the server group threads the same way.
 
-import type { SessionEvent } from "./api";
+import type { AckState, SessionEvent } from "./api";
 
 /** Every message in the thread rooted at `root`, root first.
  *
@@ -142,6 +142,122 @@ export function splitAtRestart(events: SessionEvent[]): { view: SessionEvent[]; 
     if (brief) kept.add(brief.seq);
   }
   const inView = (e: SessionEvent) =>
-    e.seq >= since || kept.has(e.seq) || (e.kind === "resolved" && e.thread != null && kept.has(rootOf(events, e.thread)));
+    e.seq >= since || kept.has(e.seq) || (e.kind === "resolved" && e.thread != null && kept.has(rootOf(events, e.thread))) ||
+    // An ack goes with the notes it names.
+    (e.kind === "ack" && (e.of ?? []).some((n) => kept.has(n)));
   return { view: events.filter(inView), history: events.filter((e) => !inView(e)) };
 }
+
+interface Acks {
+  /** Each of the reviewer's notes Claude has acknowledged, by seq: its
+   *  state, and the seq of the event that set it. */
+  state: Map<number, { state: AckState; at: number }>;
+  /** The seq of Claude's first ack in the review, or 0 for none. */
+  first: number;
+  /** The last `revised` from Claude, or 0. */
+  revised: number;
+}
+
+/** One pass over the log, kept per events array: a render asks about
+ *  every note, and walking the log for each would be quadratic. */
+const ackCache = new WeakMap<SessionEvent[], Acks>();
+function acks(events: SessionEvent[]): Acks {
+  const hit = ackCache.get(events);
+  if (hit) return hit;
+  const root = new Map<number, number>();
+  const notesIn = new Map<number, number[]>();
+  const out: Acks = { state: new Map(), first: 0, revised: 0 };
+  for (const e of events) {
+    // A reply always follows what it answers, so its root is known.
+    const r = e.in_reply_to != null && root.has(e.in_reply_to) && e.in_reply_to < e.seq ? root.get(e.in_reply_to)! : e.seq;
+    if (e.kind === "note" || e.kind === "reply") root.set(e.seq, r);
+    if (e.from === "human" && e.kind === "note") {
+      notesIn.set(r, [...(notesIn.get(r) ?? []), e.seq]);
+    } else if (e.from === "agent" && e.kind === "ack" && e.state && e.state in ACK_MARK) {
+      out.first ||= e.seq;
+      for (const n of e.of ?? []) if (n < e.seq && notesIn.get(root.get(n) ?? -1)?.includes(n)) out.state.set(n, { state: e.state, at: e.seq });
+    } else if (e.from === "agent" && (e.kind === "reply" || e.kind === "note") && e.in_reply_to != null) {
+      // Saying something in a thread answers every note of the
+      // reviewer's in it so far.
+      for (const n of notesIn.get(r) ?? []) out.state.set(n, { state: "done", at: e.seq });
+    } else if (e.from === "agent" && e.kind === "revised") {
+      out.revised = e.seq;
+    }
+  }
+  ackCache.set(events, out);
+  return out;
+}
+
+/** Where Claude has got to with the reviewer's note `seq`: the latest
+ *  `ack` naming it, or done once Claude has said something in its thread
+ *  after it, whichever came last. Null for anything that isn't the
+ *  reviewer's note, and for one Claude hasn't acknowledged at all. */
+export function ackOf(events: SessionEvent[], seq: number): AckState | null {
+  return acks(events).state.get(seq)?.state ?? null;
+}
+
+/** Whether Claude acknowledges notes in this review at all. Only then is
+ *  a note it hasn't acknowledged a sign that nobody is reading: an agent
+ *  on an older skill never sends one. */
+export function acksInUse(events: SessionEvent[]): boolean {
+  return acks(events).first > 0;
+}
+
+/** How long a note can go unacknowledged before Threshold wonders aloud
+ *  whether anything is watching the review. `threshold-log wait` looks
+ *  every two seconds, so a minute is generous. */
+export const UNSEEN_AFTER_MS = 60_000;
+
+/** What to say under a thread that is waiting on Claude, from where
+ *  Claude has got with the reviewer's latest message in it. */
+export function pendingText(events: SessionEvent[], last: SessionEvent | undefined, now: number): { text: string; state: AckState | "unseen" | null } {
+  const state = last ? ackOf(events, last.seq) : null;
+  if (state === "working") return { text: "⋯ Claude is working on it", state };
+  if (state === "seen") return { text: "👀 Claude has picked this up", state };
+  if (state === "done") return { text: "✓ Claude says it has dealt with this", state };
+  if (last && looksUnwatched(events, last, now)) return { text: "Claude hasn't picked this up in over a minute. Its wait may have stopped.", state: "unseen" };
+  return { text: "waiting for Claude…", state: null };
+}
+
+/** Whether a note of the reviewer's could be called unwatched at all:
+ *  written after Claude's first ack (one from before may have been read
+ *  by an older skill that never acked), and not acknowledged since. */
+function candidate(events: SessionEvent[], e: SessionEvent): boolean {
+  const a = acks(events);
+  return e.from === "human" && e.kind === "note" && a.first > 0 && e.seq > a.first && !a.state.has(e.seq);
+}
+
+/** Whether the reviewer's note `last` has gone unacknowledged long enough
+ *  to say so, and Claude isn't busy on another note (it may simply not
+ *  be waiting while it works). */
+function looksUnwatched(events: SessionEvent[], last: SessionEvent, now: number): boolean {
+  return candidate(events, last) && now - last.at_ms > UNSEEN_AFTER_MS && !busy(events);
+}
+
+/** Whether Claude has said it is working on a note and not finished: no
+ *  reply, done, or revision since. */
+function busy(events: SessionEvent[]): boolean {
+  const a = acks(events);
+  for (const s of a.state.values()) if (s.state === "working" && s.at > a.revised) return true;
+  return false;
+}
+
+/** When the next of the reviewer's notes will look unwatched, if one
+ *  will: the moment to look again. */
+export function unseenDue(events: SessionEvent[], now: number): number | null {
+  if (!acksInUse(events) || busy(events)) return null;
+  let due: number | null = null;
+  for (const e of events) {
+    if (!candidate(events, e)) continue;
+    const at = e.at_ms + UNSEEN_AFTER_MS + 1;
+    if (at > now && (due == null || at < due)) due = at;
+  }
+  return due;
+}
+
+/** The mark beside one of the reviewer's messages: glyph and word. */
+export const ACK_MARK: Record<AckState, { glyph: string; word: string }> = {
+  seen: { glyph: "👀", word: "picked up" },
+  working: { glyph: "⋯", word: "working on it" },
+  done: { glyph: "✓", word: "done" },
+};
