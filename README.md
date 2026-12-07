@@ -50,6 +50,7 @@ the event was written against. The kinds:
 | `question` | agent | A decision the agent needs from the reviewer, numbered Q1, Q2… in log order, with options and a recommendation. |
 | `settled` | either | A question is settled: answered by the note it names, or withdrawn. |
 | `chaptermark` | human | The reviewer has been through a chapter. Progress, not approval. |
+| `ack` | agent | How far the agent has got with the notes it names: `seen`, `working` or `done`. `threshold-log read` sends `seen` by itself. |
 | `verdict` | human | `approved` or `rejected`, with a reason and the digest of the diff on screen. The last event. |
 
 The agent's side of all this, with every command it needs, is the
@@ -99,6 +100,14 @@ diff:
   shows as its claim (dashed, "claude says resolved") and stays on
   your count until you agree.
   Saying more in a resolved thread reopens it.
+- **Seen, working on it, done.** On the Mac, each of your notes in a thread shows
+  how far the agent has got with it: 👀 picked up once its
+  `threshold-log` has read it, ⋯ working on it when it says so, ✓ done
+  once it replies in the thread (or says so). A thread waiting on it
+  says the same in a line under it. Once an agent has acknowledged
+  anything in a review, a note that goes a minute without being picked
+  up, while the agent isn't working on another, says so in red: its
+  `wait` may have stopped.
 - **Claude's questions.** When the agent needs a decision, it asks it
   as a question rather than burying it in a reply. Questions are
   numbered Q1, Q2… and listed above the conversation: each with where
@@ -408,7 +417,8 @@ handed to the system (http, https and mailto, never `file:`, another
 app's scheme or anything git-option-shaped) and which pages the window
 may load (only Threshold's own).
 
-The UI's pure logic (the inbox, threads and when one is settled,
+The UI's pure logic (the inbox, threads and when one is settled, how
+far Claude has got with each note,
 Claude's questions and where each stands, finding a string or a
 whole token, drafts,
 Markdown rendering for files and for messages, which words of an edited

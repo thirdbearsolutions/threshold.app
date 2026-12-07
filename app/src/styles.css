@@ -1072,3 +1072,10 @@ button.link:hover { text-decoration: underline; }
 .image-chip.saving { width: auto; padding: 0 8px; align-items: center; font-family: var(--mono); font-size: var(--fs-2xs); color: var(--muted); }
 .lightbox-close { position: fixed; top: 16px; right: 16px; }
 .inline-note > .msg-images { margin: 6px 0 0; }
+
+/* How far Claude has got with one of your notes. Quiet, like a chat
+   app's ticks: it informs and never asks for anything. */
+.ack-mark { font-family: var(--mono); font-size: var(--fs-xs); color: var(--dim); white-space: nowrap; }
+.ack-mark.working { color: var(--accent); }
+.note-pending.ack-working { color: var(--accent); }
+.note-pending.ack-unseen { color: var(--danger); font-style: normal; }

@@ -262,6 +262,17 @@ pub enum Body {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         withdrawn: bool,
     },
+    /// Where the agent has got to with the reviewer's notes: seen, being
+    /// worked on, or dealt with. `of` names the notes by `seq`.
+    ///
+    /// A reply already says a note was answered. This is for the time
+    /// before one: a change that takes minutes, or a note nobody has
+    /// picked up at all, which looked the same until now. `threshold-log
+    /// read` sends `seen` by itself for the notes it shows.
+    Ack {
+        state: AckState,
+        of: Vec<u64>,
+    },
     /// The terminal event.
     Verdict {
         verdict: Verdict,
@@ -279,6 +290,18 @@ pub enum Body {
         #[serde(default)]
         digest: Option<String>,
     },
+}
+
+/// How far the agent has got with a note.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AckState {
+    /// Read it.
+    Seen,
+    /// Acting on it: a change, some research.
+    Working,
+    /// Dealt with, with or without a reply (a revision, say).
+    Done,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -703,6 +726,12 @@ pub fn skipped_notes(events: &[Event]) -> Vec<&Event> {
         .filter(|note| {
             let root = root_of(note.seq);
             !events.iter().any(|a| a.from == Author::Agent && a.seq > note.seq && parent(a).is_some_and(|p| root_of(p) == root))
+        })
+        // Nor one the agent says it has dealt with, a revision covering it.
+        .filter(|note| {
+            !events.iter().any(|a| {
+                a.from == Author::Agent && a.seq > note.seq && matches!(&a.body, Body::Ack { state: AckState::Done, of } if of.contains(&note.seq))
+            })
         })
         // A thread the reviewer settled themselves is not waiting on
         // anyone. One the agent marked resolved without a word still is.
@@ -1617,6 +1646,17 @@ mod tests {
     }
 
     #[test]
+    fn a_note_the_agent_says_it_dealt_with_is_not_reported_as_skipped() {
+        let ev = |seq: u64, from: Author, body: Body| Event { seq, at_ms: seq, from, revision: None, body, attachments: vec![] };
+        let note = || Body::Note { text: "t".into(), file: None, line: None, line_content: None, chapter: None, in_reply_to: None, flag: None };
+        let revised = || Body::Revised { to: "main...HEAD".into(), note: None, restart: false };
+        let mut events = vec![ev(1, Author::Human, note()), ev(2, Author::Agent, Body::Ack { state: AckState::Working, of: vec![1] }), ev(3, Author::Agent, revised())];
+        assert_eq!(skipped_notes(&events).len(), 1, "working on it is not an answer");
+        events.push(ev(4, Author::Agent, Body::Ack { state: AckState::Done, of: vec![1] }));
+        assert!(skipped_notes(&events).is_empty());
+    }
+
+    #[test]
     fn a_thread_the_reviewer_settled_is_not_reported_as_skipped() {
         let ev = |seq: u64, from: Author, body: Body| Event { seq, at_ms: seq, from, revision: None, body, attachments: vec![] };
         let note = || Body::Note { text: "t".into(), file: None, line: None, line_content: None, chapter: None, in_reply_to: None, flag: None };
@@ -1916,4 +1956,27 @@ mod tests {
         assert_eq!(view, vec![1, 2, 3, 5]);
     }
 
+
+    #[test]
+    fn an_ack_reads_as_written_and_a_malformed_one_is_dropped_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("acks.jsonl");
+        std::fs::write(
+            &p,
+            concat!(
+                r#"{"seq":1,"at_ms":1,"from":"human","kind":"note","text":"why?"}"#, "\n",
+                r#"{"seq":2,"at_ms":2,"from":"agent","kind":"ack","state":"working","of":[1]}"#, "\n",
+                r#"{"seq":3,"at_ms":3,"from":"agent","kind":"ack","state":"pondering","of":[1]}"#, "\n",
+                r#"{"seq":4,"at_ms":4,"from":"agent","kind":"reply","text":"because","in_reply_to":1}"#, "\n",
+            ),
+        )
+        .unwrap();
+        let events = read(&p);
+        assert_eq!(events.iter().map(|e| e.seq).collect::<Vec<_>>(), vec![1, 2, 4]);
+        assert_eq!(events[1].body, Body::Ack { state: AckState::Working, of: vec![1] });
+        // An ack is not part of any thread, and leaves the note open.
+        assert_eq!(thread(&events, 1).iter().map(|e| e.seq).collect::<Vec<_>>(), vec![1, 4]);
+        let line = serde_json::to_string(&events[1]).unwrap();
+        assert!(line.contains(r#""kind":"ack","state":"working","of":[1]"#), "{line}");
+    }
 }

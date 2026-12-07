@@ -40,6 +40,10 @@ function skippedNotesAnswered(events: SessionEvent[], d: SessionEvent): boolean 
   };
   return seqs.every((n) => {
     const root = rootOf(n);
-    return events.some((e) => e.from === "agent" && e.seq > n && e.in_reply_to != null && rootOf(e.in_reply_to) === root);
+    return events.some(
+      (e) =>
+        e.from === "agent" && e.seq > n &&
+        ((e.in_reply_to != null && rootOf(e.in_reply_to) === root) || (e.kind === "ack" && e.state === "done" && (e.of ?? []).includes(n))),
+    );
   });
 }
