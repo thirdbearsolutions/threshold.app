@@ -51,10 +51,11 @@ pub struct ReviewSummary {
 }
 
 /// Whether an event is someone saying something in a review. Threshold's
-/// own lines are not, and neither is settling a thread: tidying up an
-/// archived review must not bring it back with nothing new to read.
+/// own lines are not, and neither is settling a thread or an agent saying
+/// it has seen a note: tidying up an archived review, or an agent reading
+/// it, must not bring it back with nothing new to read.
 fn is_spoken(e: &session::Event) -> bool {
-    e.from != session::Author::Threshold && !matches!(e.body, session::Body::Resolved { .. })
+    e.from != session::Author::Threshold && !matches!(e.body, session::Body::Resolved { .. } | session::Body::Ack { .. })
 }
 
 /// The file beside the reviews that records which are archived. Not a
@@ -442,6 +443,9 @@ mod tests {
 
         // Threshold's own bookkeeping is not news.
         session::diagnose(&p, None, "review_unpinned", "m".into(), vec![]).unwrap();
+        assert!(list(dir.path())[0].archived);
+        // Nor is Claude saying it has seen a note.
+        append(&p, Author::Agent, None, Body::Ack { state: session::AckState::Seen, of: vec![1] }).unwrap();
         assert!(list(dir.path())[0].archived);
 
         // Claude answering is.

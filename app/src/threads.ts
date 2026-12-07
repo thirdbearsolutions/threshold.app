@@ -1,7 +1,7 @@
 // Which messages make up a conversation. Shared by the phone and its
 // tests; the desktop and the server group threads the same way.
 
-import type { SessionEvent } from "./api";
+import type { AckState, SessionEvent } from "./api";
 
 /** Every message in the thread rooted at `root`, root first.
  *
@@ -145,3 +145,50 @@ export function splitAtRestart(events: SessionEvent[]): { view: SessionEvent[]; 
     e.seq >= since || kept.has(e.seq) || (e.kind === "resolved" && e.thread != null && kept.has(rootOf(events, e.thread)));
   return { view: events.filter(inView), history: events.filter((e) => !inView(e)) };
 }
+
+/** Where Claude has got to with the reviewer's note `seq`: the latest
+ *  `ack` naming it, or done once Claude has said something in its thread
+ *  after it, whichever came last. Null for anything that isn't the
+ *  reviewer's note, and for one Claude hasn't acknowledged at all. */
+export function ackOf(events: SessionEvent[], seq: number): AckState | null {
+  const note = events.find((e) => e.seq === seq);
+  if (!note || note.from !== "human" || note.kind !== "note") return null;
+  const root = rootOf(events, seq);
+  let state: AckState | null = null;
+  for (const e of events) {
+    if (e.seq <= seq || e.from !== "agent") continue;
+    if (e.kind === "ack" && e.state && e.state in ACK_MARK && e.of?.includes(seq)) state = e.state;
+    else if ((e.kind === "reply" || e.kind === "note") && e.in_reply_to != null && rootOf(events, e.in_reply_to) === root) state = "done";
+  }
+  return state;
+}
+
+/** Whether Claude acknowledges notes in this review at all. Only then is
+ *  a note it hasn't acknowledged a sign that nobody is reading: an agent
+ *  on an older skill never sends one. */
+export function acksInUse(events: SessionEvent[]): boolean {
+  return events.some((e) => e.kind === "ack" && e.from === "agent");
+}
+
+/** How long a note can go unacknowledged before Threshold wonders aloud
+ *  whether anything is watching the review. `threshold-log wait` looks
+ *  every two seconds, so a minute is generous. */
+export const UNSEEN_AFTER_MS = 60_000;
+
+/** What to say under a thread that is waiting on Claude, from where
+ *  Claude has got with the reviewer's latest message in it. */
+export function pendingText(events: SessionEvent[], last: SessionEvent | undefined, now: number): { text: string; state: AckState | "unseen" | null } {
+  const state = last ? ackOf(events, last.seq) : null;
+  if (state === "working") return { text: "⋯ Claude is working on it", state };
+  if (state === "seen") return { text: "👀 Claude has seen this", state };
+  if (state === "done") return { text: "✓ Claude says it has dealt with this", state };
+  if (last && acksInUse(events) && now - last.at_ms > UNSEEN_AFTER_MS) return { text: "Not seen yet. Is Claude still watching this review?", state: "unseen" };
+  return { text: "waiting for Claude…", state: null };
+}
+
+/** The mark beside one of the reviewer's messages: glyph and word. */
+export const ACK_MARK: Record<AckState, { glyph: string; word: string }> = {
+  seen: { glyph: "👀", word: "seen" },
+  working: { glyph: "⋯", word: "working on it" },
+  done: { glyph: "✓", word: "done" },
+};

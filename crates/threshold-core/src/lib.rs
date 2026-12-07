@@ -27,5 +27,5 @@ pub use revision::{validate_revision, RevisionError, MAX_REVISION_LEN};
 pub use facts::{summarize, DiffFacts};
 pub use session::{
     append as append_event, chapter_state, flag_counts, flagged, repeated_flags, thread, current_bundle, current_pin, current_repo, current_revision, current_view, diagnose, last_seq, read as read_session, read_since, open_threads, open_questions, questions, current_verdict, resolution, restarted_at, skipped_notes, verdict as session_verdict,
-    Author, Body, ChapterState, Event, Flag, Mark, QuestionState, Attachment, append_attached, is_deleted, DELETED_MARK, assets_dir, save_attachment, is_attachment_of, media_type_of, MAX_ATTACHMENT_BYTES, MEDIA_TYPES,
+    AckState, Author, Body, ChapterState, Event, Flag, Mark, QuestionState, Attachment, append_attached, is_deleted, DELETED_MARK, assets_dir, save_attachment, is_attachment_of, media_type_of, MAX_ATTACHMENT_BYTES, MEDIA_TYPES,
 };

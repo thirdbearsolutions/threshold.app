@@ -9,7 +9,7 @@ import { listen } from "@tauri-apps/api/event";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { gapsAround, layout, open as openGap, sizeOf, spanOf, STEP, type Gap, type Opened } from "./context";
 import { DraftMemory } from "./drafts";
-import { openThreads, repeatedFlags, resolutionOf, splitAtRestart } from "./threads";
+import { ACK_MARK, ackOf, openThreads, pendingText, repeatedFlags, resolutionOf, splitAtRestart } from "./threads";
 import { arrange, projectName, projectsIn, type InboxView } from "./inbox";
 import { countRefs, fileRun, hunkRows, pathOf, runsOf, type FileRun, type HunkEntry } from "./outline";
 import { ScrollMemory } from "./scroll";
@@ -1487,7 +1487,8 @@ function renderInlineNote(note: SessionEvent, stale = false): HTMLElement {
       // nothing is stuck.
       : note.flag || note.from === "agent"
         ? h("div", { class: "note-more", text: "reply" })
-        : h("div", { class: "note-pending", text: "waiting for Claude…" }),
+        : waitingOnClaude(note.seq) ? pendingNote(note.seq) : h("div", { class: "note-more", text: "reply" }),
+    latest && waitingOnClaude(note.seq) ? pendingNote(note.seq) : "",
     rest.length > 1 || unread
       ? h("div", { class: "note-more" }, unread ? h("span", { class: "unread-dot" }) : "", h("span", { text: unread ? `${unread} new — open` : `${rest.length} replies — open` }))
       : "",
@@ -1594,12 +1595,13 @@ function renderThreadMessages(root: SessionEvent, events: SessionEvent[]): HTMLE
             ? h("span", { class: `who flag ${e.flag}`, text: `${flagGlyph(e.flag)} claude · ${FLAG_WORD[e.flag] ?? ""}` })
             : h("span", { class: `who ${e.from === "agent" ? "agent" : e.from === "threshold" ? "threshold" : "human"}`, text: e.from === "agent" ? "claude" : e.from === "threshold" ? "threshold" : "you" }),
           h("span", { class: "msg-time", text: ago(e.at_ms) }),
+          ackMark(e),
         ),
         prose(e.text ?? "", "msg-text"),
         renderAttachments(e),
       ),
     ),
-    events.length === 1 && !root.flag && root.from !== "agent" && !settledBy(root.seq) ? h("div", { class: "note-pending", text: "Claude has not replied yet." }) : "",
+    waitingOnClaude(root.seq) ? pendingNote(root.seq) : "",
     settledNote(root),
   ];
   return out.filter((x): x is HTMLElement => x !== "");
@@ -2734,6 +2736,23 @@ function anchorKind(note: SessionEvent): "line" | "chapter" | "global" {
 }
 
 /** Waiting on Claude: the last word in the thread is the reviewer's. */
+/** Beside one of the reviewer's notes: how far Claude has got with it. */
+function ackMark(e: SessionEvent): HTMLElement | "" {
+  if (e.from !== "human" || e.kind !== "note") return "";
+  const st = ackOf(state.events, e.seq);
+  if (!st) return "";
+  const m = ACK_MARK[st];
+  return h("span", { class: `ack-mark ${st}`, title: `Claude: ${m.word}`, text: `${m.glyph} ${m.word}` });
+}
+
+/** Under a thread that is waiting on Claude: whether Claude has seen the
+ *  reviewer's latest message, is working on it, or hasn't picked it up. */
+function pendingNote(root: number, tag: "div" | "span" = "div"): HTMLElement {
+  const t = threadOf(root);
+  const p = pendingText(state.events, t[t.length - 1], Date.now());
+  return h(tag, { class: `note-pending${p.state ? ` ack-${p.state}` : ""}`, text: p.text });
+}
+
 function waitingOnClaude(root: number): boolean {
   const t = threadOf(root);
   const last = t[t.length - 1];
@@ -3391,7 +3410,7 @@ function renderChannel(): HTMLElement {
           "div",
           { class: "chat-card-foot" },
           rest.length ? h("span", { text: `${rest.length} repl${rest.length === 1 ? "y" : "ies"}` }) : "",
-          waitingOnClaude(e.seq) ? h("span", { class: "note-pending", text: "waiting for Claude…" }) : "",
+          waitingOnClaude(e.seq) ? pendingNote(e.seq, "span") : "",
         ),
       ),
     );

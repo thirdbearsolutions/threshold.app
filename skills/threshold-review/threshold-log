@@ -8,7 +8,8 @@
 # stays unread until it has been seen.
 #
 #   threshold-log append <log> '<json object>'   add a line from the agent
-#   threshold-log read   <log>                  print unread lines, move the cursor
+#   threshold-log read   <log>                  print unread lines, move the cursor, and
+#                                               tell the reviewer their notes were seen
 #   threshold-log wait   <log> [seconds]        block until there is something to read, then read it
 #   threshold-log cursor <log>                  print the cursor
 #   threshold-log attach <log> <file>           copy an image or video in beside the log;
@@ -89,6 +90,23 @@ do_read() {
   head -n "$n" "$log" | awk -v c="$c" -v re="$AGENT" 'NR>c && $0 !~ re {print NR": "$0}'
   set_cursor "$n"
   echo "threshold-log: read through line $n (answer a line by its \"seq\" in in_reply_to)" >&2
+  send_seen "$c" "$n"
+}
+
+# Tell the reviewer the notes just shown have been seen: one "ack" line
+# naming them, so a note shows as seen rather than as waiting on an agent
+# that may not be there. Never refused for unread lines: it says only
+# what was read. Nothing is said if the log is mid-write or deleted.
+send_seen() {
+  seen=$(head -n "$2" "$log" | awk -v c="$1" '
+    NR > c && /^[{] *"seq": *[0-9]+, *"at_ms": *[0-9]+, *"from": *"human"/ && /"kind": *"note"/ {
+      s = $0; sub(/^[{] *"seq": */, "", s); sub(/[^0-9].*$/, "", s)
+      if (s != "") printf "%s%s", (k++ ? "," : ""), s
+    }')
+  [ -n "$seen" ] || return 0
+  deleted && return 0
+  ends_mid_line && return 0
+  printf '{"seq":%s,"at_ms":%s000,"from":"agent","kind":"ack","state":"seen","of":[%s]}\n' "$(( $(lines) + 1 ))" "$(date +%s)" "$seen" >> "$log"
 }
 
 # Check $1 is an event the agent may write: a JSON object with a string
@@ -101,6 +119,7 @@ if (!r && (v === null || typeof v !== "object" || Array.isArray(v))) r = "the ev
 if (!r && typeof v.kind !== "string") r = "the event needs a \"kind\"";
 if (!r && ["seq", "at_ms", "from"].some(function (k) { return k in v })) r = "leave out seq, at_ms and from; they are filled in";
 if (!r && v.kind === "resolved" && !(typeof v.thread === "number" && v.thread >= 1 && /"thread"\s*:\s*[0-9]+\s*[,}]/.test(E))) r = "a resolved event needs \"thread\": the seq of a note in the thread, as a whole number";
+if (!r && v.kind === "ack" && !(["seen", "working", "done"].indexOf(v.state) >= 0 && Array.isArray(v.of) && v.of.length > 0 && v.of.every(function (n) { return typeof n === "number" && n >= 1 && n % 1 === 0 }) && /"of"\s*:\s*\[\s*[0-9]+(\s*,\s*[0-9]+)*\s*\]/.test(E))) r = "an ack needs \"state\": seen, working or done, and \"of\": a list of the seqs of the reviewer\u2019s notes it is about, as whole numbers";
 if (!r && v.kind === "revised" && (typeof v.to !== "string" || ("restart" in v && typeof v.restart !== "boolean"))) r = "a revised event needs \"to\": the revision as a string, and \"restart\", if given, must be true or false";
 if (!r && "attachments" in v && !(Array.isArray(v.attachments) && v.attachments.every(function (a) { return a && typeof a === "object" && !Array.isArray(a) && typeof a.path === "string" && /^\/.*\.assets\/[^\/.][^\/]*$/.test(a.path) && a.path.indexOf("/../") < 0 && ["image/png", "image/apng", "image/jpeg", "image/gif", "image/webp", "video/webm", "video/mp4"].indexOf(a.media_type) >= 0 && (a.caption == null || (typeof a.caption === "string" && !/\n/.test(a.caption))) && (a.poster == null || (typeof a.poster === "string" && /^\/.*\.assets\/[^\/.][^\/]*\.(png|jpe?g|gif|webp)$/i.test(a.poster) && a.poster.indexOf("/../") < 0)) }))) r = "\"attachments\" is a list of {\"path\": an absolute path to a file in the .assets folder beside the log, \"media_type\": image/png, image/apng, image/jpeg, image/gif, image/webp, video/webm or video/mp4, and if you like \"caption\": one line of text and \"poster\": a still image in the same folder}; threshold-log attach copies a file in and prints the path and type";
 if (!r && v.kind === "question" && !(typeof v.title === "string" && v.title.trim() && !/\n/.test(v.title) && ["text", "recommendation"].every(function (k) { return v[k] == null || typeof v[k] === "string" }) && (!("options" in v) || (Array.isArray(v.options) && v.options.every(function (o) { return typeof o === "string" }))) && (v.thread == null || (typeof v.thread === "number" && v.thread >= 1 && /"thread"\s*:\s*[0-9]+\s*[,}]/.test(E))))) r = "a question needs \"title\": one line of text; \"text\" and \"recommendation\", if given, are text, \"options\" a list of text, and \"thread\" the seq of a message, as a whole number";
@@ -156,6 +175,7 @@ if not isinstance(v, dict): print("the event must be a JSON object, {...}")
 elif not isinstance(v.get("kind"), str): print("the event needs a \"kind\"")
 elif any(k in v for k in ("seq", "at_ms", "from")): print("leave out seq, at_ms and from; they are filled in")
 elif v["kind"] == "resolved" and not (type(v.get("thread")) is int and v["thread"] >= 1): print("a resolved event needs \"thread\": the seq of a note in the thread, as a whole number")
+elif v["kind"] == "ack" and not (v.get("state") in ("seen", "working", "done") and isinstance(v.get("of"), list) and v["of"] and all(type(n) is int and n >= 1 for n in v["of"])): print("an ack needs \"state\": seen, working or done, and \"of\": a list of the seqs of the reviewer\u2019s notes it is about, as whole numbers")
 elif v["kind"] == "revised" and not (isinstance(v.get("to"), str) and type(v.get("restart", False)) is bool): print("a revised event needs \"to\": the revision as a string, and \"restart\", if given, must be true or false")
 elif "attachments" in v and not (isinstance(v["attachments"], list) and all(isinstance(a, dict) and isinstance(a.get("path"), str) and re.match(r"^/.*\.assets/[^/.][^/]*$", a["path"]) and "/../" not in a["path"] and a.get("media_type") in ("image/png", "image/apng", "image/jpeg", "image/gif", "image/webp", "video/webm", "video/mp4") and (a.get("caption") is None or isinstance(a["caption"], str) and "\n" not in a["caption"]) and (a.get("poster") is None or isinstance(a["poster"], str) and re.match(r"(?i)^/.*\.assets/[^/.][^/]*\.(png|jpe?g|gif|webp)$", a["poster"]) and "/../" not in a["poster"]) for a in v["attachments"])): print("\"attachments\" is a list of {\"path\": an absolute path to a file in the .assets folder beside the log, \"media_type\": image/png, image/apng, image/jpeg, image/gif, image/webp, video/webm or video/mp4, and if you like \"caption\": one line of text and \"poster\": a still image in the same folder}; threshold-log attach copies a file in and prints the path and type")
 elif v["kind"] == "question" and not (isinstance(v.get("title"), str) and v["title"].strip() and "\n" not in v["title"] and all(v.get(k) is None or isinstance(v[k], str) for k in ("text", "recommendation")) and ("options" not in v or isinstance(v["options"], list) and all(isinstance(o, str) for o in v["options"])) and (v.get("thread") is None or type(v["thread"]) is int and v["thread"] >= 1)): print("a question needs \"title\": one line of text; \"text\" and \"recommendation\", if given, are text, \"options\" a list of text, and \"thread\" the seq of a message, as a whole number")
@@ -170,6 +190,12 @@ elif v["kind"] == "bundle" and (len(re.findall(r"\"lines\"\s*:", sys.argv[1])) !
     case "$1" in
       *'"seq"'*|*'"at_ms"'*|*'"from"'*) why="leave out seq, at_ms and from; they are filled in" ;;
       *) case "$kind" in
+        ack)
+          why="an ack needs \"state\": seen, working or done, and \"of\": a list of the seqs of the reviewer's notes it is about, as whole numbers"
+          if has "$1" '"state"[[:space:]]*:[[:space:]]*"(seen|working|done)"[[:space:]]*[,}]' \
+            && has "$1" '"of"[[:space:]]*:[[:space:]]*\[[[:space:]]*[1-9][0-9]*([[:space:]]*,[[:space:]]*[1-9][0-9]*)*[[:space:]]*\][[:space:]]*[,}]' \
+            && [ "$(printf '%s' "$1" | grep -o '"of"[[:space:]]*:' | wc -l)" -eq 1 ] \
+            && [ "$(printf '%s' "$1" | grep -o '"state"[[:space:]]*:' | wc -l)" -eq 1 ]; then why=""; fi ;;
         question)
           why="a question needs \"title\": one line of text; \"text\" and \"recommendation\", if given, are text, \"options\" a list of text, and \"thread\" the seq of a message, as a whole number"
           if has "$1" '"title"[[:space:]]*:[[:space:]]*"[[:space:]]*[^"[:space:]]' \
@@ -185,7 +211,7 @@ elif v["kind"] == "bundle" and (len(re.findall(r"\"lines\"\s*:", sys.argv[1])) !
       esac ;;
     esac
     if [ -z "$why" ] && has "$1" '"attachments"' && ! attachments_ok "$1"; then why="\"attachments\" is a list of {\"path\": an absolute path to a file in the .assets folder beside the log, \"media_type\": image/png, image/apng, image/jpeg, image/gif, image/webp, video/webm or video/mp4, and if you like \"caption\": one line of text and \"poster\": a still image in the same folder}; threshold-log attach copies a file in and prints the path and type"; fi
-    [ -n "$why" ] || [ "$kind" = question ] || [ "$kind" = settled ] || case "$1" in
+    [ -n "$why" ] || [ "$kind" = question ] || [ "$kind" = settled ] || [ "$kind" = ack ] || case "$1" in
       *'"resolved"'*)
         if printf '%s' "$1" | grep -Eq '"thread"[[:space:]]*:[[:space:]]*[1-9][0-9]*[[:space:]]*[,}]'; then why=""; else why="a resolved event needs \"thread\": the seq of a note in the thread, as a whole number"; fi ;;
       *'"revised"'*)

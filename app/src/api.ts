@@ -68,12 +68,18 @@ export interface Decision {
 export type Author = "agent" | "human" | "threshold";
 
 /** One entry in the review conversation. `kind` tags the variant. */
+/** Where Claude has got to with one of the reviewer's notes. */
+export type AckState = "seen" | "working" | "done";
+
 export interface SessionEvent {
   seq: number;
   at_ms: number;
   from: Author;
   revision: string | null;
-  kind: "brief" | "note" | "reply" | "revised" | "verdict" | "bundle" | "diagnostic" | "pinned" | "resolved" | "question" | "settled";
+  kind: "brief" | "note" | "reply" | "revised" | "verdict" | "bundle" | "diagnostic" | "pinned" | "resolved" | "question" | "settled" | "ack";
+  // ack: how far Claude has got with the reviewer's notes named in `of`
+  state?: AckState;
+  of?: number[];
   // brief
   title?: string;
   summary?: string;

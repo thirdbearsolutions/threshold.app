@@ -301,6 +301,59 @@ mod tests {
             bin
         }
 
+        /// An ack is checked by every checker, and `read` sends "seen"
+        /// for the reviewer's notes it shows, once, and reads back.
+        #[test]
+        fn acks_are_checked_and_read_says_seen_for_the_notes_it_showed() {
+            let tmp = tempfile::tempdir().unwrap();
+            let paths = [
+                (std::env::var_os("PATH").unwrap(), "node"),
+                (path_without(tmp.path(), &["node"]).into_os_string(), "python"),
+                (path_without(tmp.path(), &["node", "python", "osascript"]).into_os_string(), "shell"),
+            ];
+            for (i, (path, checker)) in paths.iter().enumerate() {
+                let log = tmp.path().join(format!("a{i}.jsonl"));
+                let l = log.to_str().unwrap();
+                let run = |args: &[&str]| Command::new("sh").arg(SCRIPT).args(args).env("PATH", path).output().unwrap();
+                for bad in [
+                    r#"{"kind":"ack"}"#,
+                    r#"{"kind":"ack","state":"pondering","of":[1]}"#,
+                    r#"{"kind":"ack","state":"seen","of":[]}"#,
+                    r#"{"kind":"ack","state":"seen","of":1}"#,
+                    r#"{"kind":"ack","state":"seen","of":["1"]}"#,
+                    r#"{"kind":"ack","state":"seen","of":[0]}"#,
+                    r#"{"kind":"ack","state":"seen","of":[1.5]}"#,
+                    r#"{"kind":"ack","state":"seen"}"#,
+                ] {
+                    assert_eq!(run(&["append", l, bad]).status.code(), Some(2), "{checker}: {bad}");
+                }
+                assert!(!log.exists() || lines(&log).is_empty(), "{checker}: nothing written");
+
+                // The reviewer writes two notes and a chapter mark; the agent reads.
+                let human = |seq: u64, rest: &str| format!("{{\"seq\":{seq},\"at_ms\":1,\"from\":\"human\",{rest}}}\n");
+                let text = [
+                    human(1, r#""kind":"note","text":"why?""#),
+                    human(2, r#""kind":"chaptermark","chapter":"a","mark":"ok""#),
+                    human(3, r#""kind":"note","text":"and \"kind\":\"note\"?","in_reply_to":1"#),
+                ]
+                .concat();
+                std::fs::write(&log, text).unwrap();
+                let out = run(&["read", l]);
+                assert!(out.status.success(), "{checker}: {}", String::from_utf8_lossy(&out.stderr));
+                let got = threshold_core::read_session(&log);
+                let last = got.last().unwrap();
+                assert_eq!(last.seq, 4, "{checker}");
+                assert_eq!(last.from, threshold_core::Author::Agent);
+                assert_eq!(last.body, threshold_core::Body::Ack { state: threshold_core::AckState::Seen, of: vec![1, 3] }, "{checker}");
+                // Its own line is not news to it, and nothing more is sent.
+                assert!(run(&["read", l]).stdout.is_empty(), "{checker}");
+                assert_eq!(lines(&log).len(), 4, "{checker}");
+                // And the agent can say it is working on one.
+                assert!(run(&["append", l, r#"{"kind":"ack","state":"working","of":[3]}"#]).status.success(), "{checker}");
+                assert_eq!(threshold_core::read_session(&log).last().unwrap().body, threshold_core::Body::Ack { state: threshold_core::AckState::Working, of: vec![3] });
+            }
+        }
+
         #[test]
         fn a_question_or_settled_event_the_log_reader_would_drop_is_refused() {
             let tmp = tempfile::tempdir().unwrap();

@@ -351,6 +351,23 @@ Deal with **every** line it printed, not just the newest. A reviewer
 working through the diff often leaves several notes in one burst, and
 each is its own thread.
 
+**Say how far you've got.** `read` (and `wait`, which reads) tells the
+reviewer by itself that you've seen the notes it printed: it appends one
+`{"kind":"ack","state":"seen","of":[<seqs>]}` line, and their notes show
+👀 seen. When a note will take more than a minute before you can reply
+(a code change, a search through the repo), say you're on it first, so
+the reviewer doesn't wonder whether anything is happening:
+
+```bash
+threshold-log append <log> '{"kind":"ack","state":"working","of":[12]}'
+```
+
+A reply in the note's thread marks it ✓ done by itself. If you dealt with
+a note without replying (a revision covers it), send `"state":"done"` for
+it. `of` lists the notes' `seq` numbers. Once this review has seen an ack
+from you, a note that goes a minute without one tells the reviewer
+nothing may be watching the log, so keep a `wait` running.
+
 - **`kind: "note"`** — a question or an annotation. `file`, `line` and
   `line_content` are set when it is attached to a line; `line_content` is
   how you find the code, since line numbers shift once you revise.
