@@ -727,6 +727,12 @@ pub fn skipped_notes(events: &[Event]) -> Vec<&Event> {
             let root = root_of(note.seq);
             !events.iter().any(|a| a.from == Author::Agent && a.seq > note.seq && parent(a).is_some_and(|p| root_of(p) == root))
         })
+        // Nor one the agent says it has dealt with, a revision covering it.
+        .filter(|note| {
+            !events.iter().any(|a| {
+                a.from == Author::Agent && a.seq > note.seq && matches!(&a.body, Body::Ack { state: AckState::Done, of } if of.contains(&note.seq))
+            })
+        })
         // A thread the reviewer settled themselves is not waiting on
         // anyone. One the agent marked resolved without a word still is.
         .filter(|note| resolution(events, root_of(note.seq)) != Some(Author::Human))
@@ -1637,6 +1643,17 @@ mod tests {
         let e: Event = serde_json::from_str(line).unwrap();
         assert_eq!(e.body, Body::Resolved { thread: 2 });
         assert_eq!(serde_json::to_string(&e).unwrap(), line);
+    }
+
+    #[test]
+    fn a_note_the_agent_says_it_dealt_with_is_not_reported_as_skipped() {
+        let ev = |seq: u64, from: Author, body: Body| Event { seq, at_ms: seq, from, revision: None, body, attachments: vec![] };
+        let note = || Body::Note { text: "t".into(), file: None, line: None, line_content: None, chapter: None, in_reply_to: None, flag: None };
+        let revised = || Body::Revised { to: "main...HEAD".into(), note: None, restart: false };
+        let mut events = vec![ev(1, Author::Human, note()), ev(2, Author::Agent, Body::Ack { state: AckState::Working, of: vec![1] }), ev(3, Author::Agent, revised())];
+        assert_eq!(skipped_notes(&events).len(), 1, "working on it is not an answer");
+        events.push(ev(4, Author::Agent, Body::Ack { state: AckState::Done, of: vec![1] }));
+        assert!(skipped_notes(&events).is_empty());
     }
 
     #[test]

@@ -142,8 +142,50 @@ export function splitAtRestart(events: SessionEvent[]): { view: SessionEvent[]; 
     if (brief) kept.add(brief.seq);
   }
   const inView = (e: SessionEvent) =>
-    e.seq >= since || kept.has(e.seq) || (e.kind === "resolved" && e.thread != null && kept.has(rootOf(events, e.thread)));
+    e.seq >= since || kept.has(e.seq) || (e.kind === "resolved" && e.thread != null && kept.has(rootOf(events, e.thread))) ||
+    // An ack goes with the notes it names.
+    (e.kind === "ack" && (e.of ?? []).some((n) => kept.has(n)));
   return { view: events.filter(inView), history: events.filter((e) => !inView(e)) };
+}
+
+interface Acks {
+  /** Each of the reviewer's notes Claude has acknowledged, by seq: its
+   *  state, and the seq of the event that set it. */
+  state: Map<number, { state: AckState; at: number }>;
+  /** The seq of Claude's first ack in the review, or 0 for none. */
+  first: number;
+  /** The last `revised` from Claude, or 0. */
+  revised: number;
+}
+
+/** One pass over the log, kept per events array: a render asks about
+ *  every note, and walking the log for each would be quadratic. */
+const ackCache = new WeakMap<SessionEvent[], Acks>();
+function acks(events: SessionEvent[]): Acks {
+  const hit = ackCache.get(events);
+  if (hit) return hit;
+  const root = new Map<number, number>();
+  const notesIn = new Map<number, number[]>();
+  const out: Acks = { state: new Map(), first: 0, revised: 0 };
+  for (const e of events) {
+    // A reply always follows what it answers, so its root is known.
+    const r = e.in_reply_to != null && root.has(e.in_reply_to) && e.in_reply_to < e.seq ? root.get(e.in_reply_to)! : e.seq;
+    if (e.kind === "note" || e.kind === "reply") root.set(e.seq, r);
+    if (e.from === "human" && e.kind === "note") {
+      notesIn.set(r, [...(notesIn.get(r) ?? []), e.seq]);
+    } else if (e.from === "agent" && e.kind === "ack" && e.state && e.state in ACK_MARK) {
+      out.first ||= e.seq;
+      for (const n of e.of ?? []) if (n < e.seq && notesIn.get(root.get(n) ?? -1)?.includes(n)) out.state.set(n, { state: e.state, at: e.seq });
+    } else if (e.from === "agent" && (e.kind === "reply" || e.kind === "note") && e.in_reply_to != null) {
+      // Saying something in a thread answers every note of the
+      // reviewer's in it so far.
+      for (const n of notesIn.get(r) ?? []) out.state.set(n, { state: "done", at: e.seq });
+    } else if (e.from === "agent" && e.kind === "revised") {
+      out.revised = e.seq;
+    }
+  }
+  ackCache.set(events, out);
+  return out;
 }
 
 /** Where Claude has got to with the reviewer's note `seq`: the latest
@@ -151,23 +193,14 @@ export function splitAtRestart(events: SessionEvent[]): { view: SessionEvent[]; 
  *  after it, whichever came last. Null for anything that isn't the
  *  reviewer's note, and for one Claude hasn't acknowledged at all. */
 export function ackOf(events: SessionEvent[], seq: number): AckState | null {
-  const note = events.find((e) => e.seq === seq);
-  if (!note || note.from !== "human" || note.kind !== "note") return null;
-  const root = rootOf(events, seq);
-  let state: AckState | null = null;
-  for (const e of events) {
-    if (e.seq <= seq || e.from !== "agent") continue;
-    if (e.kind === "ack" && e.state && e.state in ACK_MARK && e.of?.includes(seq)) state = e.state;
-    else if ((e.kind === "reply" || e.kind === "note") && e.in_reply_to != null && rootOf(events, e.in_reply_to) === root) state = "done";
-  }
-  return state;
+  return acks(events).state.get(seq)?.state ?? null;
 }
 
 /** Whether Claude acknowledges notes in this review at all. Only then is
  *  a note it hasn't acknowledged a sign that nobody is reading: an agent
  *  on an older skill never sends one. */
 export function acksInUse(events: SessionEvent[]): boolean {
-  return events.some((e) => e.kind === "ack" && e.from === "agent");
+  return acks(events).first > 0;
 }
 
 /** How long a note can go unacknowledged before Threshold wonders aloud
@@ -186,18 +219,27 @@ export function pendingText(events: SessionEvent[], last: SessionEvent | undefin
   return { text: "waiting for Claude…", state: null };
 }
 
-/** Whether the reviewer's note `last` has gone unacknowledged long enough
- *  to say so: Claude acks in this review, hasn't acked this, and isn't
- *  busy on another note (it may simply not be waiting while it works). */
-function looksUnwatched(events: SessionEvent[], last: SessionEvent, now: number): boolean {
-  if (last.from !== "human" || last.kind !== "note" || !acksInUse(events) || ackOf(events, last.seq)) return false;
-  if (now - last.at_ms <= UNSEEN_AFTER_MS) return false;
-  return !busy(events);
+/** Whether a note of the reviewer's could be called unwatched at all:
+ *  written after Claude's first ack (one from before may have been read
+ *  by an older skill that never acked), and not acknowledged since. */
+function candidate(events: SessionEvent[], e: SessionEvent): boolean {
+  const a = acks(events);
+  return e.from === "human" && e.kind === "note" && a.first > 0 && e.seq > a.first && !a.state.has(e.seq);
 }
 
-/** Whether Claude has said it is working on a note it hasn't finished. */
+/** Whether the reviewer's note `last` has gone unacknowledged long enough
+ *  to say so, and Claude isn't busy on another note (it may simply not
+ *  be waiting while it works). */
+function looksUnwatched(events: SessionEvent[], last: SessionEvent, now: number): boolean {
+  return candidate(events, last) && now - last.at_ms > UNSEEN_AFTER_MS && !busy(events);
+}
+
+/** Whether Claude has said it is working on a note and not finished: no
+ *  reply, done, or revision since. */
 function busy(events: SessionEvent[]): boolean {
-  return events.some((e) => e.from === "human" && e.kind === "note" && ackOf(events, e.seq) === "working");
+  const a = acks(events);
+  for (const s of a.state.values()) if (s.state === "working" && s.at > a.revised) return true;
+  return false;
 }
 
 /** When the next of the reviewer's notes will look unwatched, if one
@@ -206,7 +248,7 @@ export function unseenDue(events: SessionEvent[], now: number): number | null {
   if (!acksInUse(events) || busy(events)) return null;
   let due: number | null = null;
   for (const e of events) {
-    if (e.from !== "human" || e.kind !== "note" || ackOf(events, e.seq)) continue;
+    if (!candidate(events, e)) continue;
     const at = e.at_ms + UNSEEN_AFTER_MS + 1;
     if (at > now && (due == null || at < due)) due = at;
   }

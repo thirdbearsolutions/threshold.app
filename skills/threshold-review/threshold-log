@@ -113,6 +113,8 @@ send_seen() {
     sleep 0.2
   done
   deleted && return 0
+  # Gone, or deleted under us: never write a log back into being.
+  [ -f "$log" ] || return 0
   printf '{"seq":%s,"at_ms":%s000,"from":"agent","kind":"ack","state":"seen","of":[%s]}\n' "$(( $(lines) + 1 ))" "$(date +%s)" "$seen" >> "$log"
   echo "threshold-log: told the reviewer you've picked up seq $seen (an ack line of your own)" >&2
 }

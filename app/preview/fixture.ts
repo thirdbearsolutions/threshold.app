@@ -202,7 +202,9 @@ const acksParam = typeof location !== "undefined" ? new URLSearchParams(location
 if (acksParam !== null) {
   events.push({ seq: 10, at_ms: at(), from: "human", revision: rev, kind: "note", in_reply_to: 8, text: "And when storage is down?" });
   events.push({ seq: 11, at_ms: at(), from: "agent", revision: rev, kind: "ack", state: "seen", of: [10] });
-  // Unseen: nothing is being worked on, so a note left alone goes red.
+  // Unseen: nothing is being worked on, so a note written after Claude
+  // started acking, and left alone, goes red.
+  if (acksParam === "unseen") events.push({ seq: 12, at_ms: at(), from: "human", revision: rev, kind: "note", text: "And the covers already in the bucket?" });
   if (acksParam !== "unseen") {
     events.push({ seq: 12, at_ms: at(), from: "agent", revision: rev, kind: "ack", state: "working", of: [10] });
     events.push({ seq: 13, at_ms: at(), from: "agent", revision: rev, kind: "ack", state: "seen", of: [9] });

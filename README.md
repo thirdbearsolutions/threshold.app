@@ -100,7 +100,7 @@ diff:
   shows as its claim (dashed, "claude says resolved") and stays on
   your count until you agree.
   Saying more in a resolved thread reopens it.
-- **Seen, working on it, done.** Each of your notes in a thread shows
+- **Seen, working on it, done.** On the Mac, each of your notes in a thread shows
   how far the agent has got with it: 👀 picked up once its
   `threshold-log` has read it, ⋯ working on it when it says so, ✓ done
   once it replies in the thread (or says so). A thread waiting on it

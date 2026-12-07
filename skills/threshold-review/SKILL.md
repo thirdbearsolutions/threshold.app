@@ -365,7 +365,8 @@ answer it (a code change, a search through the repo), say you're on it:
 A reply in the note's thread marks it ✓ done by itself, so if you reply
 first ("good catch, fixing it") and then make the change, send
 `"working"` for the note after the reply. If you dealt with a note
-without replying (a revision covers it), send `"state":"done"` for it.
+without replying (a revision covers it), send `"state":"done"` for it;
+Threshold then counts it as answered and won't report it as skipped.
 `of` lists the notes' `seq` numbers.
 
 Once you have sent any ack in a review, a note of the reviewer's that

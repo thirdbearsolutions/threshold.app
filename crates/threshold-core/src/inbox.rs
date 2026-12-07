@@ -175,7 +175,8 @@ fn summarise(path: &Path, archive: &Archive) -> ReviewSummary {
         repo,
         revision,
         decided: session::current_verdict(&events).is_some(),
-        last_at_ms: events.iter().map(|e| e.at_ms).max().unwrap_or(0),
+        // An agent saying it has picked up a note is not news.
+        last_at_ms: events.iter().filter(|e| !matches!(e.body, session::Body::Ack { .. })).map(|e| e.at_ms).max().unwrap_or(0),
         events: events.len(),
         spoken,
         // Still archived only while nothing more has been said.
@@ -444,9 +445,13 @@ mod tests {
         // Threshold's own bookkeeping is not news.
         session::diagnose(&p, None, "review_unpinned", "m".into(), vec![]).unwrap();
         assert!(list(dir.path())[0].archived);
-        // Nor is Claude saying it has seen a note.
+        // Nor is Claude saying it has seen a note, which doesn't move
+        // the review up the inbox either.
+        let before = list(dir.path())[0].last_at_ms;
+        std::thread::sleep(std::time::Duration::from_millis(5));
         append(&p, Author::Agent, None, Body::Ack { state: session::AckState::Seen, of: vec![1] }).unwrap();
         assert!(list(dir.path())[0].archived);
+        assert_eq!(list(dir.path())[0].last_at_ms, before);
 
         // Claude answering is.
         append(&p, Author::Agent, None, Body::Reply { text: "fixed".into(), in_reply_to: None }).unwrap();

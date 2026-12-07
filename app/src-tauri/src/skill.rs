@@ -373,6 +373,17 @@ mod tests {
             let got = threshold_core::read_session(&log);
             assert_eq!(got.last().unwrap().body, threshold_core::Body::Ack { state: threshold_core::AckState::Seen, of: vec![1] });
             assert_eq!(got.last().unwrap().seq, 3);
+
+            // A log deleted under a read is never written back.
+            let gone = tmp.path().join("gone.jsonl");
+            std::fs::write(&gone, "{\"seq\":1,\"at_ms\":1,\"from\":\"human\",\"kind\":\"note\",\"text\":\"x").unwrap();
+            let child = Command::new("sh").arg(SCRIPT).args(["read", gone.to_str().unwrap()]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
+            std::fs::write(&gone, "{\"seq\":1,\"at_ms\":1,\"from\":\"human\",\"kind\":\"note\",\"text\":\"x\"}\n").unwrap();
+            let _ = child.wait_with_output();
+            // Nothing half-written now: it read and acked. Delete and read again.
+            std::fs::remove_file(&gone).unwrap();
+            let _ = Command::new("sh").arg(SCRIPT).args(["read", gone.to_str().unwrap()]).output();
+            assert!(!gone.exists(), "no log brought back");
         }
 
         #[test]
