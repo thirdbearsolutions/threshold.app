@@ -32,7 +32,10 @@ use crate::diff::{DiffFile, LineKind};
 pub enum CutProblem {
     /// Two or more chapters claim the same change. It goes in with the
     /// first of them, and the later ones show it again without adding it.
-    Overlap { file: String, header: String, chapters: Vec<usize> },
+    Overlap { file: String, line: Option<u32>, chapters: Vec<usize> },
+    /// A file that changes type (a file to a link, or back), whose two
+    /// halves chapters put apart. Both go in with the earlier chapter.
+    TypeChange { file: String, chapter: usize },
     /// A file that only makes sense whole has its changes in more than
     /// one chapter, so the earlier branches carry part of it.
     SplitWhole { file: String, why: String, chapters: Vec<usize> },
@@ -49,7 +52,10 @@ impl CutProblem {
     /// of each.
     pub fn chapters(&self) -> Vec<usize> {
         match self {
-            CutProblem::Overlap { chapters, .. } | CutProblem::SplitWhole { chapters, .. } => chapters.clone(),
+            CutProblem::Overlap { chapters, .. } => chapters.clone(),
+            // Every branch from the first part to the last holds only some.
+            CutProblem::SplitWhole { chapters, .. } => (chapters[0]..=chapters[chapters.len() - 1]).collect(),
+            CutProblem::TypeChange { chapter, .. } => vec![*chapter],
             CutProblem::Carried { .. } => vec![1],
             CutProblem::Empty { chapter } => vec![*chapter],
         }
@@ -65,11 +71,13 @@ impl CutProblem {
             }
         };
         match self {
-            CutProblem::Overlap { file, header, chapters } => format!(
-                "{file} {header} is in chapters {}; it goes in with chapter {}.",
+            CutProblem::Overlap { file, line, chapters } => format!(
+                "The change at {file}{} is in chapters {}; it goes in with chapter {}.",
+                line.map(|l| format!(" line {l}")).unwrap_or_default(),
                 list(chapters),
                 chapters[0]
             ),
+            CutProblem::TypeChange { file, chapter } => format!("{file} changes type, and its two halves are in different chapters; both go in with chapter {chapter}."),
             CutProblem::SplitWhole { file, why, chapters } => format!(
                 "{file} is a {why} split across chapters {}, so the branches before chapter {} hold only part of it.",
                 list(chapters),
@@ -179,38 +187,33 @@ pub fn plan(files: &[DiffFile], chapters: &[Chapter]) -> Result<CutPlan, String>
             if cov.unbundled.len() == 1 { "it" } else { "them" }
         ));
     }
-    if !cov.phantom.is_empty() {
-        return Err("the chapters name hunks this diff doesn't have; the narrative is about another version of the change".into());
+    if let Some(r) = cov.phantom.first() {
+        // A part of a hunk that is there, but whose lines take no change,
+        // is a different mistake from naming a hunk that isn't.
+        let there = files.iter().any(|f| path_of(f) == r.file && f.hunks.iter().any(|h| h.header == r.header));
+        return Err(match (there, r.lines) {
+            (true, Some([a, b])) => {
+                let chapter = chapters.iter().position(|c| c.hunks.contains(r)).map(|i| i + 1).unwrap_or(0);
+                format!("chapter {chapter} takes lines {a} to {b} of {}, and no change is there. A run of removed lines sits at one line, so it can't be split between chapters", r.file)
+            }
+            _ => "the chapters name hunks this diff doesn't have; the narrative is about another version of the change".into(),
+        });
     }
 
-    let mut steps: Vec<CutStep> = chapters
-        .iter()
-        .map(|c| CutStep { title: c.title.clone(), summary: c.summary.clone(), added: 0, removed: 0, files: vec![] })
-        .collect();
     let mut problems = Vec::new();
-    let mut owners = Vec::new();
-    let mut units = Vec::new();
+    let mut owners: Vec<Vec<Vec<Option<usize>>>> = Vec::new();
+    let mut units: Vec<Vec<Option<usize>>> = Vec::new();
     let mut hunkless = Vec::new();
 
-    let own_file = |steps: &mut Vec<CutStep>, i: usize, path: &str| {
-        if !steps[i].files.iter().any(|f| f == path) {
-            steps[i].files.push(path.to_string());
-        }
-    };
-
+    // Who brings in each change: the first chapter that claims it.
     for f in files {
         let path = path_of(f);
         let mut file_owners = Vec::new();
         let mut file_units = Vec::new();
-        let mut owning: Vec<usize> = Vec::new();
         hunkless.push(f.hunks.is_empty());
         if f.hunks.is_empty() {
-            let why = match (f.status, &f.old_path, &f.new_path) {
-                (crate::diff::FileStatus::Renamed, _, _) => "rename",
-                _ => "mode change",
-            };
+            let why = if f.status == crate::diff::FileStatus::Renamed { "rename" } else { "mode change" };
             problems.push(CutProblem::Carried { file: path.clone(), why: why.into() });
-            own_file(&mut steps, 0, &path);
         }
         for hunk in &f.hunks {
             let refs: Vec<(usize, &crate::bundle::HunkRef)> = chapters
@@ -223,19 +226,15 @@ pub fn plan(files: &[DiffFile], chapters: &[Chapter]) -> Result<CutPlan, String>
             if positions.is_empty() {
                 // A binary file's one hunk, taken whole.
                 let claim: Vec<usize> = dedup(refs.iter().map(|(i, _)| *i).collect());
-                let owner = claim.first().copied();
                 if claim.len() > 1 {
-                    problems.push(CutProblem::Overlap { file: path.clone(), header: hunk.header.clone(), chapters: claim.iter().map(|i| i + 1).collect() });
+                    problems.push(CutProblem::Overlap { file: path.clone(), line: None, chapters: claim.iter().map(|i| i + 1).collect() });
                 }
-                if let Some(o) = owner {
-                    own_file(&mut steps, o, &path);
-                    owning.push(o);
-                }
-                file_units.push(owner);
+                file_units.push(claim.first().copied());
                 file_owners.push(vec![]);
                 continue;
             }
             let mut overlap: Vec<usize> = Vec::new();
+            let mut first_at: Option<u32> = None;
             let mut changes = positions.into_iter();
             let mut line_owners = Vec::new();
             for line in &hunk.lines {
@@ -247,9 +246,73 @@ pub fn plan(files: &[DiffFile], chapters: &[Chapter]) -> Result<CutPlan, String>
                 let claim: Vec<usize> = dedup(refs.iter().filter(|(_, r)| r.lines.is_none_or(|[a, b]| a <= at && at <= b)).map(|(i, _)| *i).collect());
                 if claim.len() > 1 {
                     overlap.extend(&claim);
+                    first_at.get_or_insert(at);
                 }
                 // Coverage is complete, so someone claims it.
-                let o = claim.first().copied().unwrap_or(0);
+                line_owners.push(Some(claim.first().copied().unwrap_or(0)));
+            }
+            if !overlap.is_empty() {
+                let mut c = dedup(overlap);
+                c.sort_unstable();
+                problems.push(CutProblem::Overlap { file: path.clone(), line: first_at, chapters: c.iter().map(|i| i + 1).collect() });
+            }
+            file_owners.push(line_owners);
+            file_units.push(None);
+        }
+        owners.push(file_owners);
+        units.push(file_units);
+    }
+
+    // A file that changes type (a file becoming a link, or back) is two
+    // entries in the diff for one path, a deletion and an addition. Neither
+    // makes sense without the other, so both go in with the earlier.
+    for i in 0..files.len() {
+        let path = path_of(&files[i]);
+        let same: Vec<usize> = (0..files.len()).filter(|&j| path_of(&files[j]) == path).collect();
+        if same.len() < 2 || same[0] != i {
+            continue;
+        }
+        let owned = |j: usize| owners[j].iter().flatten().flatten().copied().chain(units[j].iter().flatten().copied()).collect::<Vec<_>>();
+        let Some(first) = same.iter().flat_map(|&j| owned(j)).min() else { continue };
+        let split = same.iter().flat_map(|&j| owned(j)).any(|o| o != first);
+        for &j in &same {
+            for h in owners[j].iter_mut() {
+                for o in h.iter_mut().flatten() {
+                    *o = first;
+                }
+            }
+            for u in units[j].iter_mut().flatten() {
+                *u = first;
+            }
+        }
+        if split {
+            problems.push(CutProblem::TypeChange { file: path, chapter: first + 1 });
+        }
+    }
+
+    // What each chapter brings in of its own.
+    let mut steps: Vec<CutStep> = chapters
+        .iter()
+        .map(|c| CutStep { title: c.title.clone(), summary: c.summary.clone(), added: 0, removed: 0, files: vec![] })
+        .collect();
+    let own_file = |steps: &mut Vec<CutStep>, i: usize, path: &str| {
+        if !steps[i].files.iter().any(|f| f == path) {
+            steps[i].files.push(path.to_string());
+        }
+    };
+    for (i, f) in files.iter().enumerate() {
+        let path = path_of(f);
+        let mut owning: Vec<usize> = Vec::new();
+        if hunkless[i] {
+            own_file(&mut steps, 0, &path);
+        }
+        for (h, hunk) in f.hunks.iter().enumerate() {
+            if let Some(o) = units[i][h] {
+                own_file(&mut steps, o, &path);
+                owning.push(o);
+            }
+            for (line, o) in hunk.lines.iter().zip(&owners[i][h]) {
+                let Some(o) = *o else { continue };
                 if line.kind == LineKind::Added {
                     steps[o].added += 1;
                 } else {
@@ -257,15 +320,7 @@ pub fn plan(files: &[DiffFile], chapters: &[Chapter]) -> Result<CutPlan, String>
                 }
                 own_file(&mut steps, o, &path);
                 owning.push(o);
-                line_owners.push(Some(o));
             }
-            if !overlap.is_empty() {
-                let mut c = dedup(overlap);
-                c.sort_unstable();
-                problems.push(CutProblem::Overlap { file: path.clone(), header: hunk.header.clone(), chapters: c.iter().map(|i| i + 1).collect() });
-            }
-            file_owners.push(line_owners);
-            file_units.push(None);
         }
         if let Some(why) = whole_only(&path) {
             let mut c = dedup(owning);
@@ -274,8 +329,6 @@ pub fn plan(files: &[DiffFile], chapters: &[Chapter]) -> Result<CutPlan, String>
                 problems.push(CutProblem::SplitWhole { file: path.clone(), why: why.into(), chapters: c.iter().map(|i| i + 1).collect() });
             }
         }
-        owners.push(file_owners);
-        units.push(file_units);
     }
 
     for (i, s) in steps.iter().enumerate() {
@@ -379,7 +432,12 @@ impl CutPlan {
         let new = lines_of(head);
         let mut out: Vec<u8> = Vec::with_capacity(base.len().max(head.len()));
         let push = |out: &mut Vec<u8>, line: &[u8]| {
+            // A kept line with no ending, with something after it now: end
+            // it the way the line that follows ends.
             if !out.is_empty() && out.last() != Some(&b'\n') {
+                if line.ends_with(b"\r\n") {
+                    out.push(b'\r');
+                }
                 out.push(b'\n');
             }
             out.extend_from_slice(line);
@@ -434,8 +492,33 @@ impl CutPlan {
 /// dashes, at most 40 characters. Numbered so the stack sorts in order.
 pub fn branch_name(prefix: &str, n: usize, of: usize, title: &str) -> String {
     let mut slug = String::new();
+    // Accented Latin letters lose their accents; other letters, which have
+    // no plain spelling here, are left out rather than turned into dashes.
+    let plain = |c: char| -> Option<char> {
+        Some(match c {
+            'à'..='å' | 'À'..='Å' | 'ā' | 'ă' | 'ą' => 'a',
+            'ç' | 'Ç' | 'ć' | 'č' => 'c',
+            'è'..='ë' | 'È'..='Ë' | 'ē' | 'ę' | 'ě' => 'e',
+            'ì'..='ï' | 'Ì'..='Ï' | 'ī' => 'i',
+            'ñ' | 'Ñ' | 'ń' | 'ň' => 'n',
+            'ò'..='ö' | 'ø' | 'Ò'..='Ö' | 'Ø' | 'ō' | 'ő' => 'o',
+            'ù'..='ü' | 'Ù'..='Ü' | 'ū' | 'ů' | 'ű' => 'u',
+            'ý' | 'ÿ' | 'Ý' => 'y',
+            'ś' | 'š' | 'ß' => 's',
+            'ź' | 'ż' | 'ž' => 'z',
+            'ł' | 'Ł' => 'l',
+            'ř' => 'r',
+            'ť' => 't',
+            'ď' => 'd',
+            _ => return None,
+        })
+    };
     for c in title.chars() {
-        if c.is_ascii_alphanumeric() {
+        if let Some(p) = plain(c) {
+            slug.push(p);
+        } else if !c.is_ascii() && c.is_alphanumeric() {
+            continue;
+        } else if c.is_ascii_alphanumeric() {
             slug.push(c.to_ascii_lowercase());
         } else if !slug.is_empty() && !slug.ends_with('-') {
             slug.push('-');
@@ -515,7 +598,7 @@ mod tests {
             ch("Two", vec![both, HunkRef::whole("x.txt", "@@ -11,5 +11,5 @@")]),
         ];
         let p = plan(&files, &chapters).unwrap();
-        assert_eq!(p.problems, vec![CutProblem::Overlap { file: "x.txt".into(), header: "@@ -1,5 +1,5 @@".into(), chapters: vec![1, 2] }]);
+        assert_eq!(p.problems, vec![CutProblem::Overlap { file: "x.txt".into(), line: Some(2), chapters: vec![1, 2] }]);
         assert_eq!((p.steps[1].added, p.steps[1].removed), (1, 1));
         assert!(p.problems[0].describe().contains("goes in with chapter 1"));
     }
@@ -588,6 +671,53 @@ mod tests {
     fn branch_names_sort_in_order_and_stay_plain() {
         assert_eq!(branch_name("threshold/r", 1, 3, "Move covers → storage!"), "threshold/r/01-move-covers-storage");
         assert_eq!(branch_name("threshold/r", 12, 120, "…"), "threshold/r/012");
+        assert_eq!(branch_name("t", 3, 3, "Ünïcödé façade"), "t/03-unicode-facade");
+        assert_eq!(branch_name("t", 2, 3, "日本語のタイトル"), "t/02");
         assert!(branch_name("t", 1, 1, &"word ".repeat(30)).len() <= "t/01-".len() + 40);
+    }
+
+    #[test]
+    fn a_kept_last_line_takes_the_ending_of_the_line_after_it() {
+        let base = "a\r\nb";
+        let head = "a\r\nb\r\nc\r\n";
+        let diff = "diff --git a/c.txt b/c.txt\n--- a/c.txt\n+++ b/c.txt\n@@ -1,2 +1,3 @@\n a\r\n-b\n\\ No newline at end of file\n+b\r\n+c\r\n";
+        let files = parse_unified_diff(diff);
+        let h = files[0].hunks[0].header.clone();
+        let p = plan(&files, &[
+            ch("Add c", vec![HunkRef { file: "c.txt".into(), header: h.clone(), lines: Some([3, 3]) }]),
+            ch("End b", vec![HunkRef { file: "c.txt".into(), header: h, lines: Some([2, 2]) }]),
+        ])
+        .unwrap();
+        assert_eq!(String::from_utf8(p.partial(&files, 0, 0, base.as_bytes(), head.as_bytes())).unwrap(), "a\r\nb\r\nc\r\n");
+    }
+
+    #[test]
+    fn a_file_that_changes_type_goes_in_whole_with_the_earlier_half() {
+        let diff = format!("{DIFF}diff --git a/t b/t\ndeleted file mode 100644\n--- a/t\n+++ /dev/null\n@@ -1 +0,0 @@\n-hello\ndiff --git a/t b/t\nnew file mode 120000\n--- /dev/null\n+++ b/t\n@@ -0,0 +1 @@\n+target\n\\ No newline at end of file\n");
+        let files = parse_unified_diff(&diff);
+        assert_eq!(files.len(), 3);
+        let p = plan(&files, &[
+            ch("One", vec![HunkRef::whole("x.txt", "@@ -1,5 +1,5 @@")]),
+            ch("Two", vec![HunkRef::whole("x.txt", "@@ -11,5 +11,5 @@"), HunkRef::whole("t", "@@ -0,0 +1 @@")]),
+            ch("Three", vec![HunkRef::whole("t", "@@ -1 +0,0 @@")]),
+        ])
+        .unwrap();
+        assert!(p.problems.contains(&CutProblem::TypeChange { file: "t".into(), chapter: 2 }), "{:?}", p.problems);
+        assert!(p.problems.contains(&CutProblem::Empty { chapter: 3 }));
+        assert_eq!([p.side(1, 0), p.side(2, 0)], [Side::Base, Side::Base]);
+        assert_eq!([p.side(1, 1), p.side(2, 1)], [Side::Head, Side::Head]);
+    }
+
+    #[test]
+    fn a_part_that_takes_no_change_is_named() {
+        let diff = "diff --git a/gone.txt b/gone.txt\ndeleted file mode 100644\n--- a/gone.txt\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-a\n-b\n";
+        let files = parse_unified_diff(diff);
+        let h = "@@ -1,2 +0,0 @@";
+        let e = plan(&files, &[
+            ch("A", vec![HunkRef { file: "gone.txt".into(), header: h.into(), lines: Some([1, 1]) }]),
+            ch("B", vec![HunkRef { file: "gone.txt".into(), header: h.into(), lines: Some([2, 30]) }]),
+        ])
+        .unwrap_err();
+        assert!(e.starts_with("chapter 2 takes lines 2 to 30 of gone.txt, and no change is there"), "{e}");
     }
 }

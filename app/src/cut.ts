@@ -18,3 +18,8 @@ export function cutOffer(chapters: number, unbundled: number, pinned: boolean): 
 export function branchList(made: CutBranch[]): string {
   return [...made].sort((a, b) => a.chapter - b.chapter).map((b) => b.name).join("\n");
 }
+
+/** `s` as one word for a POSIX shell, for a command the reviewer copies. */
+export function shellWord(s: string): string {
+  return /^[A-Za-z0-9/._+:@-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`;
+}

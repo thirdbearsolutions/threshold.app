@@ -5,7 +5,7 @@
 import type { BundlePayload, Pairing, PhoneStatus, UiPlace, Update, Chapter, ChapterState, Decision, DiffFile, DiffSize, HunkRef, LineAnchor, Mark, NotificationTarget, Pin, Place, ReviewSummary, DiffFacts, SessionEvent, Verdict } from "./api";
 import { attachmentsLabel, brokenLabel, isVideo, stepIndex } from "./media";
 import { activeReview, chapterStates, decide, hasSession, loadPlace, savePlace, initialRepo, initialRevision, lineAnchors, listDecisions, listReviews, fileText, loadBundle, loadDiff, markChapter, nativeNotifications, notify, openReview, phonePairing, phoneRevoke, phoneStatus, pickRepoFolder, postNote, reviewRepo, reviewSizes, sessionEvents, setArchived, deleteReview, fileImage, updateReady, restartForUpdate, skillStatus, installSkill, revealSkill, startSample, isSample, openExternal, resolveThread, answerQuestion, saveAttachment, attachmentImage, cutPreview, cutBranches, type Attachment, type CutBranch, type CutPreview, type SkillStatus } from "./api";
-import { branchList, cutOffer } from "./cut";
+import { branchList, cutOffer, shellWord } from "./cut";
 import { listen } from "@tauri-apps/api/event";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { gapsAround, layout, open as openGap, sizeOf, spanOf, STEP, type Gap, type Opened } from "./context";
@@ -2623,10 +2623,24 @@ function renderCutButton(): HTMLElement | "" {
     "div",
     { class: "toc-foot" },
     h("button", { class: "btn ghost small toc-cut", text: "Cut into branches…", title: offer.why, disabled: !offer.enabled, onClick: () => void openCut() }),
+    // A disabled button's tooltip may never show, so say why in words.
+    offer.enabled ? "" : h("div", { class: "toc-cut-why", text: offer.why }),
   );
 }
 
 const cutOpen = () => state.cut != null && state.cut.review === state.activeReview;
+
+/** Keep Tab inside a dialog: from its last control to its first, and back. */
+function trapTab(ev: Event): void {
+  const e = ev as KeyboardEvent;
+  if (e.key !== "Tab") return;
+  const box = e.currentTarget as HTMLElement;
+  const all = [...box.querySelectorAll<HTMLElement>("button:not([disabled]), [href], textarea, input, [tabindex]:not([tabindex='-1'])")];
+  if (!all.length) return;
+  const first = all[0], last = all[all.length - 1];
+  if (e.shiftKey && (document.activeElement === first || !box.contains(document.activeElement))) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && (document.activeElement === last || !box.contains(document.activeElement))) { e.preventDefault(); first.focus(); }
+}
 
 async function openCut(): Promise<void> {
   const review = state.activeReview;
@@ -2741,7 +2755,12 @@ function renderCut(): HTMLElement | "" {
       rows(p),
       problems(p),
       p.existing.length
-        ? h("p", { class: "cut-error", text: `This review has been cut before: ${p.existing.join(", ")} ${p.existing.length === 1 ? "exists" : "exist"}. Delete ${p.existing.length === 1 ? "it" : "them"} to cut again; Threshold never moves a branch that's there.` })
+        ? h(
+            "div",
+            { class: "cut-existing" },
+            h("p", { class: "cut-error", text: `This review has been cut before, so nothing will be made: ${n(p.existing.length, "branch", "branches")} of it ${p.existing.length === 1 ? "is" : "are"} already there. Threshold never moves a branch that exists. To cut again, delete ${p.existing.length === 1 ? "it" : "them"} first:` }),
+            h("code", { class: "cut-command", text: `git -C ${shellWord(p.repo)} branch -D ${p.existing.map(shellWord).join(" ")}` }),
+          )
         : "",
     ];
     foot = [
@@ -2759,7 +2778,7 @@ function renderCut(): HTMLElement | "" {
     { class: "modal-backdrop", onClick: (e) => { if (e.target === e.currentTarget) closeCut(); } },
     h(
       "div",
-      { class: "modal cut-dialog", role: "dialog", "aria-modal": "true", "aria-label": "Cut into branches" },
+      { class: "modal cut-dialog", role: "dialog", "aria-modal": "true", "aria-label": "Cut into branches", onKeydown: trapTab },
       h("div", { class: "modal-head" }, h("div", { class: "modal-anchor" }, h("div", { class: "cut-heading", text: "Cut into branches" }), h("div", { class: "modal-line", text: currentReviewTitle() }))),
       h("div", { class: "modal-thread cut-main" }, ...body),
       h("div", { class: "modal-foot cut-foot" }, ...foot),

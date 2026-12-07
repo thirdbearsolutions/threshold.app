@@ -53,6 +53,7 @@ pub(crate) struct CutBranch {
 }
 
 struct Cut {
+    prefix: String,
     repo: String,
     pin: Pin,
     files: Vec<DiffFile>,
@@ -94,7 +95,14 @@ fn prepare(log: &Path, revision: Option<&str>) -> Result<Cut, String> {
             _ => None,
         })
         .unwrap_or_default();
-    Ok(Cut { repo, pin, files, plan, names, title })
+    // git needs a name to put on the commits; better to say so before
+    // the reviewer clicks than after.
+    for who in ["GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"] {
+        if git_in(&repo, None, &["var", who], None).is_err() {
+            return Err("git doesn't know your name and email in this repo, so it can't make the commits. Set them with git config --global user.name \"Your Name\" and git config --global user.email you@example.com, then try again.".into());
+        }
+    }
+    Ok(Cut { prefix: pre, repo, pin, files, plan, names, title })
 }
 
 fn git_in(repo: &str, index: Option<&Path>, args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>, String> {
@@ -145,9 +153,55 @@ fn entries(repo: &str, commit: &str, paths: &[String]) -> Result<HashMap<String,
     Ok(out)
 }
 
+/// A path as git wrote it in the diff, unquoted: git puts a path with
+/// unusual bytes (an accented letter, a tab) in double quotes with C
+/// escapes, octal for each byte past ASCII.
+pub(crate) fn unquote(p: &str) -> String {
+    let Some(inner) = p.strip_prefix('"').and_then(|s| s.strip_suffix('"')) else { return p.to_string() };
+    let inner = inner.strip_prefix("a/").or_else(|| inner.strip_prefix("b/")).unwrap_or(inner);
+    let b = inner.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] != b'\\' || i + 1 >= b.len() {
+            out.push(b[i]);
+            i += 1;
+            continue;
+        }
+        let c = b[i + 1];
+        i += 2;
+        out.push(match c {
+            b'n' => b'\n',
+            b't' => b'\t',
+            b'r' => b'\r',
+            b'a' => 7,
+            b'b' => 8,
+            b'f' => 12,
+            b'v' => 11,
+            b'0'..=b'7' => {
+                let mut v = (c - b'0') as u32;
+                for _ in 0..2 {
+                    if i < b.len() && (b'0'..=b'7').contains(&b[i]) {
+                        v = v * 8 + (b[i] - b'0') as u32;
+                        i += 1;
+                    }
+                }
+                v as u8
+            }
+            other => other,
+        });
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 /// The paths a file has on each side: where it is in the base, and in the
 /// head. `None` where it doesn't exist.
 fn sides(f: &DiffFile) -> (Option<String>, Option<String>) {
+    let (a, b) = quoted_sides(f);
+    (a.map(|p| unquote(&p)), b.map(|p| unquote(&p)))
+}
+
+fn quoted_sides(f: &DiffFile) -> (Option<String>, Option<String>) {
     use threshold_core::FileStatus::*;
     match f.status {
         Added => (None, f.new_path.clone()),
@@ -164,9 +218,13 @@ const ZERO: &str = "0000000000000000000000000000000000000000";
 fn cut(log: &Path, revision: Option<&str>) -> Result<Vec<CutBranch>, String> {
     let c = prepare(log, revision)?;
     let repo = c.repo.as_str();
-    let existing = existing(repo, &c.names)?;
+    let existing = existing(repo, &c.prefix, &c.names)?;
     if !existing.is_empty() {
-        return Err(format!("{} already exist{}; delete {} to cut this review again", existing.join(", "), if existing.len() == 1 { "s" } else { "" }, if existing.len() == 1 { "it" } else { "them" }));
+        return Err(format!(
+            "This review has been cut before. Delete what's there to cut it again: git -C {} branch -D {}",
+            shell_word(repo),
+            existing.iter().map(|e| shell_word(e)).collect::<Vec<_>>().join(" ")
+        ));
     }
 
     let mut paths: Vec<String> = Vec::new();
@@ -187,6 +245,9 @@ fn cut(log: &Path, revision: Option<&str>) -> Result<Vec<CutBranch>, String> {
     let mut last: Vec<Option<CutSide>> = vec![None; c.files.len()];
     let n = c.plan.steps.len();
     for (step, s) in c.plan.steps.iter().enumerate() {
+        // Every path is cleared before any is set, so a file that changes
+        // type, two entries for one path, never clears what the other set.
+        let mut clear = String::new();
         let mut info = String::new();
         for (i, f) in c.files.iter().enumerate() {
             let side = c.plan.side(i, step);
@@ -196,7 +257,7 @@ fn cut(log: &Path, revision: Option<&str>) -> Result<Vec<CutBranch>, String> {
             let (a, b) = sides(f);
             // Clear both of the file's paths, then set the one it has now.
             for p in a.iter().chain(b.iter()) {
-                info.push_str(&format!("0 {ZERO}\t{p}\0"));
+                clear.push_str(&format!("0 {ZERO}\t{p}\0"));
             }
             let at = |entries: &HashMap<String, (String, String)>, p: &Option<String>| p.as_ref().and_then(|p| entries.get(p).map(|e| (p.clone(), e.clone())));
             let set = match side {
@@ -210,7 +271,7 @@ fn cut(log: &Path, revision: Option<&str>) -> Result<Vec<CutBranch>, String> {
                     let bytes = c.plan.partial(&c.files, i, step, &base_bytes, &head_bytes);
                     let oid = oid_of(git_in(repo, None, &["hash-object", "-w", "--no-filters", "--stdin"], Some(&bytes))?)?;
                     let mode = new.or(old).map(|(_, (m, _))| m).unwrap_or_else(|| "100644".into());
-                    Some((threshold_core::partial_path(f), (mode, oid)))
+                    Some((unquote(&threshold_core::partial_path(f)), (mode, oid)))
                 }
             };
             if let Some((p, (mode, oid))) = set {
@@ -218,8 +279,9 @@ fn cut(log: &Path, revision: Option<&str>) -> Result<Vec<CutBranch>, String> {
             }
             last[i] = Some(side);
         }
-        if !info.is_empty() {
-            git_in(repo, Some(&index.0), &["update-index", "-z", "--index-info"], Some(info.as_bytes()))?;
+        if !clear.is_empty() {
+            clear.push_str(&info);
+            git_in(repo, Some(&index.0), &["update-index", "-z", "--index-info"], Some(clear.as_bytes()))?;
         }
         let tree = oid_of(git_in(repo, Some(&index.0), &["write-tree"], None)?)?;
         let message = message(&c, step, n);
@@ -243,9 +305,19 @@ fn cut(log: &Path, revision: Option<&str>) -> Result<Vec<CutBranch>, String> {
     Ok(made)
 }
 
-fn existing(repo: &str, names: &[String]) -> Result<Vec<String>, String> {
-    let mut found = Vec::new();
-    for name in names {
+/// Branches already under this review's prefix, or at the prefix itself
+/// (which would stop any branch going under it): an earlier cut, perhaps
+/// of chapters since renamed, or a branch of the same names.
+fn existing(repo: &str, prefix: &str, names: &[String]) -> Result<Vec<String>, String> {
+    let mut found: Vec<String> = git_in(repo, None, &["for-each-ref", "--format=%(refname:strip=2)", &format!("refs/heads/{prefix}/")], None)?
+        .split(|b| *b == b'\n')
+        .filter(|l| !l.is_empty())
+        .map(|l| String::from_utf8_lossy(l).into_owned())
+        .collect();
+    for name in names.iter().chain(std::iter::once(&prefix.to_string())) {
+        if found.contains(name) {
+            continue;
+        }
         let ok = git_command()
             .arg("-C")
             .arg(repo)
@@ -263,22 +335,24 @@ fn existing(repo: &str, names: &[String]) -> Result<Vec<String>, String> {
 /// can't be cut cleanly about it.
 fn message(c: &Cut, step: usize, n: usize) -> String {
     let s = &c.plan.steps[step];
-    let mut m = format!("{}\n", s.title.trim());
+    // One line of title for the subject, whatever the title holds.
+    let subject = s.title.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut m = format!("{}\n", if subject.is_empty() { format!("Chapter {}", step + 1) } else { subject });
     if !s.summary.trim().is_empty() {
         m.push_str(&format!("\n{}\n", s.summary.trim()));
     }
-    let notes: Vec<String> = c.plan.problems.iter().filter(|p| p.chapters().contains(&(step + 1))).map(|p| format!("- {}", p.describe())).collect();
+    let notes: Vec<String> = c.plan.problems.iter().filter(|p| p.chapters().contains(&(step + 1))).map(|p| format!("- {}", unquote_in(&p.describe()))).collect();
     if !notes.is_empty() {
         m.push_str(&format!("\nNot cut cleanly:\n{}\n", notes.join("\n")));
     }
     let review = if c.title.trim().is_empty() { String::new() } else { format!(" of the review \"{}\"", c.title.trim()) };
-    m.push_str(&format!("\nChapter {} of {n}{review}, cut by Threshold.\n", step + 1));
+    m.push_str(&format!("\nChapter {} of {n}{review}, cut by Threshold. The stack starts from {}.\n", step + 1, &c.pin.base[..12]));
     m
 }
 
 fn preview(log: &Path, revision: Option<&str>) -> Result<CutPreview, String> {
     let c = prepare(log, revision)?;
-    let existing = existing(&c.repo, &c.names)?;
+    let existing = existing(&c.repo, &c.prefix, &c.names)?;
     Ok(CutPreview {
         base: c.pin.base.clone(),
         branches: c
@@ -286,12 +360,35 @@ fn preview(log: &Path, revision: Option<&str>) -> Result<CutPreview, String> {
             .steps
             .iter()
             .enumerate()
-            .map(|(i, s)| PlannedBranch { chapter: i + 1, title: s.title.clone(), name: c.names[i].clone(), added: s.added, removed: s.removed, files: s.files.clone() })
+            .map(|(i, s)| PlannedBranch { chapter: i + 1, title: s.title.clone(), name: c.names[i].clone(), added: s.added, removed: s.removed, files: s.files.iter().map(|f| unquote(f)).collect() })
             .collect(),
-        problems: c.plan.problems.iter().map(|p| p.describe()).collect(),
+        problems: c.plan.problems.iter().map(|p| unquote_in(&p.describe())).collect(),
         existing,
         repo: c.repo,
     })
+}
+
+/// A problem's sentence with any quoted path in it unquoted.
+fn unquote_in(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find('"') {
+        let Some(len) = rest[start + 1..].find('"') else { break };
+        out.push_str(&rest[..start]);
+        out.push_str(&unquote(&rest[start..start + len + 2]));
+        rest = &rest[start + len + 2..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// `s` as one word for a POSIX shell.
+fn shell_word(s: &str) -> String {
+    if !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"/._-+:@".contains(&b)) {
+        s.to_string()
+    } else {
+        format!("'{}'", s.replace('\'', "'\\''"))
+    }
 }
 
 /// A temporary index file, removed when dropped.
@@ -428,7 +525,7 @@ mod tests {
 
         // Again: nothing is made over what is there.
         let again = cut(&log, rev).unwrap_err();
-        assert!(again.contains("already exist"), "{again}");
+        assert!(again.contains("cut before") && again.contains("branch -D threshold/2026-12-07-093000-stack/01-the-second-line"), "{again}");
         assert_eq!(preview(&log, rev).unwrap().existing.len(), 2);
     }
 
@@ -478,5 +575,65 @@ mod tests {
     fn the_prefix_is_a_plain_ref_component() {
         assert_eq!(prefix(Path::new("/x/2026-12-07-093000-shop.jsonl")), "threshold/2026-12-07-093000-shop");
         assert_eq!(prefix(Path::new("/x/a b..c~.jsonl")), "threshold/a-b.c");
+    }
+
+    #[test]
+    fn a_quoted_path_a_type_change_and_a_recut_under_new_titles() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        run(d, &["init", "-q", "-b", "main"]);
+        run(d, &["config", "user.email", "t@example.com"]);
+        run(d, &["config", "user.name", "Test"]);
+        run(d, &["config", "core.quotepath", "true"]);
+        std::fs::write(d.join("é.txt"), "a\n").unwrap();
+        std::fs::write(d.join("t"), "hello\n").unwrap();
+        run(d, &["add", "-A"]);
+        run(d, &["commit", "-q", "-m", "first"]);
+        run(d, &["checkout", "-q", "-b", "work"]);
+        std::fs::write(d.join("é.txt"), "a\nb\n").unwrap();
+        std::fs::remove_file(d.join("t")).unwrap();
+        std::os::unix::fs::symlink("é.txt", d.join("t")).unwrap();
+        run(d, &["add", "-A"]);
+        run(d, &["commit", "-q", "-m", "change"]);
+        let inbox = tempfile::tempdir().unwrap();
+        let titles = std::cell::Cell::new(("Accent", "Link"));
+        let make = |files: &[DiffFile]| {
+            let all = threshold_core::hunk_refs(files);
+            let (one, two) = titles.get();
+            // The link's addition in chapter 1, its deletion in chapter 2.
+            let t: Vec<HunkRef> = all.iter().filter(|r| r.file == "t").cloned().collect();
+            let e: Vec<HunkRef> = all.iter().filter(|r| r.file != "t").cloned().collect();
+            let (add, del): (Vec<HunkRef>, Vec<HunkRef>) = t.into_iter().partition(|r| r.header.starts_with("@@ -0,0"));
+            vec![
+                Chapter { title: one.into(), summary: String::new(), hunks: [e, add].concat() },
+                Chapter { title: two.into(), summary: String::new(), hunks: del },
+            ]
+        };
+        let log = review(inbox.path(), d, make);
+        let p = preview(&log, Some("main...HEAD")).unwrap();
+        assert!(p.branches[0].files.contains(&"é.txt".to_string()), "{:?}", p.branches[0].files);
+        assert!(p.problems.iter().any(|x| x.contains("t changes type")), "{:?}", p.problems);
+        let made = cut(&log, Some("main...HEAD")).unwrap();
+        assert_eq!(run(d, &["show", &format!("{}:é.txt", made[0].name)]), "a\nb\n");
+        assert_eq!(run(d, &["ls-tree", &made[0].name, "--", "t"]).split_whitespace().next(), Some("120000"));
+
+        // The chapters are renamed and the review cut again: the earlier
+        // stack is in the way, and said to be.
+        titles.set(("Accents first", "Links later"));
+        let rev = Some("main...HEAD".to_string());
+        let files = rendered_at(&log, rev.as_deref()).unwrap().3;
+        threshold_core::append_event(&log, Author::Agent, rev.clone(), Body::Bundle { chapters: make(&files) }).unwrap();
+        let p = preview(&log, rev.as_deref()).unwrap();
+        assert_eq!(p.existing.len(), 2, "{:?}", p.existing);
+        assert!(cut(&log, rev.as_deref()).unwrap_err().contains("cut before"));
+    }
+
+    #[test]
+    fn a_quoted_path_reads_as_its_name() {
+        assert_eq!(unquote("\"b/\\303\\251.txt\""), "é.txt");
+        assert_eq!(unquote("plain.txt"), "plain.txt");
+        assert_eq!(unquote("\"a\\tb\""), "a\tb");
+        assert_eq!(shell_word("threshold/x/01-a"), "threshold/x/01-a");
+        assert_eq!(shell_word("/my repo"), "'/my repo'");
     }
 }
