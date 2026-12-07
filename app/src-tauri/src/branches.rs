@@ -97,7 +97,7 @@ fn prepare(log: &Path, revision: Option<&str>) -> Result<Cut, String> {
     }
     for f in &files {
         let (a, b) = sides(f);
-        if let Some(p) = a.iter().chain(b.iter()).find(|p| p.contains('\u{FFFD}')) {
+        if let Some(p) = a.iter().chain(b.iter()).find(|p| p.starts_with('"') && threshold_core::unquote_path(p) == **p) {
             return Err(format!("{p} has a name that isn't UTF-8 text, which the cut can't write back; rename it, or cut by hand."));
         }
     }

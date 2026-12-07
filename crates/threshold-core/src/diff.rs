@@ -100,7 +100,9 @@ pub fn line_at<'a>(files: &'a [DiffFile], path: &str, line: u32) -> Option<&'a s
 
 /// A path as git writes it in a diff, unquoted: git puts a path with
 /// unusual bytes (an accented letter, a tab) in double quotes with C
-/// escapes, octal for each byte past ASCII.
+/// escapes, octal for each byte past ASCII. A name whose bytes aren't
+/// UTF-8 is returned as git wrote it, quoted: replacing the bad bytes
+/// would give two such files one name.
 pub fn unquote_path(p: &str) -> String {
     let Some(inner) = p.strip_prefix('"').and_then(|s| s.strip_suffix('"')) else { return p.to_string() };
     let b = inner.as_bytes();
@@ -135,7 +137,7 @@ pub fn unquote_path(p: &str) -> String {
             other => other,
         });
     }
-    String::from_utf8_lossy(&out).into_owned()
+    String::from_utf8(out).unwrap_or_else(|_| p.to_string())
 }
 
 fn strip_prefix<'a>(path: &'a str, prefix: &str) -> &'a str {
@@ -144,15 +146,20 @@ fn strip_prefix<'a>(path: &'a str, prefix: &str) -> &'a str {
 
 /// The path on a `---` or `+++` line, without git's `a/` or `b/`: only
 /// the one that side carries, so a file in a folder named `b` keeps it.
-/// A quoted path keeps its quotes, with the prefix taken from inside.
+/// A quoted path is read as the name itself, or, when its bytes aren't
+/// UTF-8, stays quoted with the prefix taken from inside the quotes.
 fn parse_path_line(line: &str, marker: &str) -> Option<String> {
     let rest = line.strip_prefix(marker)?.trim();
     if rest == "/dev/null" {
         return None;
     }
     let side = if marker.starts_with('-') { "a/" } else { "b/" };
-    if rest.starts_with('"') {
-        return Some(strip_prefix(&unquote_path(rest), side).to_string());
+    if let Some(inner) = rest.strip_prefix('"').and_then(|r| r.strip_suffix('"')) {
+        let plain = unquote_path(rest);
+        if plain == rest {
+            return Some(format!("\"{}\"", strip_prefix(inner, side)));
+        }
+        return Some(strip_prefix(&plain, side).to_string());
     }
     Some(strip_prefix(rest, side).to_string())
 }
@@ -174,7 +181,7 @@ fn same_path(line: &str) -> Option<String> {
         return Some(p.to_string());
     }
     // A path git quotes (an accented letter, a tab): `"a/P" "b/P"`, named
-    // as its `+++` line would name it: quoted, without the `b/`.
+    // as its `+++` line would name it.
     let n = rest.len().checked_sub(9)?;
     if n % 2 != 0 {
         return None;
@@ -458,5 +465,13 @@ index 1..2 100644
         assert_eq!((files[1].old_path.as_deref(), files[1].new_path.as_deref()), (Some("ä.txt"), Some("b/ö.txt")));
         assert_eq!(files[2].new_path.as_deref(), Some("tab\there"));
         assert_eq!(unquote_path("plain.txt"), "plain.txt");
+    }
+
+    #[test]
+    fn two_names_that_arent_utf8_stay_apart() {
+        let diff = "diff --git \"a/caf\\351.txt\" \"b/caf\\351.txt\"\n--- \"a/caf\\351.txt\"\n+++ \"b/caf\\351.txt\"\n@@ -1 +1 @@\n-a\n+b\ndiff --git \"a/caf\\350.txt\" \"b/caf\\350.txt\"\n--- \"a/caf\\350.txt\"\n+++ \"b/caf\\350.txt\"\n@@ -1 +1 @@\n-a\n+b\n";
+        let files = parse_unified_diff(diff);
+        assert_eq!(files[0].new_path.as_deref(), Some("\"caf\\351.txt\""));
+        assert_eq!(files[1].new_path.as_deref(), Some("\"caf\\350.txt\""));
     }
 }

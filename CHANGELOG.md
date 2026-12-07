@@ -11,7 +11,7 @@ What changed in Threshold, newest first, for anyone deciding whether to update.
 
 ### Fixed
 
-- File names now show as they are. A name with an accent, like `café.txt`, appeared as `"b/caf\303\251.txt"`, and a deleted file in a folder named `b` lost the folder. Agents can now name such files plainly in chapters and notes; one that used the quoted form must use the plain name.
+- File names now show as they are. A name with an accent, like `café.txt`, appeared as `"caf\303\251.txt"`, and a deleted or renamed file in a folder named `b` lost the folder. Chapters and notes can now name such files plainly; ones already using the quoted form still match.
 
 ## 2026-12-05
 
