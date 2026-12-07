@@ -6,12 +6,12 @@ What changed in Threshold, newest first, for anyone deciding whether to update.
 
 ### Added
 
-- You can now turn a review's chapters into a stack of branches, one per chapter, each on the one before, so a big change can land as smaller pull requests in the order you read it. Cut into branches…, under the chapters, first lists anything it can't split cleanly, like a lockfile spread across chapters.
-- You can now see whether your agent has read each of your comments: 👀 picked up, ⋯ working on it, or ✓ done, beside the comment in its thread on the Mac. If a comment goes a minute unseen by an agent that normally confirms, Threshold asks whether it is still watching. Reinstall the agent's instructions to get this.
+- You can now turn a review's chapters into a stack of local branches, one per chapter, each on the one before, starting from the review's base. Use Cut into branches… under the chapters. It first lists what it can't split cleanly, such as a lockfile changed in several chapters, and never touches your checkout.
+- Beside each of your comments, the Mac app now shows how far your agent has got: 👀 picked up, ⋯ working on it, or ✓ done. If a comment goes a minute without being picked up, Threshold warns that the agent may have stopped listening. Reinstall the agent's instructions (user guide, chapter 3) to get this.
 
 ### Fixed
 
-- File names now show as they are. A name with an accent, like `café.txt`, appeared as `"caf\303\251.txt"`, and a deleted or renamed file in a folder named `b` lost the folder. Chapters and notes can now name such files plainly; ones already using the quoted form still match.
+- Files with accented or non-Latin letters in their names, like `café.txt`, now show their real name instead of `"caf\303\251.txt"`, and your agent can name them plainly in chapters and notes. Reviews that used the old spelling keep working. A deleted or renamed file inside a folder called `b` also keeps its folder now.
 
 ## 2026-12-05
 
