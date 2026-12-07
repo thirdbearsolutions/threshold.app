@@ -471,6 +471,26 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .toc-mark.concern { color: var(--danger); }
 .toc-row.unbundled .toc-label { color: var(--danger); }
 .toc-concerns { font-size: var(--fs-xs); color: var(--danger); padding: 9px 12px; border-top: 1px solid var(--line-soft); flex: 0 0 auto; }
+/* Cutting the chapters into branches: an action on the narrative as a
+   whole, so it sits under the list of chapters, quiet until wanted. */
+.toc-foot { padding: 8px 12px; border-top: 1px solid var(--line-soft); flex: 0 0 auto; }
+.toc-cut { width: 100%; }
+.cut-heading { font-size: var(--fs-md); font-weight: 600; }
+.cut-main { display: flex; flex-direction: column; gap: 12px; }
+.cut-intro { font-size: var(--fs-md); line-height: 1.55; color: var(--muted); margin: 0; }
+.cut-error { font-size: var(--fs-md); line-height: 1.55; color: var(--danger); margin: 0; }
+.cut-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line-soft); border-radius: var(--r-md); }
+.cut-row { display: flex; gap: 9px; align-items: baseline; padding: 9px 12px; }
+.cut-row + .cut-row { border-top: 1px solid var(--line-soft); }
+.cut-body { flex: 1; min-width: 0; }
+.cut-title { display: block; font-size: var(--fs-md); line-height: 1.4; }
+.cut-name { display: block; font-family: var(--mono); font-size: var(--fs-sm); color: var(--accent); margin-top: 2px; overflow-wrap: anywhere; }
+.cut-row.exists .cut-name { color: var(--danger); }
+.cut-commit { font-family: var(--mono); }
+.cut-exists { color: var(--danger); }
+.cut-label { font-size: var(--fs-sm); font-weight: 600; margin-bottom: 4px; }
+.cut-problems ul { margin: 0; padding-left: 18px; font-size: var(--fs-sm); line-height: 1.55; color: var(--muted); }
+.cut-foot { display: flex; justify-content: flex-end; gap: 8px; }
 
 /* --- Per-chapter sign-off -------------------------------------------- */
 

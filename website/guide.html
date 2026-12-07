@@ -141,6 +141,9 @@ cp skills/threshold-review/SKILL.md skills/threshold-review/threshold-log ~/.cla
     <pre><code>git diff main...HEAD | shasum -a 256   # must equal the verdict's digest</code></pre>
     <p>A verdict is the end of a review, unless the agent revises or re-sends it after that. Then the review goes back to waiting on you.</p>
     <p>Every verdict is also written to a permanent decision log alongside the reviews: a plain, append-only record of what was decided, about which revision, with its digest.</p>
+    <h3 id="cut">Cutting the chapters into branches</h3>
+    <p>A big change read in chapters often wants to land as a stack of smaller pull requests in the same order. <b>Cut into branches…</b>, under the list of chapters, makes one branch per chapter in the review's repo. Chapter 1's branch is the pinned base plus chapter 1's changes; each later branch sits on the one before and adds its own chapter; the last holds exactly the change you reviewed. They're named <code>threshold/&lt;review&gt;/01-&lt;chapter title&gt;</code> and so on, and each commit message carries its chapter's title and summary.</p>
+    <p>It asks first, listing the branches and anything that can't be cut cleanly: a change two chapters both claim (it goes in with the first), a lockfile or migration whose changes are spread across chapters, a rename with no lines for a chapter to name (it goes in with chapter 1), and a chapter with nothing of its own. Your checkout, staged files and working tree aren't touched, and a branch that already exists is never moved. Only a pinned review whose chapters account for every change can be cut. Whether each branch builds and passes its tests is a job for the agent; ask it to check them.</p>
 
     <h2 id="others"><span class="n">08</span>Other people's changes</h2>
     <p>An agent can also write a review of a colleague's PR. Ask it:</p>

@@ -2,6 +2,12 @@
 
 What changed in Threshold, newest first, for anyone deciding whether to update.
 
+## 2026-12-07
+
+### Added
+
+- You can now turn a review's chapters into a stack of branches, one per chapter, each on the one before, so a big change can land as smaller pull requests in the order you read it. Cut into branches…, under the chapters, first lists anything it can't split cleanly, like a lockfile spread across chapters.
+
 ## 2026-12-05
 
 ### Added
