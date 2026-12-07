@@ -77,7 +77,7 @@ fn prepare(log: &Path, revision: Option<&str>) -> Result<Cut, String> {
         "only a review pinned to two commits can be cut: this one compares against the working tree, which has no commit to build on",
     )?;
     let chapters = threshold_core::current_bundle(log, revision).ok_or("this review has no chapters to cut")?;
-    let plan = threshold_core::cut_plan(&files, &chapters)?;
+    let plan = threshold_core::cut_plan(&files, &chapters).map_err(|e| unquote_in(&e))?;
     let pre = prefix(log);
     let n = plan.steps.len();
     let names: Vec<String> = plan.steps.iter().enumerate().map(|(i, s)| threshold_core::branch_name(&pre, i + 1, n, &s.title)).collect();
@@ -587,12 +587,20 @@ mod tests {
         run(d, &["config", "core.quotepath", "true"]);
         std::fs::write(d.join("é.txt"), "a\n").unwrap();
         std::fs::write(d.join("t"), "hello\n").unwrap();
+        std::fs::write(d.join("bïn.bin"), [0u8, 1]).unwrap();
+        std::fs::write(d.join("rün.sh"), "r\n").unwrap();
         run(d, &["add", "-A"]);
         run(d, &["commit", "-q", "-m", "first"]);
         run(d, &["checkout", "-q", "-b", "work"]);
         std::fs::write(d.join("é.txt"), "a\nb\n").unwrap();
         std::fs::remove_file(d.join("t")).unwrap();
         std::os::unix::fs::symlink("é.txt", d.join("t")).unwrap();
+        // A binary and a mode-only change: no ---/+++ lines to name them.
+        std::fs::write(d.join("bïn.bin"), [0u8, 2]).unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(d.join("rün.sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
         run(d, &["add", "-A"]);
         run(d, &["commit", "-q", "-m", "change"]);
         let inbox = tempfile::tempdir().unwrap();
@@ -616,6 +624,8 @@ mod tests {
         let made = cut(&log, Some("main...HEAD")).unwrap();
         assert_eq!(run(d, &["show", &format!("{}:é.txt", made[0].name)]), "a\nb\n");
         assert_eq!(run(d, &["ls-tree", &made[0].name, "--", "t"]).split_whitespace().next(), Some("120000"));
+        assert!(p.problems.iter().any(|x| x == "rün.sh is a mode change with no lines for a chapter to name; it goes in with chapter 1."), "{:?}", p.problems);
+        assert_eq!(run(d, &["rev-parse", &format!("{}:bïn.bin", made[0].name)]), run(d, &["rev-parse", "work:bïn.bin"]));
 
         // The chapters are renamed and the review cut again: the earlier
         // stack is in the way, and said to be.

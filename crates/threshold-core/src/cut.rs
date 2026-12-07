@@ -193,8 +193,8 @@ pub fn plan(files: &[DiffFile], chapters: &[Chapter]) -> Result<CutPlan, String>
         let there = files.iter().any(|f| path_of(f) == r.file && f.hunks.iter().any(|h| h.header == r.header));
         return Err(match (there, r.lines) {
             (true, Some([a, b])) => {
-                let chapter = chapters.iter().position(|c| c.hunks.contains(r)).map(|i| i + 1).unwrap_or(0);
-                format!("chapter {chapter} takes lines {a} to {b} of {}, and no change is there. A run of removed lines sits at one line, so it can't be split between chapters", r.file)
+                let i = chapters.iter().position(|c| c.hunks.contains(r)).unwrap_or(0);
+                format!("Chapter {} (\"{}\") takes lines {a} to {b} of {}, and no change is there. A run of removed lines sits at one line, so it can't be split between chapters.", i + 1, chapters[i].title, r.file)
             }
             _ => "the chapters name hunks this diff doesn't have; the narrative is about another version of the change".into(),
         });
@@ -212,7 +212,12 @@ pub fn plan(files: &[DiffFile], chapters: &[Chapter]) -> Result<CutPlan, String>
         let mut file_units = Vec::new();
         hunkless.push(f.hunks.is_empty());
         if f.hunks.is_empty() {
-            let why = if f.status == crate::diff::FileStatus::Renamed { "rename" } else { "mode change" };
+            let why = match f.status {
+                crate::diff::FileStatus::Renamed => "rename",
+                crate::diff::FileStatus::Added => "new empty file",
+                crate::diff::FileStatus::Deleted => "deleted empty file",
+                crate::diff::FileStatus::Modified => "mode change",
+            };
             problems.push(CutProblem::Carried { file: path.clone(), why: why.into() });
         }
         for hunk in &f.hunks {
@@ -718,6 +723,6 @@ mod tests {
             ch("B", vec![HunkRef { file: "gone.txt".into(), header: h.into(), lines: Some([2, 30]) }]),
         ])
         .unwrap_err();
-        assert!(e.starts_with("chapter 2 takes lines 2 to 30 of gone.txt, and no change is there"), "{e}");
+        assert!(e.starts_with("Chapter 2 (\"B\") takes lines 2 to 30 of gone.txt, and no change is there"), "{e}");
     }
 }

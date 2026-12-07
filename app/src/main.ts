@@ -2630,11 +2630,9 @@ function renderCutButton(): HTMLElement | "" {
 
 const cutOpen = () => state.cut != null && state.cut.review === state.activeReview;
 
-/** Keep Tab inside a dialog: from its last control to its first, and back. */
-function trapTab(ev: Event): void {
-  const e = ev as KeyboardEvent;
-  if (e.key !== "Tab") return;
-  const box = e.currentTarget as HTMLElement;
+/** Keep Tab inside a dialog: from its last control to its first, and
+ *  back, and into it from anywhere, such as after a click on its text. */
+function trapTab(e: KeyboardEvent, box: HTMLElement): void {
   const all = [...box.querySelectorAll<HTMLElement>("button:not([disabled]), [href], textarea, input, [tabindex]:not([tabindex='-1'])")];
   if (!all.length) return;
   const first = all[0], last = all[all.length - 1];
@@ -2655,7 +2653,7 @@ async function openCut(): Promise<void> {
     state.cut = { review, phase: "error", error: String(e) };
   }
   render();
-  document.querySelector<HTMLElement>(".cut-dialog .cut-primary, .cut-dialog .cut-close")?.focus();
+  (document.querySelector<HTMLElement>(".cut-dialog .cut-primary:not([disabled])") ?? document.querySelector<HTMLElement>(".cut-dialog .cut-close"))?.focus();
 }
 
 function closeCut(): void {
@@ -2778,7 +2776,7 @@ function renderCut(): HTMLElement | "" {
     { class: "modal-backdrop", onClick: (e) => { if (e.target === e.currentTarget) closeCut(); } },
     h(
       "div",
-      { class: "modal cut-dialog", role: "dialog", "aria-modal": "true", "aria-label": "Cut into branches", onKeydown: trapTab },
+      { class: "modal cut-dialog", role: "dialog", "aria-modal": "true", "aria-label": "Cut into branches" },
       h("div", { class: "modal-head" }, h("div", { class: "modal-anchor" }, h("div", { class: "cut-heading", text: "Cut into branches" }), h("div", { class: "modal-line", text: currentReviewTitle() }))),
       h("div", { class: "modal-thread cut-main" }, ...body),
       h("div", { class: "modal-foot cut-foot" }, ...foot),
@@ -4363,6 +4361,11 @@ window.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && cutOpen()) {
     e.preventDefault();
     closeCut();
+    return;
+  }
+  const cutBox = cutOpen() ? document.querySelector<HTMLElement>(".cut-dialog") : null;
+  if (e.key === "Tab" && cutBox) {
+    trapTab(e, cutBox);
     return;
   }
   if (e.key === "Escape" && state.openThread != null) {

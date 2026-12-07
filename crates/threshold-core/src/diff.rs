@@ -124,7 +124,17 @@ fn same_path(line: &str) -> Option<String> {
         return None;
     }
     let p = rest.get(2..2 + n / 2)?;
-    (rest == format!("a/{p} b/{p}")).then(|| p.to_string())
+    if rest == format!("a/{p} b/{p}") {
+        return Some(p.to_string());
+    }
+    // A path git quotes (an accented letter, a tab): `"a/P" "b/P"`, named
+    // as its `+++` line would name it, quotes and all.
+    let n = rest.len().checked_sub(9)?;
+    if n % 2 != 0 {
+        return None;
+    }
+    let p = rest.get(3..3 + n / 2)?;
+    (rest == format!("\"a/{p}\" \"b/{p}\"")).then(|| format!("\"b/{p}\""))
 }
 
 /// Parse the full output of `git diff` (or `git diff --cached`) into one
@@ -370,5 +380,13 @@ index 1..2 100644
         let kinds: Vec<_> = f[0].hunks[0].lines.iter().map(|l| (l.kind, l.content.as_str())).collect();
         assert_eq!(kinds, vec![(LineKind::Context, "keep"), (LineKind::Removed, "old"), (LineKind::Added, "new")]);
         assert_eq!(crate::bundle::change_positions(&f[0].hunks[0]), vec![2, 2]);
+    }
+
+    #[test]
+    fn a_quoted_path_with_no_file_lines_is_still_named() {
+        let diff = "diff --git \"a/r\\303\\274n.sh\" \"b/r\\303\\274n.sh\"\nold mode 100644\nnew mode 100755\n";
+        let files = parse_unified_diff(diff);
+        assert_eq!(files[0].new_path.as_deref(), Some("\"b/r\\303\\274n.sh\""));
+        assert_eq!(files[0].old_path, files[0].new_path);
     }
 }

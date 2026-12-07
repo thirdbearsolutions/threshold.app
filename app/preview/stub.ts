@@ -142,7 +142,7 @@ const handlers: Record<string, (a: any) => unknown> = {
       base: "3f9e1c2b7a5d4e6f8a9b0c1d2e3f4a5b6c7d8e9f",
       branches,
       problems: cutParam === "problems"
-        ? ["stacks/settings.py @@ -12,6 +12,9 @@ is in chapters 1 and 2; it goes in with chapter 1.", "requirements.lock is a lockfile split across chapters 1 and 3, so the branches before chapter 3 hold only part of it."]
+        ? ["The change at stacks/settings.py line 2 is in chapters 1 and 2; it goes in with chapter 1.", "requirements.lock is a lockfile split across chapters 1 and 3, so the branches before chapter 3 hold only part of it."]
         : [],
       existing: cutParam === "existing" ? [branches[0].name] : [],
     };
