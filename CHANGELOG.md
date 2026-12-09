@@ -2,6 +2,12 @@
 
 What changed in Threshold, newest first, for anyone deciding whether to update.
 
+## 2026-12-09
+
+### Fixed
+
+- The "1 new" badge on a conversation in the side panel no longer folds onto two lines when a long file name crowds its row. It stays one rounded pill for any count, and the file name shortens instead.
+
 ## 2026-12-07
 
 ### Added
