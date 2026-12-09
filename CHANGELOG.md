@@ -6,7 +6,7 @@ What changed in Threshold, newest first, for anyone deciding whether to update.
 
 ### Fixed
 
-- The "1 new" badge on a conversation in the side panel no longer folds onto two lines when a long file name crowds its row. It stays one rounded pill for any count, and the file name shortens instead.
+- In the Conversation panel, the "1 new" badge that counts your agent's unread replies on a comment thread no longer folds onto two lines when the thread sits on a long file path. It stays one rounded pill at any count, and the path is cut short with "…" instead.
 
 ## 2026-12-07
 
