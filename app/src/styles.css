@@ -665,7 +665,7 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .chat-card-top { display: flex; align-items: center; gap: 7px; padding: 8px 10px 0; }
 .chat-card-top .msg-time { margin-left: auto; flex: 0 0 auto; white-space: nowrap; }
 /* The anchor gives way first: it already ends in an ellipsis. */
-.chat-card-top .anchor-chip { flex: 0 1 auto; min-width: 0; }
+.chat-card-top .anchor-chip { flex: 0 1 auto; }
 .chat-card-body { display: block; width: 100%; text-align: left; padding: 6px 10px 9px; }
 .chat-root-text { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .chat-card-foot { display: flex; gap: 10px; align-items: baseline; margin-top: 6px; font-family: var(--mono); font-size: var(--fs-xs); color: var(--dim); }
@@ -1044,7 +1044,7 @@ button.link:hover { text-decoration: underline; }
 .open-questions { color: var(--agent); }
 .q-ask-back { margin-top: 6px; }
 .question-row:not(.open) { padding: 3px 0; }
-.question-card .unread-badge, .question-card .q-state, .question-recommendation .label { flex: 0 0 auto; white-space: nowrap; }
+.question-card .q-state, .question-recommendation .label { flex: 0 0 auto; white-space: nowrap; }
 
 /* Images in a message: dropped or pasted into a composer, shown as
    thumbnails under what was said, and full size on a click. */

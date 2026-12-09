@@ -19,6 +19,6 @@ test("the unread badge stays one pill in a crowded row", () => {
 });
 
 test("in a thread card's top row, the anchor gives way and the time stays whole", () => {
-  assert.match(rule(".chat-card-top .anchor-chip"), /min-width: 0/);
+  assert.match(rule(".chat-card-top .anchor-chip"), /flex: 0 1 auto/);
   assert.match(rule(".chat-card-top .msg-time"), /white-space: nowrap/);
 });
