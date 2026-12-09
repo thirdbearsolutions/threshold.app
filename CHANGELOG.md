@@ -2,6 +2,12 @@
 
 What changed in Threshold, newest first, for anyone deciding whether to update.
 
+## 2026-12-09
+
+### Fixed
+
+- The purple "1 new" badge on a conversation no longer folds onto two lines when the row is crowded, such as by a long file name and "12 minutes ago". It stays one rounded pill for any count; the file name shortens instead.
+
 ## 2026-12-07
 
 ### Added
