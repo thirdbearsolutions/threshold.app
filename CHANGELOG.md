@@ -6,7 +6,7 @@ What changed in Threshold, newest first, for anyone deciding whether to update.
 
 ### Added
 
-- You can now review a stack of pull requests, each built on the one below, as one entry in Threshold: its layers in order, each with its own verdict. Move between layers, read the whole stack as one diff, write a note for a different layer, or approve every layer at once. Needs the updated agent skill.
+- Your agent can now send a stack of pull requests, each built on the one below, as one entry: one layer per pull request, bottom first, each with its own verdict. Move between layers, read the whole stack as one diff, comment on another layer, or approve every waiting layer. Reinstall the agent's instructions first (user guide, chapter 3).
 
 ## 2026-12-09
 
