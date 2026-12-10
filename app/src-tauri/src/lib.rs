@@ -19,6 +19,7 @@ mod push;
 mod sample;
 mod skill;
 mod server;
+mod stack;
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -529,6 +530,24 @@ fn decide(app: AppHandle, summary: DiffFacts, verdict: VerdictArg, reason: Optio
     let session = session_path_for(&app);
     let revision = app.state::<SessionState>().revision.lock().unwrap().clone();
     record_verdict(&decisions_path(&app), session.as_deref(), revision, summary, verdict, reason, source, digest)
+}
+
+/// Approve every layer of the open review's stack that has no verdict
+/// yet. Returns the review list as it now stands. See [`stack::approve_all`].
+#[tauri::command]
+fn approve_stack(app: AppHandle) -> Result<Vec<ReviewSummary>, String> {
+    let review = session_path_for(&app).ok_or("no review is open")?;
+    let out = stack::approve_all(&inbox(), &decisions_path(&app), &review)?;
+    refresh_badge(&app);
+    Ok(out)
+}
+
+/// Send a note written while reading one layer of a stack to another
+/// layer of it. See [`stack::note_to_layer`].
+#[tauri::command]
+fn note_to_layer(app: AppHandle, to: String, text: String, about: Option<stack::About>) -> Result<Vec<ReviewSummary>, String> {
+    let review = session_path_for(&app).ok_or("no review is open")?;
+    stack::note_to_layer(&inbox(), &review, Path::new(&to), &text, about)
 }
 
 /// The revision currently under review.
@@ -1916,6 +1935,8 @@ pub fn run() {
             load_diff,
             list_decisions,
             decide,
+            approve_stack,
+            note_to_layer,
             session_events,
             load_bundle,
             mark_chapter,
@@ -2163,7 +2184,7 @@ mod tests {
     fn push(inbox: &Path, name: &str, repo: &str) -> PathBuf {
         let p = inbox.join(name);
         let rev = Some("main...HEAD".to_string());
-        let brief = Body::Brief { title: name.into(), summary: "s".into(), implications: vec![], repo: Some(repo.into()) };
+        let brief = Body::Brief { title: name.into(), summary: "s".into(), implications: vec![], repo: Some(repo.into()), stack: None, layer: None };
         threshold_core::append_event(&p, Author::Agent, rev.clone(), brief).unwrap();
         // A chapter that claims nothing, so the one hunk goes unbundled.
         let chapters = vec![Chapter { title: "empty".into(), summary: String::new(), hunks: vec![] }];

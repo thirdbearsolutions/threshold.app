@@ -156,6 +156,17 @@ export interface ReviewSummary {
   spoken: number;
   /** Put away without a verdict; back in the inbox once anything new is said. */
   archived: boolean;
+  /** The stack this review is a layer of, and which layer, from 1 at the
+   *  bottom; both null for a review on its own. */
+  stack?: string | null;
+  layer?: number | null;
+  /** The verdict on the current revision, if any. */
+  verdict?: Verdict | null;
+  /** The two commits the current revision is pinned to, once it is. */
+  pin?: Pin | null;
+  /** Filled in by the inbox for the one entry that stands for a stack:
+   *  its layers, bottom first. Never sent by the backend. */
+  layers?: ReviewSummary[];
 }
 
 /** Reviews on disk. Independent of whether the agent that wrote them is
@@ -219,6 +230,14 @@ export interface DiffSize { files: number; added: number; removed: number }
 /** Sizes of the reviews still waiting, by path. Slower than the list, so
  *  fetched after it. */
 export const reviewSizes = () => invoke<Record<string, DiffSize>>("review_sizes");
+/** Approve every layer of the open review's stack that has no verdict
+ *  yet, each with its own pinned diff's digest. Returns the list. */
+export const approveStack = () => invoke<ReviewSummary[]>("approve_stack");
+/** Where a note written on one layer of a stack is about, when it is
+ *  about a line. */
+export interface About { file: string; line: number; content: string | null }
+/** Send a note to another layer of the open review's stack. Returns the list. */
+export const noteToLayer = (to: string, text: string, about: About | null) => invoke<ReviewSummary[]>("note_to_layer", { to, text, about });
 /** Archive a review without deciding it, or bring it back. Returns the list. */
 export const setArchived = (path: string, archived: boolean) => invoke<ReviewSummary[]>("set_archived", { path, archived });
 /** Delete a review for good: its log, images and archive line. */

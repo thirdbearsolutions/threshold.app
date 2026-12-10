@@ -446,6 +446,77 @@ mod tests {
         }
 
         #[test]
+        fn a_layer_of_a_stack_needs_both_its_stack_and_its_layer_with_every_checker() {
+            let tmp = tempfile::tempdir().unwrap();
+            let paths = [
+                (std::env::var_os("PATH").unwrap(), "node"),
+                (path_without(tmp.path(), &["node"]).into_os_string(), "python"),
+                (path_without(tmp.path(), &["node", "python", "osascript"]).into_os_string(), "shell"),
+            ];
+            for (i, (path, checker)) in paths.iter().enumerate() {
+                let log = tmp.path().join(format!("r{i}.jsonl"));
+                let l = log.to_str().unwrap();
+                let run = |event: &str| Command::new("sh").arg(SCRIPT).args(["append", l, event]).env("PATH", path).output().unwrap();
+                for e in [
+                    r#"{"kind":"brief","title":"t","summary":"s","stack":"Covers"}"#,
+                    r#"{"kind":"brief","title":"t","summary":"s","layer":1}"#,
+                    r#"{"kind":"brief","title":"t","summary":"s","stack":"Covers","layer":0}"#,
+                    r#"{"kind":"brief","title":"t","summary":"s","stack":"Covers","layer":"1"}"#,
+                    r#"{"kind":"brief","title":"t","summary":"s","stack":"","layer":1}"#,
+                    r#"{"kind":"brief","title":"t","summary":"s","stack":"  ","layer":1}"#,
+                    r#"{"kind":"brief","title":"t","summary":"s","stack":"Co\"vers","layer":1}"#,
+                    r#"{"kind":"brief","title":"t","summary":"s","stack":1,"layer":1}"#,
+                ] {
+                    assert_eq!(run(e).status.code(), Some(2), "{checker}: {e}");
+                }
+                if *checker != "shell" {
+                    for e in [r#"{"kind":"brief","title":"t","summary":"s","stack":"Covers","layer":1.5}"#, r#"{"kind":"brief","title":"t","summary":"s","stack":"two\nlines","layer":1}"#] {
+                        assert_eq!(run(e).status.code(), Some(2), "{checker}: {e}");
+                    }
+                }
+                assert!(!log.exists() || lines(&log).is_empty(), "{checker}: nothing written");
+                assert!(run(r#"{"kind":"brief","title":"t","summary":"s","repo":"/r","stack":"Covers into storage","layer":2}"#).status.success(), "{checker}");
+                assert!(run(r#"{"kind":"brief","title":"t","summary":"s"}"#).status.success(), "{checker}: a brief on its own");
+                let got = threshold_core::read_session(&log);
+                assert!(matches!(&got[0].body, threshold_core::Body::Brief { stack: Some(s), layer: Some(2), .. } if s == "Covers into storage"), "{checker}");
+            }
+        }
+
+        #[test]
+        fn restack_revises_every_layer_to_its_own_revision_or_none_of_them() {
+            let tmp = tempfile::tempdir().unwrap();
+            let dir = tmp.path().join("reviews dir");
+            std::fs::create_dir(&dir).unwrap();
+            let log = |n: &str| dir.join(format!("{n}.jsonl"));
+            // Written top first; one layer revised once already; the same
+            // name in another repo, and a review on its own.
+            for (name, rev, layer, repo) in [("c", "b...c", 3, "/r"), ("a", "main...a", 1, "/r"), ("b", "a...b", 2, "/r"), ("x", "a...b", 2, "/other")] {
+                let brief = format!(r#"{{"kind":"brief","revision":"{rev}","title":"{name}","summary":"s","repo":"{repo}","stack":"Covers","layer":{layer}}}"#);
+                assert!(run(&["append", log(name).to_str().unwrap(), &brief]).status.success());
+            }
+            assert!(run(&["append", log("b").to_str().unwrap(), r#"{"kind":"revised","to":"a...b2"}"#]).status.success());
+            assert!(run(&["append", log("solo").to_str().unwrap(), r#"{"kind":"brief","title":"s","summary":"s"}"#]).status.success());
+            // A reviewer's note on the middle layer, not yet read.
+            append_line(&log("b"), r#"{"seq":3,"at_ms":1,"from":"human","kind":"note","text":"wait"}"#);
+            let out = run(&["restack", log("c").to_str().unwrap(), "merged a up"]);
+            assert_eq!(out.status.code(), Some(3), "{}", String::from_utf8_lossy(&out.stderr));
+            assert_eq!(lines(&log("a")).len(), 1, "nothing written to any layer");
+            assert!(run(&["read", log("b").to_str().unwrap()]).status.success());
+
+            let out = run(&["restack", log("c").to_str().unwrap(), r#"merged "a" up"#]);
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            for (name, to) in [("a", "main...a"), ("b", "a...b2"), ("c", "b...c")] {
+                let last = threshold_core::read_session(&log(name)).pop().unwrap();
+                assert!(matches!(&last.body, threshold_core::Body::Revised { to: t, note: Some(n), restart: false } if t == to && n == r#"merged "a" up"#), "{name}: {last:?}");
+                assert_eq!(last.from, threshold_core::Author::Agent);
+            }
+            assert_eq!(lines(&log("x")).len(), 1, "another repo's stack is left alone");
+            assert_eq!(lines(&log("solo")).len(), 1);
+            let out = run(&["restack", log("solo").to_str().unwrap()]);
+            assert_eq!(out.status.code(), Some(2), "a review on its own has no stack");
+        }
+
+        #[test]
         fn attachments_the_log_reader_would_drop_are_refused() {
             let tmp = tempfile::tempdir().unwrap();
             let log = tmp.path().join("r.jsonl");

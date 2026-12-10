@@ -48,6 +48,17 @@ pub struct ReviewSummary {
     pub spoken: usize,
     /// Put away by the reviewer without a verdict. See [`set_archived`].
     pub archived: bool,
+    /// The stack this review is a layer of, and which layer, from the
+    /// brief it was last sent with. See [`session::Body::Brief`].
+    pub stack: Option<String>,
+    pub layer: Option<u32>,
+    /// The verdict on the current revision, when there is one: what a
+    /// stack shows on each of its layers.
+    pub verdict: Option<crate::log::Verdict>,
+    /// The two commits the current revision is pinned to, once it is.
+    /// A stack's layer is built on the one below when its base is that
+    /// layer's head.
+    pub pin: Option<crate::pin::Pin>,
 }
 
 /// Whether an event is someone saying something in a review. Threshold's
@@ -156,10 +167,21 @@ pub fn delete_review(dir: &Path, review: &Path) -> Result<(), String> {
 fn summarise(path: &Path, archive: &Archive) -> ReviewSummary {
     let events = session::read(path);
     // The brief the review was last sent with: a re-send may retitle it.
-    let brief = session::current_view(&events).iter().find_map(|e| match &e.body {
+    let view = session::current_view(&events);
+    let brief = view.iter().find_map(|e| match &e.body {
         Body::Brief { title, repo, .. } => Some((title.clone(), repo.clone())),
         _ => None,
     });
+    // Stack and layer together or not at all, and only a name with
+    // something in it: a layer with no stack has nothing to be read with.
+    let (stack, layer) = view
+        .iter()
+        .find_map(|e| match &e.body {
+            Body::Brief { stack, layer, .. } => Some((stack.clone(), *layer)),
+            _ => None,
+        })
+        .and_then(|(s, l)| Some((s.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())?, l.filter(|&l| l >= 1)?)))
+        .map_or((None, None), |(s, l)| (Some(s), Some(l)));
     // So a review that has been revised lists its current state rather
     // than the one it opened on.
     let revision = session::current_revision(&events);
@@ -169,12 +191,21 @@ fn summarise(path: &Path, archive: &Archive) -> ReviewSummary {
     });
     let spoken = events.iter().filter(|e| is_spoken(e)).count();
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let verdict = session::current_verdict(&events).and_then(|e| match &e.body {
+        Body::Verdict { verdict, .. } => Some(*verdict),
+        _ => None,
+    });
+    let pin = session::pin_in(&events, revision.as_deref()).map(|(p, _)| p);
     ReviewSummary {
         path: path.to_path_buf(),
         title,
         repo,
+        decided: verdict.is_some(),
+        verdict,
+        pin,
+        stack,
+        layer,
         revision,
-        decided: session::current_verdict(&events).is_some(),
         // An agent saying it has picked up a note is not news.
         last_at_ms: events.iter().filter(|e| !matches!(e.body, session::Body::Ack { .. })).map(|e| e.at_ms).max().unwrap_or(0),
         events: events.len(),
@@ -207,6 +238,28 @@ pub fn list(dir: &Path) -> Vec<ReviewSummary> {
             .then(a.path.cmp(&b.path))
     });
     out
+}
+
+/// The layers of the stack `review` belongs to, bottom first, from the
+/// list `list` returns. Empty when it is not a layer of a stack.
+///
+/// Layers are ordered by their number, then by file name, so two layers
+/// given the same number still come out in one order every time. An
+/// archived layer is still a layer: the stack is what the agent sent.
+pub fn stack_of(reviews: &[ReviewSummary], review: &Path) -> Vec<ReviewSummary> {
+    let Some(me) = reviews.iter().find(|r| r.path == review) else {
+        return Vec::new();
+    };
+    let Some(stack) = me.stack.as_deref() else {
+        return Vec::new();
+    };
+    let mut layers: Vec<ReviewSummary> = reviews
+        .iter()
+        .filter(|r| r.stack.as_deref() == Some(stack) && r.repo == me.repo)
+        .cloned()
+        .collect();
+    layers.sort_by(|a, b| a.layer.cmp(&b.layer).then(a.path.cmp(&b.path)));
+    layers
 }
 
 /// Why a name from outside the app does not name a review.
@@ -325,7 +378,63 @@ mod tests {
             summary: "s".into(),
             implications: vec![],
             repo: Some(repo.into()),
+            stack: None,
+            layer: None,
         }
+    }
+
+    fn layer(title: &str, repo: &str, stack: &str, layer: u32) -> Body {
+        Body::Brief { title: title.into(), summary: "s".into(), implications: vec![], repo: Some(repo.into()), stack: Some(stack.into()), layer: Some(layer) }
+    }
+
+    #[test]
+    fn a_layer_reports_its_stack_its_verdict_and_its_pin() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("b.jsonl");
+        let rev = Some("main...backend".to_string());
+        append(&p, Author::Agent, rev.clone(), layer("Backend", "/r", "  analytics  ", 1)).unwrap();
+        append(&p, Author::Threshold, rev.clone(), Body::Pinned { base: "a".repeat(40), head: "b".repeat(40), digest: "d".into() }).unwrap();
+        let r = &list(dir.path())[0];
+        assert_eq!((r.stack.as_deref(), r.layer), (Some("analytics"), Some(1)), "the name is trimmed");
+        assert_eq!(r.pin.as_ref().map(|p| p.head.clone()), Some("b".repeat(40)));
+        assert_eq!(r.verdict, None);
+
+        append(&p, Author::Human, rev.clone(), Body::Verdict { verdict: Verdict::Rejected, reason: Some("no".into()), digest: None }).unwrap();
+        assert_eq!(list(dir.path())[0].verdict, Some(Verdict::Rejected));
+        // A revision retires the pin and the verdict alike.
+        append(&p, Author::Agent, rev.clone(), Body::Revised { to: "main...backend".into(), note: None, restart: false }).unwrap();
+        let r = &list(dir.path())[0];
+        assert_eq!((r.verdict, r.pin.is_none(), r.decided), (None, true, false));
+    }
+
+    #[test]
+    fn a_stack_needs_a_name_and_a_layer_from_one() {
+        let dir = tempfile::tempdir().unwrap();
+        for (i, (stack, n)) in [(Some(" "), Some(1)), (Some("s"), Some(0)), (Some("s"), None), (None, Some(2))].into_iter().enumerate() {
+            let p = dir.path().join(format!("{i}.jsonl"));
+            append(&p, Author::Agent, None, Body::Brief { title: "t".into(), summary: "s".into(), implications: vec![], repo: Some("/r".into()), stack: stack.map(Into::into), layer: n }).unwrap();
+        }
+        assert!(list(dir.path()).iter().all(|r| r.stack.is_none() && r.layer.is_none()));
+    }
+
+    #[test]
+    fn a_stack_is_its_layers_in_order_in_one_repo() {
+        let dir = tempfile::tempdir().unwrap();
+        // Written top first, and with file names that sort the wrong way.
+        let files = [("a-feature.jsonl", "Feature", 3), ("b-backend.jsonl", "Backend", 1), ("c-frontend.jsonl", "Frontend", 2)];
+        for (name, title, n) in files {
+            append(&dir.path().join(name), Author::Agent, None, layer(title, "/r", "s", n)).unwrap();
+        }
+        // The same name in another repo is another stack, and a review
+        // with no stack is no one's layer.
+        append(&dir.path().join("d-other.jsonl"), Author::Agent, None, layer("Elsewhere", "/other", "s", 2)).unwrap();
+        append(&dir.path().join("e-solo.jsonl"), Author::Agent, None, brief("Solo", "/r")).unwrap();
+        let all = list(dir.path());
+        let titles: Vec<String> = stack_of(&all, &dir.path().join("a-feature.jsonl")).into_iter().map(|r| r.title).collect();
+        assert_eq!(titles, ["Backend", "Frontend", "Feature"]);
+        assert_eq!(stack_of(&all, &dir.path().join("d-other.jsonl")).len(), 1);
+        assert!(stack_of(&all, &dir.path().join("e-solo.jsonl")).is_empty());
+        assert!(stack_of(&all, &dir.path().join("missing.jsonl")).is_empty());
     }
 
     #[test]

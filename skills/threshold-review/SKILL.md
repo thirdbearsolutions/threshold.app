@@ -580,6 +580,53 @@ After a rejection, a re-send is for a change you reworked to meet the
 reason, and only once the user has asked for the rework (the rejection
 reason itself can be that). Never re-send the same diff.
 
+### Sending a stack
+
+A stack is a change split into layers, each a branch on the one below
+(a backend PR, then the frontend on top of it, then the feature on top
+of that). **Send one review per layer, and name the stack on every
+layer's brief**: the same `"stack"` (a short name for the whole change,
+one line, no quotes or backslashes) and the layer's own `"layer"`, a
+whole number from 1 at the bottom. Each layer's revision runs from the
+layer below to this one, so each review shows only its own layer:
+
+```bash
+~/.claude/skills/threshold-review/threshold-log append ~/.threshold/reviews/2026-09-10-143005-shop-1-backend.jsonl '{"revision":"main...analytics-backend","kind":"brief","repo":"/absolute/path/to/repo","stack":"Analytics contract","layer":1,"title":"Backend: expand the events table","summary":"…","implications":["…"]}'
+~/.claude/skills/threshold-review/threshold-log append ~/.threshold/reviews/2026-09-10-143006-shop-2-frontend.jsonl '{"revision":"analytics-backend...analytics-frontend","kind":"brief","repo":"/absolute/path/to/repo","stack":"Analytics contract","layer":2,"title":"Frontend: send the new fields","summary":"…","implications":["…"]}'
+```
+
+Then bundle and flag each layer as its own review, in its own log, and
+watch every layer's log: the reviewer may write in any of them. Threshold
+lists the stack as one entry named after `stack`, with the layers in
+order under it; each layer still has its own narrative, flags,
+conversation and verdict, and the every-hunk check runs per layer. The
+`repo` must be the same on every layer, and the name the same text
+exactly, or the layers are listed apart.
+
+- **A note from another layer.** Reading layer 3, the reviewer can write
+  a note for layer 1. It arrives in layer 1's log as a note on the
+  review as a whole, opening with a bold line naming the layer it was
+  written on and, if it was about a line, its `path:line` and a copy of
+  that line. Fix it in layer 1's branch, and reply there.
+- **Merging up.** A fix to a lower layer changes what every layer above
+  is built on. Merge it up through the stack, then send one command,
+  which writes a `revised` to every layer, each to its own revision, so
+  Threshold pins them all again:
+
+  ```bash
+  ~/.claude/skills/threshold-review/threshold-log restack ~/.threshold/reviews/2026-09-10-143005-shop-1-backend.jsonl "fixed the column name in layer 1, merged up"
+  ```
+
+  It writes nothing if any layer has a line from the reviewer you
+  haven't read; read that layer first. Until you restack, Threshold
+  tells the reviewer which layer no longer sits on the one below.
+- **Verdicts are per layer.** Each layer's verdict carries the digest of
+  that layer's own diff: check it against that layer's range, as in
+  step 4. The reviewer can approve every layer at once; that writes one
+  verdict per layer, each with its own digest and the reason "Approved
+  with the whole stack". A rejected layer means the layers above it are
+  built on something rejected: stop and ask before shipping any of them.
+
 ### 4. The verdict
 
 On **approved**, proceed, saying what you are proceeding with. On

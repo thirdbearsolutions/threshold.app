@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { ReviewSummary } from "./api";
-import { arrange, projectsIn } from "./inbox.ts";
+import { apart, arrange, collapseStacks, firstToRead, layerLabel, layersOf, numberingProblems, projectsIn, rejectedBelow } from "./inbox.ts";
 
 let n = 0;
 function review(o: Partial<ReviewSummary>): ReviewSummary {
@@ -67,4 +67,91 @@ test("the project list counts what is in the view being looked at", () => {
     { repo: "/code/shop", name: "shop", count: 1 },
   ]);
   assert.deepEqual(projectsIn(list, "archived"), [{ repo: "/code/acme", name: "acme", count: 1 }]);
+});
+
+// ---- Stacks
+
+const pin = (base: string, head: string) => ({ base, head });
+function stack(name = "Analytics", repo = "/code/shop") {
+  return [
+    review({ title: "Backend", stack: name, layer: 1, repo, pin: pin("m", "a"), last_at_ms: 100 }),
+    review({ title: "Frontend", stack: name, layer: 2, repo, pin: pin("a", "b"), last_at_ms: 300 }),
+    review({ title: "Feature", stack: name, layer: 3, repo, pin: pin("b", "c"), last_at_ms: 200 }),
+  ];
+}
+
+test("a stack is one entry in the list, named for the stack, as recent as its newest layer", () => {
+  const layers = stack();
+  // Arrived top first, with a review of its own among them.
+  const list = [layers[2], review({ title: "solo", last_at_ms: 250 }), layers[0], layers[1]];
+  assert.deepEqual(titles(arrange(list, "inbox", "date", null)), [["Waiting · 2", ["Analytics", "solo"]]]);
+  const entry = arrange(list, "inbox", "date", null)[0].reviews[0];
+  assert.deepEqual(entry.layers?.map((r) => r.title), ["Backend", "Frontend", "Feature"], "bottom first");
+  assert.equal(entry.last_at_ms, 300);
+  assert.equal(entry.path, layers[0].path, "opens on the lowest layer still waiting");
+  assert.deepEqual(projectsIn(list, "inbox"), [{ repo: "/code/shop", name: "shop", count: 2 }], "a stack counts once");
+});
+
+test("a stack waits while any layer does, and opens on the lowest layer without a verdict", () => {
+  const layers = stack();
+  layers[0].decided = true;
+  layers[0].verdict = "approved";
+  const [entry] = collapseStacks(layers);
+  assert.equal(entry.decided, false);
+  assert.equal(entry.path, layers[1].path);
+  for (const r of layers) r.decided = true;
+  const [done] = collapseStacks(layers);
+  assert.equal(done.decided, true);
+  assert.equal(done.path, layers[0].path, "decided, it opens at the bottom");
+  assert.equal(firstToRead(layers), layers[0]);
+});
+
+test("one stack name in two repos is two stacks, and a review with no layer is on its own", () => {
+  const list = [...stack("S", "/code/a"), ...stack("S", "/code/b"), review({ title: "half", stack: "S", layer: null })];
+  const entries = collapseStacks(list);
+  assert.deepEqual(entries.map((e) => [e.title, e.layers?.length ?? 0]), [["S", 3], ["S", 3], ["half", 0]]);
+  assert.deepEqual(layersOf(list, list[4].path).map((r) => r.repo), ["/code/b", "/code/b", "/code/b"]);
+  assert.deepEqual(layersOf(list, list[6].path), []);
+  assert.deepEqual(layersOf(list, "/nowhere"), []);
+});
+
+test("an archived layer leaves the stack's inbox entry and shows on its own under Archived", () => {
+  const layers = stack();
+  layers[2].archived = true;
+  layers[1].archived = true;
+  assert.deepEqual(arrange(layers, "inbox", "date", null)[0].reviews[0].layers?.map((r) => r.title), ["Backend"]);
+  assert.deepEqual(arrange(layers, "archived", "date", null)[0].reviews.map((r) => [r.title, r.layers]), [["Frontend", undefined], ["Feature", undefined]]);
+  assert.deepEqual(projectsIn(layers, "archived"), [{ repo: "/code/shop", name: "shop", count: 2 }]);
+});
+
+test("a rejected layer below is what the layers above are built on", () => {
+  const layers = stack();
+  layers[0].verdict = "rejected";
+  assert.equal(rejectedBelow(layers, layers[2].path)?.title, "Backend");
+  assert.equal(rejectedBelow(layers, layers[0].path), null, "not itself");
+  layers[0].verdict = "approved";
+  assert.equal(rejectedBelow(layers, layers[2].path), null);
+});
+
+test("a layer that no longer sits on the head of the one below is said, once both are pinned", () => {
+  const layers = stack();
+  assert.deepEqual(apart(layers), []);
+  // The bottom layer was fixed and re-pinned; nothing was merged up.
+  layers[0].pin = pin("m", "a2");
+  assert.deepEqual(apart(layers).map((x) => [x.below.title, x.above.title]), [["Backend", "Frontend"]]);
+  layers[1].pin = null;
+  assert.deepEqual(apart(layers), [], "an unpinned layer says nothing either way");
+});
+
+test("layers numbered twice, or with a gap, are named", () => {
+  const layers = stack();
+  assert.deepEqual(numberingProblems(layers), []);
+  layers[2].layer = 2;
+  assert.deepEqual(numberingProblems(layers), ["2 reviews say they are layer 2"]);
+  layers[2].layer = 5;
+  assert.deepEqual(numberingProblems(layers), ["no layer 3 or 4 has arrived"]);
+  layers[2].layer = 3;
+  layers[0].layer = 2;
+  assert.deepEqual(numberingProblems(layers), ["2 reviews say they are layer 2", "no layer 1 has arrived"]);
+  assert.equal(layerLabel(layers[0]), "Layer 2 · Backend");
 });
