@@ -1089,11 +1089,17 @@ button.link:hover { text-decoration: underline; }
 /* The layers of a stack, in order, over the reading pane: where you are,
    what each layer's verdict is, and the way to the whole stack. */
 .stack-bar { padding: 8px 14px; border-bottom: 1px solid var(--line); background: var(--bg-2); flex: 0 0 auto; }
-.stack-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.stack-row { display: flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; }
 .stack-name { flex: 0 1 auto; min-width: 0; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: var(--fs-sm); margin-right: 4px; }
 .stack-glyph { color: var(--muted); margin-right: 6px; font-weight: 400; }
-.stack-steps { display: flex; gap: 4px; list-style: none; margin: 0; padding: 0; min-width: 0; flex: 1 1 auto; overflow-x: auto; }
-.stack-steps li { flex: 0 1 auto; min-width: 48px; display: flex; }
+/* The steps take a line of their own when the pane is too narrow for
+   them beside the name and buttons, rather than shrinking out of sight. */
+.stack-steps { display: flex; gap: 4px; list-style: none; margin: 0; padding: 0; min-width: 0; flex: 1 1 260px; overflow-x: auto; order: 3; }
+.stack-bar .stack-steps { order: 5; flex-basis: 100%; }
+.stack-steps li { flex: 0 1 auto; min-width: 44px; display: flex; }
+/* The layer on screen keeps its name; the others give way to their number. */
+.stack-steps li:has(.current) { flex-shrink: 0; max-width: 60%; }
+.stack-bar .stack-name { flex: 1 1 auto; }
 .stack-step { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; max-width: 200px; overflow: hidden; padding: 3px 8px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--bg); font-size: var(--fs-xs); color: var(--text); }
 .stack-step:hover { background: var(--bg-3); }
 .stack-step.current { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }

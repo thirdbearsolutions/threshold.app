@@ -65,7 +65,9 @@ pub(crate) fn approve_all(dir: &Path, decisions: &Path, review: &Path) -> Result
         return Err(why);
     }
     let mut plan = Vec::new();
-    for l in layers.iter().filter(|l| l.verdict.is_none()) {
+    // A layer the reviewer archived is theirs to bring back, not to
+    // approve in passing.
+    for l in layers.iter().filter(|l| l.verdict.is_none() && !l.archived) {
         let Some(pin) = &l.pin else {
             return Err(format!(
                 "{} isn't pinned yet, so there is no fixed diff to approve. Threshold pins a review a few seconds after it stops changing; try again in a moment.",

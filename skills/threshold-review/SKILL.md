@@ -595,13 +595,22 @@ layer below to this one, so each review shows only its own layer:
 ~/.claude/skills/threshold-review/threshold-log append ~/.threshold/reviews/2026-09-10-143006-shop-2-frontend.jsonl '{"revision":"analytics-backend...analytics-frontend","kind":"brief","repo":"/absolute/path/to/repo","stack":"Analytics contract","layer":2,"title":"Frontend: send the new fields","summary":"…","implications":["…"]}'
 ```
 
-Then bundle and flag each layer as its own review, in its own log, and
-watch every layer's log: the reviewer may write in any of them. Threshold
+Then bundle and flag each layer as its own review, in its own log.
+**Watch every layer at once**: the reviewer may write in any of them,
+and a note sent for another layer lands in that layer's log. In place
+of `wait`, run `wait-stack` on any layer's log; it reads each layer that
+has something new, under a `== <log> (layer N)` line, so you know which
+log to answer in:
+
+```bash
+~/.claude/skills/threshold-review/threshold-log wait-stack ~/.threshold/reviews/2026-09-10-143005-shop-1-backend.jsonl
+```
+ Threshold
 lists the stack as one entry named after `stack`, with the layers in
 order under it; each layer still has its own narrative, flags,
 conversation and verdict, and the every-hunk check runs per layer. The
 `repo` must be the same on every layer, and the name the same text
-exactly, or the layers are listed apart.
+exactly (no spaces at either end), or the layers are listed apart.
 
 - **A note from another layer.** Reading layer 3, the reviewer can write
   a note for layer 1. It arrives in layer 1's log as a note on the
@@ -624,7 +633,8 @@ exactly, or the layers are listed apart.
   that layer's own diff: check it against that layer's range, as in
   step 4. The reviewer can approve every layer at once; that writes one
   verdict per layer, each with its own digest and the reason "Approved
-  with the whole stack". A rejected layer means the layers above it are
+  with the whole stack (N layers)."; a layer the reviewer archived is
+  left undecided. A rejected layer means the layers above it are
   built on something rejected: stop and ask before shipping any of them.
 
 ### 4. The verdict

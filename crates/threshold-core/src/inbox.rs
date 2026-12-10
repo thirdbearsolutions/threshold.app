@@ -312,8 +312,19 @@ pub fn resolve_name(dir: &Path, name: &str) -> Result<PathBuf, ReviewNameError> 
 /// How many reviews are waiting on a decision. Archived ones are not: the
 /// reviewer has put them away, and a badge that cannot be cleared without
 /// a verdict nobody wants to give is a badge that gets ignored.
+/// How many things are waiting on the reviewer: each review with no
+/// verdict, counting a stack with layers still waiting once, as the
+/// inbox lists it.
 pub fn waiting(dir: &Path) -> usize {
-    list(dir).iter().filter(|r| !r.decided && !r.archived).count()
+    let mut stacks = std::collections::HashSet::new();
+    list(dir)
+        .into_iter()
+        .filter(|r| !r.decided && !r.archived)
+        .filter(|r| match &r.stack {
+            Some(s) => stacks.insert((r.repo.clone(), s.clone())),
+            None => true,
+        })
+        .count()
 }
 
 #[cfg(test)]
@@ -435,6 +446,8 @@ mod tests {
         assert_eq!(stack_of(&all, &dir.path().join("d-other.jsonl")).len(), 1);
         assert!(stack_of(&all, &dir.path().join("e-solo.jsonl")).is_empty());
         assert!(stack_of(&all, &dir.path().join("missing.jsonl")).is_empty());
+        // Waiting: the stack once, the other repo's stack once, the solo review.
+        assert_eq!(waiting(dir.path()), 3);
     }
 
     #[test]

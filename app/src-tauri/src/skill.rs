@@ -466,6 +466,10 @@ mod tests {
                     r#"{"kind":"brief","title":"t","summary":"s","stack":"  ","layer":1}"#,
                     r#"{"kind":"brief","title":"t","summary":"s","stack":"Co\"vers","layer":1}"#,
                     r#"{"kind":"brief","title":"t","summary":"s","stack":1,"layer":1}"#,
+                    r#"{"kind":"brief","title":"t","summary":"s","stack":" Covers","layer":1}"#,
+                    r#"{"kind":"brief","title":"t","summary":"s","stack":"Covers","layer":2,"layer":3}"#,
+                    r#"{"kind":"brief","title":"t","summary":"s","stack":"a\tb","layer":1}"#,
+                    r#"{"kind":"brief","title":"t","summary":"s","stack":"Covers","layer":5000000000}"#,
                 ] {
                     assert_eq!(run(e).status.code(), Some(2), "{checker}: {e}");
                 }
@@ -512,8 +516,35 @@ mod tests {
             }
             assert_eq!(lines(&log("x")).len(), 1, "another repo's stack is left alone");
             assert_eq!(lines(&log("solo")).len(), 1);
+            let before = lines(&log("a")).len();
+            let out = run(&["restack", log("a").to_str().unwrap(), "a\tb"]);
+            assert_eq!(out.status.code(), Some(2));
+            assert!(String::from_utf8_lossy(&out.stderr).contains("nothing was written"));
+            assert_eq!(lines(&log("a")).len(), before);
             let out = run(&["restack", log("solo").to_str().unwrap()]);
             assert_eq!(out.status.code(), Some(2), "a review on its own has no stack");
+        }
+
+        #[test]
+        fn wait_stack_wakes_for_a_line_in_any_layer_and_reads_that_layer() {
+            let tmp = tempfile::tempdir().unwrap();
+            let log = |n: &str| tmp.path().join(format!("{n}.jsonl"));
+            for (name, layer) in [("a", 1), ("b", 2)] {
+                let brief = format!(r#"{{"kind":"brief","revision":"x","title":"{name}","summary":"s","repo":"/r","stack":"S","layer":{layer}}}"#);
+                assert!(run(&["append", log(name).to_str().unwrap(), &brief]).status.success());
+            }
+            let quiet = run(&["wait-stack", log("b").to_str().unwrap(), "1"]);
+            assert_eq!(quiet.status.code(), Some(124));
+            // A note for layer 1, written while the agent watches layer 2.
+            append_line(&log("a"), r#"{"seq":2,"at_ms":1,"from":"human","kind":"note","text":"fix this in layer 1"}"#);
+            let out = run(&["wait-stack", log("b").to_str().unwrap(), "10"]);
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            let text = String::from_utf8_lossy(&out.stdout);
+            assert!(text.contains(&format!("== {} (layer 1)", log("a").display())), "{text}");
+            assert!(text.contains("fix this in layer 1"));
+            assert!(!text.contains("(layer 2)"), "only the layer with something new");
+            assert_eq!(run(&["cursor", log("a").to_str().unwrap()]).stdout, b"2\n", "read moved that layer's cursor");
+            assert_eq!(run(&["wait-stack", log("solo").to_str().unwrap(), "1"]).status.code(), Some(1));
         }
 
         #[test]

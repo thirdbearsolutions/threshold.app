@@ -195,18 +195,20 @@ the every-hunk check runs per layer. What Threshold adds across them:
   going back to the list, and **Whole stack**: one diff from the bottom
   layer's pinned base to the top layer's pinned head, to read where the
   stack ends up.
-- **A note for another layer.** Under any comment box, **For** picks the
-  layer a note goes to. It lands in that layer's conversation as a note
+- **A note for another layer.** Under a line's comment box and the box
+  for the whole layer, **For** picks the layer a note goes to. It lands in that layer's conversation as a note
   on the whole layer, saying which layer it was written on and which line
   it was about.
 - **Approve all.** Approves every layer still waiting, each with the
-  digest of its own pinned diff. It is refused while a layer is rejected
-  or not yet pinned, or when the layers don't sit on one another.
+  digest of its own pinned diff, leaving an archived layer alone. It is
+  refused while a layer is rejected or not yet pinned, or when the
+  layers don't sit on one another.
 - **What one layer says about another.** The layers above a rejected one
   are marked as built on it. A layer whose pinned base is not the pinned
   head of the layer below is called out: the lower layer changed and
   wasn't merged up. After merging up, `threshold-log restack` writes a
-  `revised` to every layer at once, so each is pinned again.
+  `revised` to every layer at once, so each is pinned again, and
+  `threshold-log wait-stack` watches every layer's log at once.
 
 An older Threshold shows each layer as a review on its own.
 

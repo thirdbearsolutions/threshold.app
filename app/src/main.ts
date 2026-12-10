@@ -11,7 +11,7 @@ import { isPermissionGranted, requestPermission, sendNotification } from "@tauri
 import { gapsAround, layout, open as openGap, sizeOf, spanOf, STEP, type Gap, type Opened } from "./context";
 import { DraftMemory } from "./drafts";
 import { ACK_MARK, ackOf, openThreads, pendingText, unseenDue, repeatedFlags, resolutionOf, splitAtRestart } from "./threads";
-import { apart, arrange, firstToRead, layerLabel, layersOf, numberingProblems, projectName, projectsIn, rejectedBelow, type InboxView } from "./inbox";
+import { apart, arrange, collapseStacks, firstToRead, layerLabel, layersOf, numberingProblems, projectName, projectsIn, rejectedBelow, type InboxView } from "./inbox";
 import { countRefs, fileRun, hunkRows, pathOf, runsOf, type FileRun, type HunkEntry } from "./outline";
 import { ScrollMemory } from "./scroll";
 import { changesOf, isMarkdown, proseText, renderMarkdown, renderProse, renderProseInline, resolveRepoPath } from "./markdown";
@@ -819,7 +819,8 @@ function renderLightbox(): HTMLElement | "" {
 
 /** Reviews waiting on a decision. Archived ones have been put away. */
 function waitingCount(): number {
-  return state.reviews.filter((r) => !r.decided && !r.archived).length;
+  // A stack waiting is one thing waiting, as the list shows it.
+  return collapseStacks(state.reviews.filter((r) => !r.archived)).filter((r) => !r.decided).length;
 }
 
 function currentReviewTitle(): string {
@@ -2344,8 +2345,9 @@ function layerPicker(key: string): HTMLElement | "" {
           const v = (e.target as HTMLSelectElement).value;
           if (v === state.activeReview) delete state.noteTargets[key];
           else state.noteTargets[key] = v;
-          render();
+          // Back to the box, with what was typed in it.
           drafts.focus(key);
+          render();
         },
       },
       ...layers.map((r) => h("option", { value: r.path, text: r.path === state.activeReview ? `${layerLabel(r)} (this one)` : layerLabel(r), selected: r.path === to })),
@@ -2464,7 +2466,7 @@ function renderStackSteps(layers: ReviewSummary[], current: string | null): HTML
             class: `stack-step${r.path === current ? " current" : ""}${m.cls}`,
             title: `${layerLabel(r)}${r.revision ? ` (${r.revision})` : ""}: ${m.why}`,
             "aria-current": r.path === current ? "page" : undefined,
-            onClick: () => { if (r.path !== current) void selectReview(r); },
+            onClick: () => { if (r.path !== current) void openLayer(r); },
           },
           h("span", { class: "stack-step-n", text: String(r.layer ?? "?") }),
           h("span", { class: "stack-step-title", text: r.title }),
@@ -2473,6 +2475,17 @@ function renderStackSteps(layers: ReviewSummary[], current: string | null): HTML
       );
     }),
   );
+}
+
+/** Open another layer, keeping the keyboard where it was: on the strip
+ *  over the code, or on the stack's layers in the list. */
+async function openLayer(r: ReviewSummary): Promise<void> {
+  const inList = !!document.activeElement?.closest(".inbox");
+  const onStrip = !!document.activeElement?.closest(".stack-bar");
+  await selectReview(r);
+  if (inList) state.showInbox = true;
+  render();
+  if (inList || onStrip) document.querySelector<HTMLElement>(`${inList ? ".inbox" : ".stack-bar"} .stack-step.current`)?.focus();
 }
 
 /** Over the reading pane of a layer, or of the whole stack: every layer,
@@ -2500,9 +2513,9 @@ function renderStackBar(): HTMLElement | "" {
       "div",
       { class: "stack-row" },
       h("span", { class: "stack-name", title: `${layers.length} reviews sent as one stack, read bottom up. Each layer has its own narrative, conversation and verdict.` }, h("span", { class: "stack-glyph", text: "☰" }), layers[0].stack ?? ""),
-      h("button", { class: "btn ghost small stack-prev", text: "‹", title: prev ? `Layer below: ${layerLabel(prev)}` : "This is the bottom layer", disabled: !prev, onClick: () => { if (prev) void selectReview(prev); } }),
+      h("button", { class: "btn ghost small stack-prev", text: "‹", title: prev ? `Layer below: ${layerLabel(prev)}` : "This is the bottom layer", disabled: !prev, onClick: () => { if (prev) void openLayer(prev); } }),
       renderStackSteps(layers, me?.path ?? null),
-      h("button", { class: "btn ghost small stack-next", text: "›", title: next ? `Layer above: ${layerLabel(next)}` : me ? "This is the top layer" : "", disabled: !next, onClick: () => { if (next) void selectReview(next); } }),
+      h("button", { class: "btn ghost small stack-next", text: "›", title: next ? `Layer above: ${layerLabel(next)}` : me ? "This is the top layer" : "", disabled: !next, onClick: () => { if (next) void openLayer(next); } }),
       h("button", {
         class: `toggle-btn stack-whole${state.wholeStack ? " active" : ""}`,
         text: "Whole stack",
@@ -2535,27 +2548,37 @@ function renderWholeStackFoot(): HTMLElement {
  *  one layer waiting, or one waiting besides this one. */
 function renderApproveAll(): HTMLElement | "" {
   const layers = stackLayers();
-  const waiting = layers.filter((r) => !r.decided);
+  // A layer put away is the reviewer's to bring back, not to approve in passing.
+  const waiting = layers.filter((r) => !r.decided && !r.archived && !(r.path === state.activeReview && state.decided));
   if (layers.length < 2 || !waiting.length || (waiting.length === 1 && waiting[0].path === state.activeReview)) return "";
   const rejected = layers.find((r) => r.verdict === "rejected");
+  const split = apart(layers)[0];
+  const why = rejected
+    ? `Layer ${rejected.layer} was rejected.`
+    : split
+      ? `Layer ${split.above.layer} isn't built on layer ${split.below.layer} as it stands.`
+      : waiting.some((r) => !r.pin)
+        ? `Layer ${waiting.find((r) => !r.pin)!.layer} isn't pinned yet.`
+        : "";
   const askBtn = h("button", {
     class: "btn small approve-all",
-    text: `Approve all ${layers.length} layers…`,
-    disabled: state.submitting || !!rejected,
-    title: rejected ? `${layerLabel(rejected)} was rejected, so the stack can't be approved as a whole. Approve the others one by one.` : "Approve every layer that has no verdict yet. Each verdict names that layer's own pinned diff.",
+    text: `Approve all ${waiting.length} waiting layer${waiting.length === 1 ? "" : "s"}…`,
+    disabled: state.submitting || !!why,
+    title: why ? `${why} The stack can't be approved as a whole; decide the layers one by one.` : "Approve every layer that has no verdict yet. Each verdict names that layer's own pinned diff.",
     onClick: () => { state.confirmApproveAll = true; render(); document.querySelector<HTMLElement>(".approve-all-cancel")?.focus(); },
   });
-  if (!state.confirmApproveAll || rejected) return h("div", { class: "approve-all-row" }, askBtn, rejected ? h("span", { class: "approve-all-why muted", text: `Layer ${rejected.layer} was rejected.` }) : "");
+  if (!state.confirmApproveAll || why) return h("div", { class: "approve-all-row" }, askBtn, why ? h("span", { class: "approve-all-why muted", text: why }) : "");
+  const cancel = () => { state.confirmApproveAll = false; render(); document.querySelector<HTMLElement>(".approve-all")?.focus(); };
   return h(
     "div",
-    { class: "approve-all-confirm", role: "group", "aria-label": "Approve every layer" },
+    { class: "approve-all-confirm", role: "group", "aria-label": "Approve every layer", onKeyDown: (e) => { if ((e as KeyboardEvent).key === "Escape") { e.preventDefault(); e.stopPropagation(); cancel(); } } },
     h("p", { text: `Approve ${waiting.length === 1 ? "this layer" : `these ${waiting.length} layers`}, each as it is pinned now:` }),
     h("ul", {}, ...waiting.map((r) => h("li", { text: layerLabel(r) }))),
     h(
       "div",
       { class: "approve-all-actions" },
       h("button", { class: "btn small primary", text: waiting.length === 1 ? "Approve it" : `Approve ${waiting.length} layers`, disabled: state.submitting, onClick: () => void approveAll() }),
-      h("button", { class: "btn small ghost approve-all-cancel", text: "Cancel", onClick: () => { state.confirmApproveAll = false; render(); } }),
+      h("button", { class: "btn small ghost approve-all-cancel", text: "Cancel", onClick: cancel }),
     ),
   );
 }
@@ -2706,7 +2729,8 @@ function renderInbox(): HTMLElement {
       h(
         "button",
         { class: "review-open", title: r.path, onClick: () => void selectReview(r) },
-        h("div", { class: "review-title", text: r.title }),
+        // A layer listed on its own (archived) says which stack it is of.
+        h("div", { class: "review-title", text: r.stack && r.layer ? `${r.stack} · ${layerLabel(r)}` : r.title }),
         h(
           "div",
           { class: "review-meta" },
