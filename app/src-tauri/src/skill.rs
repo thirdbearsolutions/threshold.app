@@ -535,6 +535,19 @@ mod tests {
             }
             let quiet = run(&["wait-stack", log("b").to_str().unwrap(), "1"]);
             assert_eq!(quiet.status.code(), Some(124));
+            // A line still being written in a layer is not there yet.
+            {
+                use std::io::Write;
+                let mut f = std::fs::OpenOptions::new().append(true).open(log("b")).unwrap();
+                write!(f, r#"{{"seq":2,"at_ms":1,"from":"human","kind":"no"#).unwrap();
+            }
+            assert_eq!(run(&["wait-stack", log("b").to_str().unwrap(), "1"]).status.code(), Some(124));
+            {
+                use std::io::Write;
+                let mut f = std::fs::OpenOptions::new().append(true).open(log("b")).unwrap();
+                writeln!(f, r#"te","text":"later"}}"#).unwrap();
+            }
+            assert!(run(&["read", log("b").to_str().unwrap()]).status.success());
             // A note for layer 1, written while the agent watches layer 2.
             append_line(&log("a"), r#"{"seq":2,"at_ms":1,"from":"human","kind":"note","text":"fix this in layer 1"}"#);
             let out = run(&["wait-stack", log("b").to_str().unwrap(), "10"]);

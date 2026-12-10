@@ -309,12 +309,11 @@ pub fn resolve_name(dir: &Path, name: &str) -> Result<PathBuf, ReviewNameError> 
     Ok(dir.join(name))
 }
 
-/// How many reviews are waiting on a decision. Archived ones are not: the
-/// reviewer has put them away, and a badge that cannot be cleared without
-/// a verdict nobody wants to give is a badge that gets ignored.
-/// How many things are waiting on the reviewer: each review with no
-/// verdict, counting a stack with layers still waiting once, as the
-/// inbox lists it.
+/// How many things are waiting on a decision: each review with no
+/// verdict, and a stack with layers still waiting once, as the inbox
+/// lists it. Archived reviews are not: the reviewer has put them away,
+/// and a badge that cannot be cleared without a verdict nobody wants to
+/// give is a badge that gets ignored.
 pub fn waiting(dir: &Path) -> usize {
     let mut stacks = std::collections::HashSet::new();
     list(dir)

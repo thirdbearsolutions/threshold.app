@@ -154,4 +154,8 @@ test("layers numbered twice, or with a gap, are named", () => {
   layers[0].layer = 2;
   assert.deepEqual(numberingProblems(layers), ["2 reviews say they are layer 2", "no layer 1 has arrived"]);
   assert.equal(layerLabel(layers[0]), "Layer 2 · Backend");
+  // Two layers with one number come out by path, byte by byte, as the
+  // core and threshold-log order them.
+  const tie = [review({ path: "/i/a.jsonl", stack: "T", layer: 1 }), review({ path: "/i/B.jsonl", stack: "T", layer: 1 })];
+  assert.deepEqual(layersOf(tie, "/i/a.jsonl").map((r) => r.path), ["/i/B.jsonl", "/i/a.jsonl"]);
 });

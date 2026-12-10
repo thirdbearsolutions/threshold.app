@@ -125,7 +125,9 @@ function stackKey(r: ReviewSummary): string | null {
 
 /** Bottom first; two layers given one number still come out in one order. */
 function byLayer(a: ReviewSummary, b: ReviewSummary): number {
-  return (a.layer ?? 0) - (b.layer ?? 0) || a.path.localeCompare(b.path);
+  // By bytes, as the core and threshold-log order them, so all three pair
+  // the same layers when two share a number.
+  return (a.layer ?? 0) - (b.layer ?? 0) || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
 }
 
 /** The layers of the stack `path` is in, bottom first, or [] when it is a

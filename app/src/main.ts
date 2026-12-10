@@ -1722,7 +1722,7 @@ function renderComposer(): HTMLElement {
     composer(key, noteTargetFor(key) ? `For ${layerLabel(noteTargetFor(key)!)}: about this line. Enter to send, Esc to cancel.` : "Ask about this line, or say what should change. Enter to send, Esc to cancel.", 2, () => {
       state.composing = null;
       void submitNote(key, { file: at.file, line: at.line, content: at.content });
-    }, cancel, !noteTargetFor(key)),
+    }, cancel),
     layerPicker(key),
   );
 }
@@ -2363,6 +2363,14 @@ async function submitNote(key: string, at: { file?: string | null; line?: number
     await send(key, at);
     return;
   }
+  // Images are saved beside the layer on screen, so they can't go with a
+  // note to another layer; never dropped without a word.
+  await savingImages.get(imageKey(key));
+  if ((pendingImages.get(imageKey(key)) ?? []).length) {
+    state.error = "Images stay with the layer on screen. Send them here, or remove them to send the note to another layer.";
+    render();
+    return;
+  }
   const taken = drafts.take(key);
   const text = taken.trim();
   if (!text) {
@@ -2372,8 +2380,10 @@ async function submitNote(key: string, at: { file?: string | null; line?: number
   const about: About | null = at.file && at.line != null ? { file: at.file, line: at.line, content: at.content ?? null } : null;
   try {
     const list = await noteToLayer(to.path, text, about);
-    // Said here, so not news when the inbox notices it.
-    for (const r of list) state.seenEvents.set(r.path, r.spoken);
+    // Said here, so not news when the inbox notices it. Only that layer:
+    // anything new elsewhere still is.
+    const sent = list.find((r) => r.path === to.path);
+    if (sent) state.seenEvents.set(sent.path, sent.spoken);
     state.reviews = list;
     delete state.noteTargets[key];
     notice(`Sent to ${layerLabel(to)}`, to.path);
@@ -2588,8 +2598,10 @@ async function approveAll(): Promise<void> {
   state.error = null;
   render();
   try {
+    const before = stackLayers();
     const list = await approveStack();
-    for (const r of list) state.seenEvents.set(r.path, r.spoken);
+    // The verdicts are news to no one; only the layers just decided.
+    for (const r of list) if (before.some((l) => l.path === r.path && !l.decided) && r.decided) state.seenEvents.set(r.path, r.spoken);
     state.reviews = list;
     state.confirmApproveAll = false;
     const me = list.find((r) => r.path === state.activeReview);
@@ -4005,7 +4017,7 @@ function renderChannel(): HTMLElement {
     h(
       "div",
       { class: "chat-foot" },
-      composer("global", noteTargetFor("global") ? `Message Claude about ${layerLabel(noteTargetFor("global")!)}…` : "Message Claude about the whole change…", 2, () => void submitNote("global"), () => (document.activeElement as HTMLElement | null)?.blur(), !noteTargetFor("global")),
+      composer("global", noteTargetFor("global") ? `Message Claude about ${layerLabel(noteTargetFor("global")!)}…` : "Message Claude about the whole change…", 2, () => void submitNote("global"), () => (document.activeElement as HTMLElement | null)?.blur()),
       layerPicker("global"),
     ),
   );

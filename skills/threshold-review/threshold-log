@@ -290,14 +290,16 @@ stack_logs() {
     grep -q '^deleted' "$f.cursor" 2>/dev/null && continue
     n=$(grep -E '"kind"[[:space:]]*:[[:space:]]*"brief"' "$f" | tail -n 1 | sed -n 's/.*"layer"[[:space:]]*:[[:space:]]*\([0-9]*\).*/\1/p')
     printf '%s %s\n' "${n:-0}" "$f"
-  done | sort -n -k1,1
+  done | LC_ALL=C sort -k1,1n -k2,2
 }
 
 # Unread lines in log $1, by its own cursor.
 unread_in() {
   c=0
   [ -f "$1.cursor" ] && c=$(tr -dc '0-9' < "$1.cursor")
-  awk -v c="${c:-0}" -v re="$AGENT" 'NR>c && $0 !~ re {n++} END{print n+0}' "$1"
+  # Complete lines only, as `wait` counts them: one still being written
+  # is not there yet.
+  head -n "$(wc -l < "$1" | tr -d ' ')" "$1" | awk -v c="${c:-0}" -v re="$AGENT" 'NR>c && $0 !~ re {n++} END{print n+0}'
 }
 
 case "$cmd" in

@@ -193,7 +193,6 @@ async fn pair(State(ctx): State<Ctx>, Json(req): Json<PairRequest>) -> ApiResult
     Ok(Json(PairResponse { credential, device, machine }))
 }
 
-/// One row of the phone's inbox. The repo is only its last component: the
 /// A review's title on the phone. A layer of a stack says which, since
 /// the phone lists each layer as a review of its own: "Covers · layer 2:
 /// Move the files".
@@ -204,6 +203,7 @@ fn phone_title(r: &threshold_core::ReviewSummary) -> String {
     }
 }
 
+/// One row of the phone's inbox. The repo is only its last component: the
 /// phone needs to know which project, not where your home directory is.
 #[derive(Serialize)]
 struct ReviewRow {
