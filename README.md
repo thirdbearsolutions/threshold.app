@@ -39,7 +39,7 @@ the event was written against. The kinds:
 
 | kind | from | what it is |
 | --- | --- | --- |
-| `brief` | agent | What the change is and what it implies. Opens the review and names the repo. |
+| `brief` | agent | What the change is and what it implies. Opens the review and names the repo, and, for a layer of a stack, the stack and which layer. |
 | `bundle` | agent | The narrative: chapters of hunks, or parts of hunks, in the order that explains the change. |
 | `note` | either | A comment, on a line, a chapter or the whole review. An agent's note with a `flag` marks a line before anyone has read it. |
 | `reply` | agent | An answer to a note. |
@@ -178,6 +178,39 @@ from the Archived list: **Delete…** names it and asks first, and warns
 when it has no verdict yet. Its log, images and archive line go; an
 agent still waiting on it is told the review is gone, once it has the current threshold-review skill. **History** shows
 every past verdict and what it was about.
+
+## A stack of layers
+
+A change that lands as a stack of pull requests, each built on the one
+below, is sent as one review per layer. Each layer's brief names the
+same `stack` and its own `layer`, from 1 at the bottom, and its revision
+runs from the layer below (`backend...frontend`). Every layer is a whole
+review, with its own pin, narrative, flags, conversation and verdict, and
+the every-hunk check runs per layer. What Threshold adds across them:
+
+- **One entry in the inbox**, named after the stack, with the layers in
+  order under it and each layer's verdict. It opens on the lowest layer
+  still waiting.
+- **A strip of layers** over the code, to move between them without
+  going back to the list, and **Whole stack**: one diff from the bottom
+  layer's pinned base to the top layer's pinned head, to read where the
+  stack ends up.
+- **A note for another layer.** Under a line's comment box and the box
+  for the whole layer, **For** picks the layer a note goes to. It lands in that layer's conversation as a note
+  on the whole layer, saying which layer it was written on and which line
+  it was about.
+- **Approve all.** Approves every layer still waiting, each with the
+  digest of its own pinned diff, leaving an archived layer alone. It is
+  refused while a layer is rejected or not yet pinned, or when the
+  layers don't sit on one another.
+- **What one layer says about another.** The layers above a rejected one
+  are marked as built on it. A layer whose pinned base is not the pinned
+  head of the layer below is called out: the lower layer changed and
+  wasn't merged up. After merging up, `threshold-log restack` writes a
+  `revised` to every layer at once, so each is pinned again, and
+  `threshold-log wait-stack` watches every layer's log at once.
+
+An older Threshold shows each layer as a review on its own.
 
 ## Someone else's pull request
 
@@ -349,6 +382,9 @@ How it stays safe:
 - Notifications are encrypted end to end to the phone (RFC 8291), so the
   push service relays them without being able to read them.
 
+A layer of a stack is listed on the phone as a review of its own, its
+title saying which stack and layer it is.
+
 The phone works only while Threshold is running on that Mac, and it says
 so when it isn't. `scripts/threshold-mobile-setup.sh --off` turns it off.
 
@@ -410,7 +446,12 @@ its code through a real `git commit --amend`. Cutting chapters into
 branches is tested on real repos, with an added, deleted, renamed and
 binary file and a split hunk: each branch's files, its parent, the last
 branch's tree against the reviewed head, an untouched checkout, and a
-second cut refused. The phone server is tested
+second cut refused. Approving a stack is tested on a real three-layer
+stack: each layer's verdict carries the digest `git diff` gives for that
+layer's own range, a layer already decided is left alone, and a rejected
+layer, a layer not yet pinned, or a lower layer fixed and not merged up
+stops it before anything is written. A note sent to another layer is
+tested for where it lands and what it says. The phone server is tested
 for pairing, token expiry and revocation, refusing an unpaired caller, a
 review name that escapes the inbox and a write meant for another machine,
 verdicts that name the diff that was read, and push encryption against
@@ -419,7 +460,7 @@ handed to the system (http, https and mailto, never `file:`, another
 app's scheme or anything git-option-shaped) and which pages the window
 may load (only Threshold's own).
 
-The UI's pure logic (the inbox, threads and when one is settled, how
+The UI's pure logic (the inbox and the stacks in it, threads and when one is settled, how
 far Claude has got with each note,
 Claude's questions and where each stands, finding a string or a
 whole token, drafts,

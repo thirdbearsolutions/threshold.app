@@ -2,6 +2,12 @@
 
 What changed in Threshold, newest first, for anyone deciding whether to update.
 
+## 2026-12-10
+
+### Added
+
+- You can now review a stack of pull requests, each built on the one below, as one entry in Threshold: its layers in order, each with its own verdict. Move between layers, read the whole stack as one diff, write a note for a different layer, or approve every layer at once. Needs the updated agent skill.
+
 ## 2026-12-09
 
 ### Fixed

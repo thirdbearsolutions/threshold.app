@@ -153,6 +153,24 @@ const handlers: Record<string, (a: any) => unknown> = {
     const p = handlers.cut_preview({}) as { branches: { chapter: number; title: string; name: string }[] };
     return p.branches.map((b, i) => ({ chapter: b.chapter, title: b.title, name: b.name, commit: `${"c0ffee1d2"}${i}`.padEnd(40, "a") }));
   },
+  // ?stack: every layer still waiting is approved, unless one was
+  // rejected; a note for another layer is kept on window.__toLayer.
+  approve_stack: () => {
+    const layers = reviews.filter((r: any) => r.stack);
+    const no = layers.find((r: any) => r.verdict === "rejected") as any;
+    if (no) throw `Layer ${no.layer} (${no.title}) was rejected, so the stack can't be approved as a whole. Approve the other layers one by one if you mean to.`;
+    for (const r of layers as any[]) if (!r.decided) { r.decided = true; r.verdict = "approved"; r.spoken++; }
+    if ((reviews[0] as any).verdict === "approved") events.push({ seq: events.length + 1, at_ms: Date.now(), from: "human", revision: "main...HEAD", kind: "verdict", verdict: "approved", reason: "Approved with the whole stack (3 layers).", digest: "9c1d" });
+    return reviews;
+  },
+  note_to_layer: (a) => {
+    const to = reviews.find((r: any) => r.path === a.to) as any;
+    if (!to || !to.stack) throw "that review is not a layer of this stack";
+    if (!String(a.text ?? "").trim()) throw "a note needs some text";
+    ((window as any).__toLayer ??= []).push({ to: a.to, text: a.text, about: a.about });
+    to.spoken++;
+    return reviews;
+  },
   delete_review: (a) => {
     const i = reviews.findIndex((x) => x.path === a.path);
     if (i < 0) throw "only a review in the inbox can be deleted";

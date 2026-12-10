@@ -15,6 +15,12 @@
 #   threshold-log attach <log> <file>           copy an image or video in beside the log;
 #                                               prints {"path":…,"media_type":…} to list
 #                                               under "attachments" (or "poster")
+#   threshold-log wait-stack <log> [seconds]    like wait, for every layer of <log>'s stack:
+#                                               reads each layer with something new, under
+#                                               a "== <log> (layer N)" line
+#   threshold-log restack <log> [note]          after merging a stack's layers up: a
+#                                               "revised" on every layer of <log>'s stack,
+#                                               each to its own revision, so all re-pin
 #
 # `append` fills in "seq", "at_ms" and "from":"agent" itself, and refuses
 # (exit 3) while a line the agent has not read is waiting, so a batch of
@@ -131,6 +137,7 @@ if (!r && v.kind !== "ack" && /(^|[^\\])"kind"\s*:\s*"ack"/.test(E)) r = "give \
 if (!r && ["seq", "at_ms", "from"].some(function (k) { return k in v })) r = "leave out seq, at_ms and from; they are filled in";
 if (!r && v.kind === "resolved" && !(typeof v.thread === "number" && v.thread >= 1 && /"thread"\s*:\s*[0-9]+\s*[,}]/.test(E))) r = "a resolved event needs \"thread\": the seq of a note in the thread, as a whole number";
 if (!r && v.kind === "ack" && !(["seen", "working", "done"].indexOf(v.state) >= 0 && Array.isArray(v.of) && v.of.length > 0 && v.of.every(function (n) { return typeof n === "number" && n >= 1 && n % 1 === 0 }) && /"of"\s*:\s*\[\s*[0-9]{1,15}(\s*,\s*[0-9]{1,15})*\s*\]/.test(E) && ["kind", "state", "of"].every(function (k) { return (E.match(new RegExp("\"" + k + "\"\\s*:", "g")) || []).length === 1 }))) r = "an ack needs \"state\": seen, working or done, and \"of\": a list of the seqs of the reviewer\u2019s notes it is about, as whole numbers";
+if (!r && v.kind === "brief" && ("stack" in v || "layer" in v) && !(typeof v.stack === "string" && v.stack.trim() === v.stack && v.stack && /"stack"\s*:\s*"[^"\\]*"/.test(E) && !/[\u0000-\u001f]/.test(v.stack) && v.stack.length <= 200 && (E.match(/"stack"\s*:/g) || []).length === 1 && (E.match(/"layer"\s*:/g) || []).length === 1 && typeof v.layer === "number" && v.layer >= 1 && v.layer % 1 === 0 && v.layer <= 4294967295 && /"layer"\s*:\s*[0-9]+\s*[,}]/.test(E))) r = "a brief that is a layer of a stack needs both \"stack\": the stack\u2019s name, one line with no quotes, backslashes or spaces at either end, given once and the same on every layer, and \"layer\": its place in the stack, given once, a whole number from 1 at the bottom";
 if (!r && v.kind === "revised" && (typeof v.to !== "string" || ("restart" in v && typeof v.restart !== "boolean"))) r = "a revised event needs \"to\": the revision as a string, and \"restart\", if given, must be true or false";
 if (!r && "attachments" in v && !(Array.isArray(v.attachments) && v.attachments.every(function (a) { return a && typeof a === "object" && !Array.isArray(a) && typeof a.path === "string" && /^\/.*\.assets\/[^\/.][^\/]*$/.test(a.path) && a.path.indexOf("/../") < 0 && ["image/png", "image/apng", "image/jpeg", "image/gif", "image/webp", "video/webm", "video/mp4"].indexOf(a.media_type) >= 0 && (a.caption == null || (typeof a.caption === "string" && !/\n/.test(a.caption))) && (a.poster == null || (typeof a.poster === "string" && /^\/.*\.assets\/[^\/.][^\/]*\.(png|jpe?g|gif|webp)$/i.test(a.poster) && a.poster.indexOf("/../") < 0)) }))) r = "\"attachments\" is a list of {\"path\": an absolute path to a file in the .assets folder beside the log, \"media_type\": image/png, image/apng, image/jpeg, image/gif, image/webp, video/webm or video/mp4, and if you like \"caption\": one line of text and \"poster\": a still image in the same folder}; threshold-log attach copies a file in and prints the path and type";
 if (!r && v.kind === "question" && !(typeof v.title === "string" && v.title.trim() && !/\n/.test(v.title) && ["text", "recommendation"].every(function (k) { return v[k] == null || typeof v[k] === "string" }) && (!("options" in v) || (Array.isArray(v.options) && v.options.every(function (o) { return typeof o === "string" }))) && (v.thread == null || (typeof v.thread === "number" && v.thread >= 1 && /"thread"\s*:\s*[0-9]+\s*[,}]/.test(E))))) r = "a question needs \"title\": one line of text; \"text\" and \"recommendation\", if given, are text, \"options\" a list of text, and \"thread\" the seq of a message, as a whole number";
@@ -188,6 +195,7 @@ elif any(k in v for k in ("seq", "at_ms", "from")): print("leave out seq, at_ms 
 elif v["kind"] == "resolved" and not (type(v.get("thread")) is int and v["thread"] >= 1): print("a resolved event needs \"thread\": the seq of a note in the thread, as a whole number")
 elif v["kind"] != "ack" and re.search(r"(^|[^\\])\"kind\"\s*:\s*\"ack\"", sys.argv[1]): print("give \"kind\" once")
 elif v["kind"] == "ack" and not (v.get("state") in ("seen", "working", "done") and isinstance(v.get("of"), list) and v["of"] and all(type(n) is int and 1 <= n < 10**15 for n in v["of"]) and all(len(re.findall(r"\"%s\"\s*:" % k, sys.argv[1])) == 1 for k in ("kind", "state", "of"))): print("an ack needs \"state\": seen, working or done, and \"of\": a list of the seqs of the reviewer\u2019s notes it is about, as whole numbers")
+elif v["kind"] == "brief" and ("stack" in v or "layer" in v) and not (isinstance(v.get("stack"), str) and v["stack"] and v["stack"].strip() == v["stack"] and re.search(r"\"stack\"\s*:\s*\"[^\"\\]*\"", sys.argv[1]) and not re.search(r"[\x00-\x1f]", v["stack"]) and len(v["stack"]) <= 200 and len(re.findall(r"\"stack\"\s*:", sys.argv[1])) == 1 and len(re.findall(r"\"layer\"\s*:", sys.argv[1])) == 1 and type(v.get("layer")) is int and 1 <= v["layer"] <= 4294967295): print("a brief that is a layer of a stack needs both \"stack\": the stack\u2019s name, one line with no quotes, backslashes or spaces at either end, given once and the same on every layer, and \"layer\": its place in the stack, given once, a whole number from 1 at the bottom")
 elif v["kind"] == "revised" and not (isinstance(v.get("to"), str) and type(v.get("restart", False)) is bool): print("a revised event needs \"to\": the revision as a string, and \"restart\", if given, must be true or false")
 elif "attachments" in v and not (isinstance(v["attachments"], list) and all(isinstance(a, dict) and isinstance(a.get("path"), str) and re.match(r"^/.*\.assets/[^/.][^/]*$", a["path"]) and "/../" not in a["path"] and a.get("media_type") in ("image/png", "image/apng", "image/jpeg", "image/gif", "image/webp", "video/webm", "video/mp4") and (a.get("caption") is None or isinstance(a["caption"], str) and "\n" not in a["caption"]) and (a.get("poster") is None or isinstance(a["poster"], str) and re.match(r"(?i)^/.*\.assets/[^/.][^/]*\.(png|jpe?g|gif|webp)$", a["poster"]) and "/../" not in a["poster"]) for a in v["attachments"])): print("\"attachments\" is a list of {\"path\": an absolute path to a file in the .assets folder beside the log, \"media_type\": image/png, image/apng, image/jpeg, image/gif, image/webp, video/webm or video/mp4, and if you like \"caption\": one line of text and \"poster\": a still image in the same folder}; threshold-log attach copies a file in and prints the path and type")
 elif v["kind"] == "question" and not (isinstance(v.get("title"), str) and v["title"].strip() and "\n" not in v["title"] and all(v.get(k) is None or isinstance(v[k], str) for k in ("text", "recommendation")) and ("options" not in v or isinstance(v["options"], list) and all(isinstance(o, str) for o in v["options"])) and (v.get("thread") is None or type(v["thread"]) is int and v["thread"] >= 1)): print("a question needs \"title\": one line of text; \"text\" and \"recommendation\", if given, are text, \"options\" a list of text, and \"thread\" the seq of a message, as a whole number")
@@ -217,6 +225,14 @@ elif v["kind"] == "bundle" and (len(re.findall(r"\"lines\"\s*:", sys.argv[1])) !
             && { ! has "$1" '"thread"' || has "$1" "\"thread\"$int" || has "$1" '"thread"[[:space:]]*:[[:space:]]*null'; } \
             && { ! has "$1" '"options"' || has "$1" '"options"[[:space:]]*:[[:space:]]*\['; } \
             && ! has "$1" '"(text|recommendation)"[[:space:]]*:[[:space:]]*[^"[:space:]n]'; then why=""; fi ;;
+        brief)
+          if has "$1" '"(stack|layer)"[[:space:]]*:'; then
+            why="a brief that is a layer of a stack needs both \"stack\": the stack's name, one line with no quotes, backslashes or spaces at either end, given once and the same on every layer, and \"layer\": its place in the stack, given once, a whole number from 1 at the bottom"
+            if has "$1" '"stack"[[:space:]]*:[[:space:]]*"[^"\\[:space:]]([^"\\]*[^"\\[:space:]])?"[[:space:]]*[,}]' \
+              && has "$1" '"layer"[[:space:]]*:[[:space:]]*[1-9][0-9]{0,8}[[:space:]]*[,}]' \
+              && [ "$(printf '%s' "$1" | grep -o '"stack"[[:space:]]*:' | wc -l)" -eq 1 ] \
+              && [ "$(printf '%s' "$1" | grep -o '"layer"[[:space:]]*:' | wc -l)" -eq 1 ]; then why=""; fi
+          fi ;;
         settled)
           why="a settled event needs \"question\": the seq of the question, as a whole number, and either \"resolved_by\": the seq of the note that answered it, or \"withdrawn\": true"
           if has "$1" "\"question\"$int" && { has "$1" "\"resolved_by\"$int" || has "$1" '"withdrawn"[[:space:]]*:[[:space:]]*true'; } \
@@ -226,7 +242,7 @@ elif v["kind"] == "bundle" and (len(re.findall(r"\"lines\"\s*:", sys.argv[1])) !
       esac ;;
     esac
     if [ -z "$why" ] && has "$1" '"attachments"' && ! attachments_ok "$1"; then why="\"attachments\" is a list of {\"path\": an absolute path to a file in the .assets folder beside the log, \"media_type\": image/png, image/apng, image/jpeg, image/gif, image/webp, video/webm or video/mp4, and if you like \"caption\": one line of text and \"poster\": a still image in the same folder}; threshold-log attach copies a file in and prints the path and type"; fi
-    [ -n "$why" ] || [ "$kind" = question ] || [ "$kind" = settled ] || [ "$kind" = ack ] || case "$1" in
+    [ -n "$why" ] || [ "$kind" = question ] || [ "$kind" = settled ] || [ "$kind" = ack ] || [ "$kind" = brief ] || case "$1" in
       *'"resolved"'*)
         if printf '%s' "$1" | grep -Eq '"thread"[[:space:]]*:[[:space:]]*[1-9][0-9]*[[:space:]]*[,}]'; then why=""; else why="a resolved event needs \"thread\": the seq of a note in the thread, as a whole number"; fi ;;
       *'"revised"'*)
@@ -253,6 +269,37 @@ elif v["kind"] == "bundle" and (len(re.findall(r"\"lines\"\s*:", sys.argv[1])) !
 # Whether the log ends mid-line: someone else's append is still landing.
 ends_mid_line() {
   [ -s "$log" ] && [ "$(tail -c 1 "$log" | od -An -c | tr -d ' ')" != '\n' ]
+}
+
+# A field of a log's newest brief: its text, for a field holding text.
+brief_field() {
+  grep -E '"kind"[[:space:]]*:[[:space:]]*"brief"' "$1" 2>/dev/null | tail -n 1 \
+    | sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*\"\([^\"\\\\]*\)\".*/\1/p"
+}
+
+# The layers of $log's stack, one "<layer> <path>" line each, bottom
+# first: the logs beside it whose newest brief names the same stack in
+# the same repo. Deleted reviews are left out. Fails if $log has no stack.
+stack_logs() {
+  stack=$(brief_field "$log" stack)
+  [ -n "$stack" ] || { echo "threshold-log: $log's brief names no \"stack\", so it has no other layers" >&2; return 2; }
+  repo=$(brief_field "$log" repo)
+  for f in "$(dirname "$log")"/*.jsonl; do
+    [ -f "$f" ] || continue
+    [ "$(brief_field "$f" stack)" = "$stack" ] && [ "$(brief_field "$f" repo)" = "$repo" ] || continue
+    grep -q '^deleted' "$f.cursor" 2>/dev/null && continue
+    n=$(grep -E '"kind"[[:space:]]*:[[:space:]]*"brief"' "$f" | tail -n 1 | sed -n 's/.*"layer"[[:space:]]*:[[:space:]]*\([0-9]*\).*/\1/p')
+    printf '%s %s\n' "${n:-0}" "$f"
+  done | LC_ALL=C sort -k1,1n -k2,2
+}
+
+# Unread lines in log $1, by its own cursor.
+unread_in() {
+  c=0
+  [ -f "$1.cursor" ] && c=$(tr -dc '0-9' < "$1.cursor")
+  # Complete lines only, as `wait` counts them: one still being written
+  # is not there yet.
+  head -n "$(wc -l < "$1" | tr -d ' ')" "$1" | awk -v c="${c:-0}" -v re="$AGENT" 'NR>c && $0 !~ re {n++} END{print n+0}'
 }
 
 case "$cmd" in
@@ -389,6 +436,108 @@ case "$cmd" in
       cp "$src" "$dir/.$hash.$$.part" && mv "$dir/.$hash.$$.part" "$dest" || { rm -f "$dir/.$hash.$$.part"; echo "threshold-log: could not copy $src into $dir" >&2; exit 1; }
     fi
     printf '{"path":"%s","media_type":"%s"}\n' "$dest" "$type"
+    ;;
+  wait-stack)
+    # The reviewer may write in any layer, and a note sent "for" another
+    # layer lands in that layer's log, so one wait watches them all.
+    deleted && say_deleted
+    [ -f "$log" ] || { echo "threshold-log: no log at $log" >&2; exit 1; }
+    limit=${3:-0}
+    case "$limit" in
+      ''|*[!0-9]*) echo "threshold-log: the time limit is a whole number of seconds" >&2; exit 2 ;;
+    esac
+    stack_logs > /dev/null || exit 2
+    start=$(date +%s)
+    while :; do
+      found=0
+      old_ifs=$IFS
+      IFS='
+'
+      for entry in $(stack_logs); do
+        f=${entry#* }
+        [ "$(unread_in "$f")" -gt 0 ] || continue
+        found=1
+        IFS=$old_ifs
+        echo "== $f (layer ${entry%% *})"
+        sh "$0" read "$f"
+        IFS='
+'
+      done
+      IFS=$old_ifs
+      [ "$found" -eq 1 ] && exit 0
+      if [ "$limit" -gt 0 ] && [ $(( $(date +%s) - start )) -ge "$limit" ]; then
+        echo "threshold-log: nothing new in any layer after ${limit}s; wait again" >&2
+        exit 124
+      fi
+      sleep 2
+    done
+    ;;
+  restack)
+    # A stack is kept in step by merging each layer up into the one above,
+    # which moves every layer's commits. Each layer is its own review, so
+    # each needs a "revised" to be pinned again. This writes them all, each
+    # to that layer's own revision, or none: a layer with an unread line
+    # from the reviewer stops it before anything is written.
+    [ $# -ge 2 ] && [ $# -le 3 ] || usage
+    deleted && say_deleted
+    [ -f "$log" ] || { echo "threshold-log: no log at $log" >&2; exit 1; }
+    note=${3:-}
+    # Checked before any layer is touched: one line of plain text.
+    if [ -n "$(printf '%s' "$note" | tr -d '\040-\176\200-\377')" ]; then
+      echo "threshold-log: the note must be one line of text, with no tabs; nothing was written" >&2; exit 2
+    fi
+    layers=$(stack_logs) || exit 2
+    stack=$(brief_field "$log" stack)
+    # Every layer is checked before any is written.
+    old_ifs=$IFS
+    IFS='
+'
+    plan=""
+    for entry in $layers; do
+      f=${entry#* }
+      n=${entry%% *}
+      u=$(unread_in "$f")
+      if [ "$u" -gt 0 ]; then
+        IFS=$old_ifs
+        echo "threshold-log: layer $n ($f) has $u unread line(s) from the reviewer or Threshold. Nothing was written." >&2
+        echo "threshold-log: run: $0 read $f" >&2
+        exit 3
+      fi
+      # The revision the layer is about now: the last it was revised to,
+      # or else the one its brief was sent with.
+      to=$(grep -E '"kind"[[:space:]]*:[[:space:]]*"revised"' "$f" | tail -n 1 | sed -n 's/.*"to"[[:space:]]*:[[:space:]]*"\([^"\\]*\)".*/\1/p')
+      [ -n "$to" ] || to=$(grep -E '"kind"[[:space:]]*:[[:space:]]*"brief"' "$f" | tail -n 1 | sed -n 's/.*"revision"[[:space:]]*:[[:space:]]*"\([^"\\]*\)".*/\1/p')
+      if [ -z "$to" ]; then
+        IFS=$old_ifs
+        echo "threshold-log: layer $n ($f) names no revision; send it a \"revised\" with \"to\" yourself. Nothing was written." >&2
+        exit 2
+      fi
+      plan="$plan$n $to $f
+"
+    done
+    IFS=$old_ifs
+    [ -n "$plan" ] || { echo "threshold-log: found no layers of \"$stack\"" >&2; exit 2; }
+    esc=$(printf '%s' "${note:-merged up: the stack is restacked}" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')
+    IFS='
+'
+    count=0
+    for entry in $plan; do
+      n=${entry%% *}
+      rest=${entry#* }
+      to=${rest%% *}
+      f=${rest#* }
+      IFS=$old_ifs
+      if ! sh "$0" append "$f" "{\"kind\":\"revised\",\"to\":\"$to\",\"note\":\"$esc\"}"; then
+        if [ "$count" -eq 0 ]; then echo "threshold-log: stopped at layer $n ($f); nothing was written" >&2
+        else echo "threshold-log: stopped at layer $n ($f); the $count layer(s) below it were revised" >&2; fi
+        exit 1
+      fi
+      count=$((count + 1))
+      IFS='
+'
+    done
+    IFS=$old_ifs
+    echo "threshold-log: revised $count layer(s) of \"$stack\"; Threshold pins each again within a few seconds" >&2
     ;;
   *)
     usage

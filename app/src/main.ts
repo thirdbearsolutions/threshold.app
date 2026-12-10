@@ -4,14 +4,14 @@
 
 import type { BundlePayload, Pairing, PhoneStatus, UiPlace, Update, Chapter, ChapterState, Decision, DiffFile, DiffSize, HunkRef, LineAnchor, Mark, NotificationTarget, Pin, Place, ReviewSummary, DiffFacts, SessionEvent, Verdict } from "./api";
 import { attachmentsLabel, brokenLabel, isVideo, stepIndex } from "./media";
-import { activeReview, chapterStates, decide, hasSession, loadPlace, savePlace, initialRepo, initialRevision, lineAnchors, listDecisions, listReviews, fileText, loadBundle, loadDiff, markChapter, nativeNotifications, notify, openReview, phonePairing, phoneRevoke, phoneStatus, pickRepoFolder, postNote, reviewRepo, reviewSizes, sessionEvents, setArchived, deleteReview, fileImage, updateReady, restartForUpdate, skillStatus, installSkill, revealSkill, startSample, isSample, openExternal, resolveThread, answerQuestion, saveAttachment, attachmentImage, cutPreview, cutBranches, type Attachment, type CutBranch, type CutPreview, type SkillStatus } from "./api";
+import { activeReview, chapterStates, decide, hasSession, loadPlace, savePlace, initialRepo, initialRevision, lineAnchors, listDecisions, listReviews, fileText, loadBundle, loadDiff, markChapter, nativeNotifications, notify, openReview, phonePairing, phoneRevoke, phoneStatus, pickRepoFolder, postNote, reviewRepo, reviewSizes, sessionEvents, setArchived, deleteReview, fileImage, updateReady, restartForUpdate, approveStack, noteToLayer, type About, skillStatus, installSkill, revealSkill, startSample, isSample, openExternal, resolveThread, answerQuestion, saveAttachment, attachmentImage, cutPreview, cutBranches, type Attachment, type CutBranch, type CutPreview, type SkillStatus } from "./api";
 import { branchList, cutOffer, shellWord } from "./cut";
 import { listen } from "@tauri-apps/api/event";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { gapsAround, layout, open as openGap, sizeOf, spanOf, STEP, type Gap, type Opened } from "./context";
 import { DraftMemory } from "./drafts";
 import { ACK_MARK, ackOf, openThreads, pendingText, unseenDue, repeatedFlags, resolutionOf, splitAtRestart } from "./threads";
-import { arrange, projectName, projectsIn, type InboxView } from "./inbox";
+import { apart, arrange, collapseStacks, firstToRead, layerLabel, layersOf, numberingProblems, projectName, projectsIn, rejectedBelow, type InboxView } from "./inbox";
 import { countRefs, fileRun, hunkRows, pathOf, runsOf, type FileRun, type HunkEntry } from "./outline";
 import { ScrollMemory } from "./scroll";
 import { changesOf, isMarkdown, proseText, renderMarkdown, renderProse, renderProseInline, resolveRepoPath } from "./markdown";
@@ -96,6 +96,14 @@ const state = {
   // Diff size of each waiting review, by path. Arrives after the list.
   sizes: {} as Record<string, DiffSize>,
   activeReview: null as string | null,
+  // Reading a stack's whole change, first layer's base to last layer's
+  // head, from the layer named here; null otherwise. See enterWholeStack.
+  wholeStack: null as { back: string } | null,
+  // Where each composer's note goes when it isn't the layer on screen:
+  // another layer of the same stack, by draft key.
+  noteTargets: {} as Record<string, string>,
+  // The Approve-all question is open under the action bar.
+  confirmApproveAll: false,
   showInbox: true,
   // The inbox, or what has been archived. Not remembered: the archive is
   // somewhere you visit, and reopening on it would hide what is waiting.
@@ -811,7 +819,8 @@ function renderLightbox(): HTMLElement | "" {
 
 /** Reviews waiting on a decision. Archived ones have been put away. */
 function waitingCount(): number {
-  return state.reviews.filter((r) => !r.decided && !r.archived).length;
+  // A stack waiting is one thing waiting, as the list shows it.
+  return collapseStacks(state.reviews.filter((r) => !r.archived)).filter((r) => !r.decided).length;
 }
 
 function currentReviewTitle(): string {
@@ -955,7 +964,10 @@ async function selectReview(r: ReviewSummary): Promise<void> {
     find.current = -1;
   }
   state.confirmDelete = null;
+  state.confirmApproveAll = false;
+  state.noteTargets = {};
   rememberPlace();
+  state.wholeStack = null;
   state.activeReview = r.path;
   scroll.load(`${r.path}|`, state.place.scroll[r.path]);
   // Both panes' positions belong to the review they were in.
@@ -990,7 +1002,9 @@ async function selectReview(r: ReviewSummary): Promise<void> {
 
 async function openFolder(): Promise<void> {
   const folder = await pickRepoFolder();
-  if (folder) await loadFor(folder);
+  if (!folder) return;
+  state.wholeStack = null;
+  await loadFor(folder);
 }
 
 async function toggleStaged(staged: boolean): Promise<void> {
@@ -1705,10 +1719,11 @@ function renderComposer(): HTMLElement {
   return h(
     "div",
     { class: "composer-row" },
-    composer(key, "Ask about this line, or say what should change. Enter to send, Esc to cancel.", 2, () => {
+    composer(key, noteTargetFor(key) ? `For ${layerLabel(noteTargetFor(key)!)}: about this line. Enter to send, Esc to cancel.` : "Ask about this line, or say what should change. Enter to send, Esc to cancel.", 2, () => {
       state.composing = null;
-      void send(key, { file: at.file, line: at.line, content: at.content });
+      void submitNote(key, { file: at.file, line: at.line, content: at.content });
     }, cancel),
+    layerPicker(key),
   );
 }
 
@@ -2295,6 +2310,312 @@ function cancelDelete(): void {
  *  wrote it — a crashed or closed session leaves a review you can still
  *  open, read in full, and decide. Or archive, when it does not need a
  *  decision at all. How it is arranged is inbox.ts. */
+// ---- Stacks ------------------------------------------------------------
+//
+// A stack of PRs arrives as one review per layer (inbox.ts). Here: the
+// strip of layers over the reading pane, the whole stack as one diff, a
+// note written on one layer for another, and approving every layer at once.
+
+/** The layers of the open review's stack, bottom first; [] for a review
+ *  on its own. */
+function stackLayers(): ReviewSummary[] {
+  return layersOf(state.reviews, state.wholeStack?.back ?? state.activeReview);
+}
+
+/** The other layer a composer's note goes to, or null for this one. */
+function noteTargetFor(key: string): ReviewSummary | null {
+  const to = state.noteTargets[key];
+  return to && to !== state.activeReview ? stackLayers().find((r) => r.path === to) ?? null : null;
+}
+
+/** Under a composer in a stack: which layer the note is for. */
+function layerPicker(key: string): HTMLElement | "" {
+  const layers = stackLayers();
+  if (layers.length < 2 || !state.activeReview) return "";
+  const to = noteTargetFor(key)?.path ?? state.activeReview;
+  return h(
+    "label",
+    { class: "layer-picker", title: "Write this on another layer of the stack. It goes into that layer's conversation, as a note on that layer, saying it was written here and about which line." },
+    h("span", { text: "For" }),
+    h(
+      "select",
+      {
+        class: "field layer-select",
+        onChange: (e) => {
+          const v = (e.target as HTMLSelectElement).value;
+          if (v === state.activeReview) delete state.noteTargets[key];
+          else state.noteTargets[key] = v;
+          // Back to the box, with what was typed in it.
+          drafts.focus(key);
+          render();
+        },
+      },
+      ...layers.map((r) => h("option", { value: r.path, text: r.path === state.activeReview ? `${layerLabel(r)} (this one)` : layerLabel(r), selected: r.path === to })),
+    ),
+  );
+}
+
+/** Send what a composer holds: to this layer as usual, or to the other
+ *  layer the reviewer picked for it. */
+async function submitNote(key: string, at: { file?: string | null; line?: number | null; content?: string | null } = {}): Promise<void> {
+  const to = noteTargetFor(key);
+  if (!to) {
+    await send(key, at);
+    return;
+  }
+  // Images are saved beside the layer on screen, so they can't go with a
+  // note to another layer; never dropped without a word.
+  await savingImages.get(imageKey(key));
+  if ((pendingImages.get(imageKey(key)) ?? []).length) {
+    state.error = "Images stay with the layer on screen. Send them here, or remove them to send the note to another layer.";
+    render();
+    return;
+  }
+  const taken = drafts.take(key);
+  const text = taken.trim();
+  if (!text) {
+    drafts.putBack(key, taken);
+    return;
+  }
+  const about: About | null = at.file && at.line != null ? { file: at.file, line: at.line, content: at.content ?? null } : null;
+  try {
+    const list = await noteToLayer(to.path, text, about);
+    // Said here, so not news when the inbox notices it. Only that layer:
+    // anything new elsewhere still is.
+    const sent = list.find((r) => r.path === to.path);
+    if (sent) state.seenEvents.set(sent.path, sent.spoken);
+    state.reviews = list;
+    delete state.noteTargets[key];
+    notice(`Sent to ${layerLabel(to)}`, to.path);
+  } catch (e) {
+    drafts.putBack(key, taken);
+    state.error = String(e);
+  }
+  render();
+}
+
+/** A short-lived line at the foot of the window, opening `path` on a
+ *  click. For something the reviewer just did, so never a notification. */
+function notice(text: string, path: string | null = null): void {
+  const id = ++toastId;
+  state.toasts.push({ id, text, path: path ?? undefined, thread: null });
+  setTimeout(() => {
+    state.toasts = state.toasts.filter((t) => t.id !== id);
+    render();
+  }, 5000);
+}
+
+/** The first layer's base and the last layer's head, once both are
+ *  pinned: the whole stack as one diff. */
+function wholeStackEnds(layers: ReviewSummary[]): { base: string; head: string } | null {
+  const bottom = layers[0]?.pin;
+  const top = layers[layers.length - 1]?.pin;
+  return bottom && top ? { base: bottom.base, head: top.head } : null;
+}
+
+/** Read where the stack ends up: one diff from the bottom layer's base to
+ *  the top layer's head. Read-only, like a repo opened by hand: verdicts
+ *  and notes belong to the layers, and the strip leads back to them. */
+async function enterWholeStack(): Promise<void> {
+  const layers = stackLayers();
+  const ends = wholeStackEnds(layers);
+  const back = state.activeReview;
+  const repo = state.repoPath;
+  if (!ends || !back || !repo) return;
+  if (find.open) closeFind();
+  rememberPlace();
+  state.wholeStack = { back };
+  state.activeReview = null;
+  state.session = false;
+  state.events = [];
+  state.history = [];
+  state.bundle = null;
+  state.composing = null;
+  state.chatThread = null;
+  state.openThread = null;
+  state.confirmApproveAll = false;
+  state.view2 = "files";
+  state.staged = false;
+  // Two object ids: the same diff however the branches move.
+  state.revision = `${ends.base}..${ends.head}`;
+  await loadFor(repo);
+}
+
+/** Back to the layer the whole stack was opened from. */
+async function leaveWholeStack(): Promise<void> {
+  const r = state.reviews.find((x) => x.path === state.wholeStack?.back);
+  if (r) await selectReview(r);
+  else {
+    state.wholeStack = null;
+    render();
+  }
+}
+
+/** A verdict's mark on a layer, and what a layer is built on. */
+function stepMark(r: ReviewSummary, layers: ReviewSummary[]): { cls: string; mark: string; why: string } {
+  if (r.verdict === "approved") return { cls: " approved", mark: "✓", why: "approved" };
+  if (r.verdict === "rejected") return { cls: " rejected", mark: "✗", why: "rejected" };
+  const below = rejectedBelow(layers, r.path);
+  if (below) return { cls: " on-rejected", mark: "!", why: `built on layer ${below.layer}, which you rejected` };
+  return { cls: "", mark: "", why: "no verdict yet" };
+}
+
+/** The layers in order, each a way to open it. */
+function renderStackSteps(layers: ReviewSummary[], current: string | null): HTMLElement {
+  return h(
+    "ol",
+    { class: "stack-steps" },
+    ...layers.map((r) => {
+      const m = stepMark(r, layers);
+      return h(
+        "li",
+        {},
+        h(
+          "button",
+          {
+            class: `stack-step${r.path === current ? " current" : ""}${m.cls}`,
+            title: `${layerLabel(r)}${r.revision ? ` (${r.revision})` : ""}: ${m.why}`,
+            "aria-current": r.path === current ? "page" : undefined,
+            onClick: () => { if (r.path !== current) void openLayer(r); },
+          },
+          h("span", { class: "stack-step-n", text: String(r.layer ?? "?") }),
+          h("span", { class: "stack-step-title", text: r.title }),
+          m.mark ? h("span", { class: "stack-step-mark", text: m.mark }) : "",
+        ),
+      );
+    }),
+  );
+}
+
+/** Open another layer, keeping the keyboard where it was: on the strip
+ *  over the code, or on the stack's layers in the list. */
+async function openLayer(r: ReviewSummary): Promise<void> {
+  const inList = !!document.activeElement?.closest(".inbox");
+  const onStrip = !!document.activeElement?.closest(".stack-bar");
+  await selectReview(r);
+  if (inList) state.showInbox = true;
+  render();
+  if (inList || onStrip) document.querySelector<HTMLElement>(`${inList ? ".inbox" : ".stack-bar"} .stack-step.current`)?.focus();
+}
+
+/** Over the reading pane of a layer, or of the whole stack: every layer,
+ *  the way to the next and previous, the whole stack as one diff, and
+ *  what one layer says about another. */
+function renderStackBar(): HTMLElement | "" {
+  const layers = stackLayers();
+  if (!layers.length) return "";
+  const at = state.wholeStack ? -1 : layers.findIndex((r) => r.path === state.activeReview);
+  const prev = at > 0 ? layers[at - 1] : null;
+  const next = at >= 0 && at < layers.length - 1 ? layers[at + 1] : null;
+  const ends = wholeStackEnds(layers);
+  const me = at >= 0 ? layers[at] : null;
+  const below = me ? rejectedBelow(layers, me.path) : null;
+  const notes: HTMLElement[] = [];
+  if (below) notes.push(h("div", { class: "stack-note bad", text: `This layer is built on ${layerLabel(below)}, which you rejected. What you approve here may change once that is fixed.` }));
+  for (const { below: b, above: a } of apart(layers)) {
+    notes.push(h("div", { class: "stack-note", text: `Layer ${a.layer} isn't built on layer ${b.layer} as it stands: layer ${b.layer} has changed and wasn't merged up, so layer ${a.layer} shows code that is no longer underneath it. Ask Claude to merge it up and restack.` }));
+  }
+  for (const p of numberingProblems(layers)) notes.push(h("div", { class: "stack-note", text: `The layers are numbered oddly: ${p}.` }));
+  return h(
+    "div",
+    { class: "stack-bar" },
+    h(
+      "div",
+      { class: "stack-row" },
+      h("span", { class: "stack-name", title: `${layers.length} reviews sent as one stack, read bottom up. Each layer has its own narrative, conversation and verdict.` }, h("span", { class: "stack-glyph", text: "☰" }), layers[0].stack ?? ""),
+      h("button", { class: "btn ghost small stack-prev", text: "‹", title: prev ? `Layer below: ${layerLabel(prev)}` : "This is the bottom layer", disabled: !prev, onClick: () => { if (prev) void openLayer(prev); } }),
+      renderStackSteps(layers, me?.path ?? null),
+      h("button", { class: "btn ghost small stack-next", text: "›", title: next ? `Layer above: ${layerLabel(next)}` : me ? "This is the top layer" : "", disabled: !next, onClick: () => { if (next) void openLayer(next); } }),
+      h("button", {
+        class: `toggle-btn stack-whole${state.wholeStack ? " active" : ""}`,
+        text: "Whole stack",
+        title: state.wholeStack
+          ? "Back to the layer you were reading"
+          : ends
+            ? `Everything the stack changes in one diff: layer ${layers[0].layer}'s base to layer ${layers[layers.length - 1].layer}'s head`
+            : "Ready once the bottom and top layers are pinned, a few seconds after they arrive",
+        disabled: !state.wholeStack && !ends,
+        onClick: () => void (state.wholeStack ? leaveWholeStack() : enterWholeStack()),
+      }),
+    ),
+    ...notes,
+  );
+}
+
+/** Under the whole stack's diff, in place of a verdict. */
+function renderWholeStackFoot(): HTMLElement {
+  const back = state.reviews.find((r) => r.path === state.wholeStack?.back);
+  return h(
+    "div",
+    { class: "stack-foot" },
+    h("p", { class: "muted", text: "This is where the whole stack ends up. Each layer is approved or rejected on its own page." }),
+    back ? h("button", { class: "btn small", text: `Back to ${layerLabel(back)}`, onClick: () => void leaveWholeStack() }) : "",
+  );
+}
+
+/** Approve every layer still waiting, each against its own pinned diff,
+ *  after saying which. Offered on any layer of a stack with more than
+ *  one layer waiting, or one waiting besides this one. */
+function renderApproveAll(): HTMLElement | "" {
+  const layers = stackLayers();
+  // A layer put away is the reviewer's to bring back, not to approve in passing.
+  const waiting = layers.filter((r) => !r.decided && !r.archived && !(r.path === state.activeReview && state.decided));
+  if (layers.length < 2 || !waiting.length || (waiting.length === 1 && waiting[0].path === state.activeReview)) return "";
+  const rejected = layers.find((r) => r.verdict === "rejected");
+  const split = apart(layers)[0];
+  const why = rejected
+    ? `Layer ${rejected.layer} was rejected.`
+    : split
+      ? `Layer ${split.above.layer} isn't built on layer ${split.below.layer} as it stands.`
+      : waiting.some((r) => !r.pin)
+        ? `Layer ${waiting.find((r) => !r.pin)!.layer} isn't pinned yet.`
+        : "";
+  const askBtn = h("button", {
+    class: "btn small approve-all",
+    text: `Approve all ${waiting.length} waiting layer${waiting.length === 1 ? "" : "s"}…`,
+    disabled: state.submitting || !!why,
+    title: why ? `${why} The stack can't be approved as a whole; decide the layers one by one.` : "Approve every layer that has no verdict yet. Each verdict names that layer's own pinned diff.",
+    onClick: () => { state.confirmApproveAll = true; render(); document.querySelector<HTMLElement>(".approve-all-cancel")?.focus(); },
+  });
+  if (!state.confirmApproveAll || why) return h("div", { class: "approve-all-row" }, askBtn, why ? h("span", { class: "approve-all-why muted", text: why }) : "");
+  const cancel = () => { state.confirmApproveAll = false; render(); document.querySelector<HTMLElement>(".approve-all")?.focus(); };
+  return h(
+    "div",
+    { class: "approve-all-confirm", role: "group", "aria-label": "Approve every layer", onKeyDown: (e) => { if ((e as KeyboardEvent).key === "Escape") { e.preventDefault(); e.stopPropagation(); cancel(); } } },
+    h("p", { text: `Approve ${waiting.length === 1 ? "this layer" : `these ${waiting.length} layers`}, each as it is pinned now:` }),
+    h("ul", {}, ...waiting.map((r) => h("li", { text: layerLabel(r) }))),
+    h(
+      "div",
+      { class: "approve-all-actions" },
+      h("button", { class: "btn small primary", text: waiting.length === 1 ? "Approve it" : `Approve ${waiting.length} layers`, disabled: state.submitting, onClick: () => void approveAll() }),
+      h("button", { class: "btn small ghost approve-all-cancel", text: "Cancel", onClick: cancel }),
+    ),
+  );
+}
+
+async function approveAll(): Promise<void> {
+  state.submitting = true;
+  state.error = null;
+  render();
+  try {
+    const before = stackLayers();
+    const list = await approveStack();
+    // The verdicts are news to no one; only the layers just decided.
+    for (const r of list) if (before.some((l) => l.path === r.path && !l.decided) && r.decided) state.seenEvents.set(r.path, r.spoken);
+    state.reviews = list;
+    state.confirmApproveAll = false;
+    const me = list.find((r) => r.path === state.activeReview);
+    if (me?.verdict) state.decided = me.verdict;
+    if (state.session) state.events = visibleEvents(await sessionEvents());
+    notice("Every layer of the stack is approved");
+  } catch (e) {
+    state.error = String(e);
+  } finally {
+    state.submitting = false;
+    render();
+  }
+}
+
 function renderInbox(): HTMLElement {
   const view = state.inboxView;
   const grouping = state.place.inbox_group === "project" ? "project" : "date";
@@ -2373,16 +2694,55 @@ function renderInbox(): HTMLElement {
       ),
     );
 
+  // A stack: one row standing for every layer, opening on the layer to
+  // read next, with the layers in order under it, each with its verdict.
+  const stackRow = (entry: ReviewSummary) => {
+    const layers = entry.layers ?? [];
+    const open = firstToRead(layers);
+    const waiting = layers.filter((r) => !r.decided);
+    const sized = waiting.map((r) => state.sizes[r.path]).filter(Boolean);
+    const here = layers.some((r) => r.path === state.activeReview);
+    return [
+      h(
+        "div",
+        { class: `review-row stack-entry${here ? " active" : ""}${entry.decided ? " decided" : ""}` },
+        h(
+          "button",
+          { class: "review-open", title: `Opens ${layerLabel(open)}`, onClick: () => void selectReview(open) },
+          h("div", { class: "review-title" }, h("span", { class: "stack-glyph", text: "☰" }), entry.title),
+          h(
+            "div",
+            { class: "review-meta" },
+            h("span", { class: "review-layers", text: `${layers.length} layer${layers.length === 1 ? "" : "s"}` }),
+            entry.repo && grouping !== "project" ? h("span", { class: "review-repo", text: projectName(entry.repo) }) : "",
+            h("span", { class: "review-age", text: ago(entry.last_at_ms) }),
+          ),
+          sized.length
+            ? h("div", { class: "review-size", title: "The layers still waiting, added up" }, ...sizeParts(sized.reduce((n, x) => n + x.added, 0), sized.reduce((n, x) => n + x.removed, 0)))
+            : "",
+        ),
+        h("button", {
+          class: "review-archive",
+          text: "Archive",
+          title: "Put every layer away without approving or rejecting. A layer comes back if Claude says anything more in it.",
+          onClick: () => void (async () => { for (const r of layers) await archive(r, true); })(),
+        }),
+      ),
+      renderStackSteps(layers, state.activeReview),
+    ];
+  };
+
   // The row is a container, not a button: opening the review and archiving
   // it are two actions, and a button inside a button is not a thing.
-  const row = (r: ReviewSummary) => [
+  const row = (r: ReviewSummary): (HTMLElement | string)[] => r.layers ? stackRow(r) : [
     h(
       "div",
       { class: `review-row${state.activeReview === r.path ? " active" : ""}${r.decided ? " decided" : ""}${r.archived ? " archived" : ""}` },
       h(
         "button",
         { class: "review-open", title: r.path, onClick: () => void selectReview(r) },
-        h("div", { class: "review-title", text: r.title }),
+        // A layer listed on its own (archived) says which stack it is of.
+        h("div", { class: "review-title", text: r.stack && r.layer ? `${r.stack} · ${layerLabel(r)}` : r.title }),
         h(
           "div",
           { class: "review-meta" },
@@ -3657,7 +4017,8 @@ function renderChannel(): HTMLElement {
     h(
       "div",
       { class: "chat-foot" },
-      composer("global", "Message Claude about the whole change…", 2, () => void send("global"), () => (document.activeElement as HTMLElement | null)?.blur()),
+      composer("global", noteTargetFor("global") ? `Message Claude about ${layerLabel(noteTargetFor("global")!)}…` : "Message Claude about the whole change…", 2, () => void submitNote("global"), () => (document.activeElement as HTMLElement | null)?.blur()),
+      layerPicker("global"),
     ),
   );
 }
@@ -3745,8 +4106,11 @@ function renderChatThread(rootSeq: number): HTMLElement {
 }
 
 function renderActionBar(): HTMLElement {
+  if (state.wholeStack) return renderWholeStackFoot();
   if (state.decided) {
-    return h("div", { class: `decided decided-${state.decided}`, text: state.decided === "approved" ? "Approved" : "Rejected" });
+    const verdict = h("div", { class: `decided decided-${state.decided}`, text: state.decided === "approved" ? "Approved" : "Rejected" });
+    const all = renderApproveAll();
+    return all ? h("div", { class: "decided-wrap" }, verdict, all) : verdict;
   }
   return h(
     "div",
@@ -3771,6 +4135,7 @@ function renderActionBar(): HTMLElement {
       h("button", { class: "btn danger", text: "Reject", disabled: state.submitting, onClick: () => { if (state.reason.trim()) void submitDecision("rejected"); else { state.error = "A rejection needs a reason."; render(); } } }),
       h("button", { class: "btn primary", text: "Approve", disabled: state.submitting, onClick: () => void submitDecision("approved") }),
     ),
+    renderApproveAll(),
   );
 }
 
@@ -3978,13 +4343,21 @@ function render(): void {
           state.repoPath ? h("span", { class: "crumb-repo", text: state.repoPath.split("/").pop() ?? "" }) : "",
           crumbSize(),
         )
-      : state.repoPath
-        ? h("div", { class: "crumb" }, h("div", { class: "repo-path muted", text: state.repoPath }), crumbSize())
-        : "",
+      : state.wholeStack
+        ? h(
+            "div",
+            { class: "crumb" },
+            h("span", { class: "crumb-title", text: `${stackLayers()[0]?.stack ?? "Stack"} · the whole stack` }),
+            state.repoPath ? h("span", { class: "crumb-repo", text: state.repoPath.split("/").pop() ?? "" }) : "",
+            crumbSize(),
+          )
+        : state.repoPath
+          ? h("div", { class: "crumb" }, h("div", { class: "repo-path muted", text: state.repoPath }), crumbSize())
+          : "",
     // Working tree, staged and the revision field are for reading a repo
     // yourself (File ▸ Open Folder…). Inside an agent's review they would
     // only swap out the diff the review is about.
-    state.repoPath && !state.activeReview
+    state.repoPath && !state.activeReview && !state.wholeStack
       ? h(
           "div",
           { class: "toggle-group" },
@@ -3992,7 +4365,7 @@ function render(): void {
           h("button", { class: `toggle-btn${state.staged && !state.revision ? " active" : ""}`, text: "Staged", onClick: () => void toggleStaged(true) }),
         )
       : "",
-    state.repoPath && !state.activeReview
+    state.repoPath && !state.activeReview && !state.wholeStack
       ? h("input", {
           class: `field rev-field${state.revision ? " active" : ""}`,
           placeholder: "revision, e.g. main...HEAD",
@@ -4084,7 +4457,7 @@ function render(): void {
               // list, the narrative has a table of contents. Same slot,
               // same job — know where you are, jump somewhere else.
               state.view2 === "narrative" ? renderToc() : renderFileList(),
-              h("div", { class: "reading" }, renderDrift(), renderModeBar(), state.view2 === "narrative" ? renderNarrative() : renderDiffView()),
+              h("div", { class: "reading" }, renderStackBar(), renderDrift(), renderModeBar(), state.view2 === "narrative" ? renderNarrative() : renderDiffView()),
               // Inside the review pane, so it covers the code and not the
               // conversation beside it.
               renderThreadModal(),
@@ -4101,7 +4474,7 @@ function render(): void {
         : h(
             "div",
             { class: "solo" },
-            h("div", { class: "main-col" }, renderFind(), renderFileList(), h("div", { class: "reading" }, renderDrift(), renderDiffView())),
+            h("div", { class: "main-col" }, renderFind(), renderFileList(), h("div", { class: "reading" }, renderStackBar(), renderDrift(), renderDiffView())),
             h("div", { class: "footer" }, renderFacts(state.summary), renderActionBar()),
           ),
     );

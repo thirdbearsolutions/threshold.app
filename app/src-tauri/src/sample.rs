@@ -168,6 +168,8 @@ pub(crate) fn create(root: &Path, inbox: &Path, stamp: &str) -> Result<PathBuf, 
             "I have not run the command against a full set of covers, which is worth a second look".into(),
         ],
         repo: Some(repo_str),
+        stack: None,
+        layer: None,
     })?;
     append(Body::Bundle { chapters })?;
     for (file, content, flag, text) in FLAGS {

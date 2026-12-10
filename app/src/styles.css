@@ -1083,3 +1083,59 @@ button.link:hover { text-decoration: underline; }
 .ack-mark.working { color: var(--accent); }
 .note-pending.ack-working { color: var(--accent); }
 .note-pending.ack-unseen { color: var(--danger); font-style: normal; }
+
+/* --- Stacks ----------------------------------------------------------- */
+
+/* The layers of a stack, in order, over the reading pane: where you are,
+   what each layer's verdict is, and the way to the whole stack. */
+.stack-bar { padding: 8px 14px; border-bottom: 1px solid var(--line); background: var(--bg-2); flex: 0 0 auto; }
+.stack-row { display: flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; }
+.stack-name { flex: 0 1 auto; min-width: 0; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: var(--fs-sm); margin-right: 4px; }
+.stack-glyph { color: var(--muted); margin-right: 6px; font-weight: 400; }
+/* The steps take a line of their own when the pane is too narrow for
+   them beside the name and buttons, rather than shrinking out of sight. */
+.stack-steps { display: flex; gap: 4px; list-style: none; margin: 0; padding: 0; min-width: 0; flex: 1 1 260px; overflow-x: auto; order: 3; }
+.stack-bar .stack-steps { order: 5; flex-basis: 100%; }
+.stack-steps li { flex: 0 1 auto; min-width: 44px; display: flex; }
+/* The layer on screen keeps its name; the others give way to their number. */
+.stack-steps li:has(.current) { flex-shrink: 0; max-width: 60%; }
+.stack-bar .stack-name { flex: 1 1 auto; }
+.stack-step { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; max-width: 200px; overflow: hidden; padding: 3px 8px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--bg); font-size: var(--fs-xs); color: var(--text); }
+.stack-step:hover { background: var(--bg-3); }
+.stack-step.current { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.stack-step-n { font-family: var(--mono); color: var(--muted); flex: 0 0 auto; }
+.stack-step-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.stack-step-mark { flex: 0 0 auto; font-weight: 700; }
+.stack-step.approved .stack-step-mark { color: var(--success); }
+.stack-step.rejected .stack-step-mark { color: var(--danger); }
+.stack-step.on-rejected { border-style: dashed; border-color: color-mix(in srgb, var(--danger) 55%, transparent); }
+.stack-step.on-rejected .stack-step-mark { color: var(--danger); }
+.stack-whole { flex: 0 0 auto; border: 1px solid var(--line); }
+.stack-whole:disabled { opacity: 0.5; cursor: default; }
+.stack-note { margin-top: 6px; font-size: var(--fs-sm); color: var(--attention); }
+.stack-note.bad { color: var(--danger); }
+.stack-foot { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.stack-foot p { margin: 0; }
+
+/* In the inbox: the stack's own row, then its layers under it. */
+.inbox .stack-steps { flex-direction: column; gap: 0; padding: 0 0 6px 24px; border-bottom: 1px solid var(--line-soft); overflow: visible; }
+.inbox .stack-step { max-width: none; width: 100%; border: none; border-left: 2px solid transparent; border-radius: 0; background: transparent; padding: 3px 8px; }
+.inbox .stack-step:hover { background: var(--bg-3); }
+.inbox .stack-step.current { box-shadow: none; border-left-color: var(--accent); background: var(--bg-3); }
+.inbox .stack-step.on-rejected { border-left: 2px dashed color-mix(in srgb, var(--danger) 55%, transparent); }
+.stack-entry { border-bottom: none; }
+.review-layers { color: var(--muted); white-space: nowrap; flex: 0 0 auto; }
+
+/* Which layer a note is for, under its box. */
+.layer-picker { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: var(--fs-xs); color: var(--muted); }
+.layer-select { flex: 1 1 auto; min-width: 0; padding: 2px 6px; font-size: var(--fs-xs); }
+
+/* Approving every layer: a button under the verdict, then a question. */
+.decided-wrap { padding-bottom: 12px; }
+.decided-wrap > .approve-all-row, .decided-wrap > .approve-all-confirm { margin: 0 14px; }
+.approve-all-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.approve-all-why { font-size: var(--fs-xs); }
+.approve-all-confirm { margin-top: 8px; padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--approve) 45%, transparent); border-radius: var(--r-md); background: var(--bg-2); font-size: var(--fs-sm); }
+.approve-all-confirm p { margin: 0 0 4px; }
+.approve-all-confirm ul { margin: 0 0 8px; padding-left: 18px; }
+.approve-all-actions { display: flex; gap: 6px; }

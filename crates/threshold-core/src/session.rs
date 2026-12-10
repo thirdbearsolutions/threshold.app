@@ -85,6 +85,16 @@ pub enum Body {
         /// Optional so logs written before the inbox existed still load.
         #[serde(default)]
         repo: Option<String>,
+        /// The stack this review is a layer of, when it is one: the same
+        /// text on every layer's brief. A stack of four PRs, each on the
+        /// one below, is four reviews with one `stack` and layers 1–4, so
+        /// each layer keeps its own pin, narrative, flags and verdict,
+        /// and Threshold lists them as one entry read in order.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stack: Option<String>,
+        /// Where this review sits in its stack, from 1 at the bottom.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer: Option<u32>,
     },
     /// A human comment that is deliberately *not* a decision. Attached to
     /// a line when `file` is set, general otherwise.
@@ -994,16 +1004,20 @@ pub fn current_bundle(path: &Path, revision: Option<&str>) -> Option<Vec<Chapter
 /// revised review would keep rendering the diff it was pinned to and the
 /// agent's fix would never appear.
 pub fn current_pin(path: &Path, revision: Option<&str>) -> Option<(crate::pin::Pin, String)> {
-    let events = read(path);
+    pin_in(&read(path), revision)
+}
+
+/// [`current_pin`], for a log already read.
+pub fn pin_in(events: &[Event], revision: Option<&str>) -> Option<(crate::pin::Pin, String)> {
     let revised_at = events
         .iter()
         .rev()
         .find(|e| matches!(e.body, Body::Revised { .. }))
         .map(|e| e.seq)
         .unwrap_or(0);
-    events.into_iter().rev().find_map(|e| match e.body {
+    events.iter().rev().find_map(|e| match &e.body {
         Body::Pinned { base, head, digest } if e.revision.as_deref() == revision && e.seq > revised_at => {
-            Some((crate::pin::Pin { base, head }, digest))
+            Some((crate::pin::Pin { base: base.clone(), head: head.clone() }, digest.clone()))
         }
         _ => None,
     })
@@ -1109,6 +1123,8 @@ mod tests {
             summary: "Uploads every cover and deletes the local copy.".into(),
             implications: vec!["Irreversible: the local files are deleted".into()],
             repo: Some("/tmp/repo".into()),
+            stack: None,
+            layer: None,
         }
     }
 
@@ -1792,7 +1808,7 @@ mod tests {
         assert_eq!(current_view(&read(&p)).len(), 9, "a review never re-sent is all view");
 
         append(&p, Author::Agent, rev.clone(), Body::Revised { to: "main...HEAD".into(), note: Some("re-sent".into()), restart: true }).unwrap(); // 10
-        append(&p, Author::Agent, rev.clone(), Body::Brief { title: "Second go".into(), summary: "s".into(), implications: vec![], repo: Some("/tmp/repo".into()) }).unwrap(); // 11
+        append(&p, Author::Agent, rev.clone(), Body::Brief { title: "Second go".into(), summary: "s".into(), implications: vec![], repo: Some("/tmp/repo".into()), stack: None, layer: None }).unwrap(); // 11
         let events = read(&p);
         assert_eq!(restarted_at(&events), 10);
         let view: Vec<u64> = current_view(&events).iter().map(|e| e.seq).collect();
@@ -1803,7 +1819,7 @@ mod tests {
         assert_eq!(skipped_notes(&events).iter().map(|e| e.seq).collect::<Vec<_>>(), vec![7], "the agent re-sent past an unanswered note");
         assert!(current_bundle(&p, rev.as_deref()).is_none(), "the old narrative is not offered under the same spec");
         assert_eq!(current_repo(&events).as_deref(), Some("/tmp/repo"));
-        append(&p, Author::Agent, rev.clone(), Body::Brief { title: "Third go".into(), summary: "s".into(), implications: vec![], repo: Some("/tmp/other".into()) }).unwrap();
+        append(&p, Author::Agent, rev.clone(), Body::Brief { title: "Third go".into(), summary: "s".into(), implications: vec![], repo: Some("/tmp/other".into()), stack: None, layer: None }).unwrap();
         append(&p, Author::Agent, rev.clone(), Body::Bundle { chapters: vec![] }).unwrap();
         assert_eq!(current_repo(&read(&p)).as_deref(), Some("/tmp/repo"), "the first brief since the re-send names the repo");
         assert!(current_bundle(&p, rev.as_deref()).is_some(), "a bundle sent with the re-send is");

@@ -305,3 +305,19 @@ if (splitParam != null) {
     chapters.push({ title: "Tidying the imports", summary: "`os` and `settings` are no longer used here; `storage` is.", hunks: [{ ...hunk("stacks/covers.py"), lines: [1, 3] } as any] });
   }
 }
+
+// ?stack: the review is the middle layer of a three-layer stack, each
+// layer pinned on the head of the one below. ?stack=rejected has the
+// bottom layer rejected; ?stack=apart has it fixed and not merged up, so
+// the middle layer no longer sits on it; ?stack=approved has it approved.
+export const stackParam = typeof location !== "undefined" ? new URLSearchParams(location.search).get("stack") : null;
+if (stackParam != null) {
+  const name = "Covers into storage";
+  const bottom = { path: "2026-10-28-100000-storage-client.jsonl", title: "Add a storage client", repo: REPO, revision: "main...storage-client", decided: false, last_at_ms: t - 600_000, events: 6, spoken: 5, archived: false,
+    stack: name, layer: 1, verdict: null as string | null, pin: { base: "0a1b2c3d4e", head: stackParam === "apart" ? "3f9e1c2b7b" : "3f9e1c2b7a" } };
+  if (stackParam === "rejected" || stackParam === "approved") { bottom.decided = true; bottom.verdict = stackParam; }
+  Object.assign(reviews[0], { stack: name, layer: 2, revision: "storage-client...move-covers", pin: { base: "3f9e1c2b7a", head: "a71d0b4e19" } });
+  const top = { path: "2026-10-28-103000-drop-covers-dir.jsonl", title: "Drop the covers folder setting", repo: REPO, revision: "move-covers...drop-covers-dir", decided: false, last_at_ms: t - 120_000, events: 4, spoken: 3, archived: false,
+    stack: name, layer: 3, verdict: null, pin: { base: "a71d0b4e19", head: "5e6f7a8b9c" } };
+  reviews.splice(1, 0, bottom as any, top as any);
+}

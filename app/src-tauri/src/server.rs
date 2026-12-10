@@ -193,6 +193,16 @@ async fn pair(State(ctx): State<Ctx>, Json(req): Json<PairRequest>) -> ApiResult
     Ok(Json(PairResponse { credential, device, machine }))
 }
 
+/// A review's title on the phone. A layer of a stack says which, since
+/// the phone lists each layer as a review of its own: "Covers · layer 2:
+/// Move the files".
+fn phone_title(r: &threshold_core::ReviewSummary) -> String {
+    match (&r.stack, r.layer) {
+        (Some(stack), Some(n)) => format!("{stack} · layer {n}: {}", r.title),
+        _ => r.title.clone(),
+    }
+}
+
 /// One row of the phone's inbox. The repo is only its last component: the
 /// phone needs to know which project, not where your home directory is.
 #[derive(Serialize)]
@@ -214,7 +224,7 @@ async fn reviews(_: Paired, State(ctx): State<Ctx>) -> ApiResult<Vec<ReviewRow>>
                 Some(ReviewRow {
                     name: r.path.file_name()?.to_string_lossy().into_owned(),
                     project: r.repo.as_deref().and_then(|p| std::path::Path::new(p).file_name()).map(|n| n.to_string_lossy().into_owned()),
-                    title: r.title,
+                    title: phone_title(&r),
                     revision: r.revision,
                     decided: r.decided,
                     archived: r.archived,
@@ -459,7 +469,7 @@ fn threads_in(inbox: &std::path::Path) -> Threads {
                 Body::Brief { summary, .. } => Some(summary.clone()),
                 _ => None,
             });
-            out.fresh.push(FreshReview { review: name.clone(), title: r.title.clone(), project: project.clone(), summary: summary.unwrap_or_default(), flags, at_ms: r.last_at_ms });
+            out.fresh.push(FreshReview { review: name.clone(), title: phone_title(&r), project: project.clone(), summary: summary.unwrap_or_default(), flags, at_ms: r.last_at_ms });
         }
         // Numbered over the whole log, as everywhere else: Q2 stays Q2
         // after a re-send.
@@ -496,7 +506,7 @@ fn threads_in(inbox: &std::path::Path) -> Threads {
                     _ => None,
                 })
                 .collect();
-            out.threads.push(ThreadCard { review: name.clone(), title: r.title.clone(), project: project.clone(), root: root.seq, file, line, code, chapter, flag, resolved: threshold_core::resolution(&events, root.seq), question: questions.iter().find(|q| q.seq == root.seq).map(|q| q.number), messages });
+            out.threads.push(ThreadCard { review: name.clone(), title: phone_title(&r), project: project.clone(), root: root.seq, file, line, code, chapter, flag, resolved: threshold_core::resolution(&events, root.seq), question: questions.iter().find(|q| q.seq == root.seq).map(|q| q.number), messages });
         }
     }
     out
@@ -815,7 +825,7 @@ mod tests {
         run(&["commit", "-qam", "change"]);
 
         let inbox = tempfile::tempdir().unwrap();
-        let brief = Body::Brief { title: "t".into(), summary: "s".into(), implications: vec![], repo: Some(repo.path().to_str().unwrap().into()) };
+        let brief = Body::Brief { title: "t".into(), summary: "s".into(), implications: vec![], repo: Some(repo.path().to_str().unwrap().into()), stack: None, layer: None };
         threshold_core::append_event(&inbox.path().join("r.jsonl"), Author::Agent, Some("main...HEAD".into()), brief).unwrap();
 
         let data = tempfile::tempdir().unwrap();
@@ -1012,7 +1022,7 @@ mod tests {
         threshold_core::append_event(&p, Author::Agent, None, Body::Reply { text: "heads up".into(), in_reply_to: None }).unwrap();
 
         // A second review nobody has spoken in.
-        let brief = Body::Brief { title: "fresh one".into(), summary: "s".into(), implications: vec![], repo: Some("/x/proj".into()) };
+        let brief = Body::Brief { title: "fresh one".into(), summary: "s".into(), implications: vec![], repo: Some("/x/proj".into()), stack: None, layer: None };
         threshold_core::append_event(&w.ctx.inbox.join("s.jsonl"), Author::Agent, None, brief).unwrap();
 
         let (status, body) = call(&w, "GET", "/api/threads", None, true, None).await;
