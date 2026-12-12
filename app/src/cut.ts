@@ -23,7 +23,7 @@ export function branchList(made: CutBranch[]): string {
  *  mentions a "Not cut cleanly" section only when some commit has one. */
 export function madeNote(p: Pick<CutPreview, "problems">): string {
   return p.problems.length
-    ? "Each commit message names its chapter, and says what wasn't cut cleanly where something wasn't."
+    ? "Each commit message names its chapter, and any with something not cut cleanly says what."
     : "Each commit message names its chapter.";
 }
 

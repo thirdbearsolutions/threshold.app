@@ -27,5 +27,5 @@ test("a copied command quotes what a shell would split", () => {
 test("the made line mentions what wasn't cut cleanly only when something wasn't", () => {
   assert.equal(madeNote({ problems: [] }), "Each commit message names its chapter.");
   assert.doesNotMatch(madeNote({ problems: [] }), /cut cleanly/);
-  assert.match(madeNote({ problems: ["a lockfile is spread across chapters 2 and 3."] }), /wasn't cut cleanly/);
+  assert.match(madeNote({ problems: ["a lockfile is spread across chapters 2 and 3."] }), /not cut cleanly/);
 });
