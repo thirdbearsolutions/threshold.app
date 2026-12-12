@@ -498,7 +498,7 @@ impl CutPlan {
 
 /// A branch name for chapter `n` (1-based) of `of`: `<prefix>/NN-<slug>`,
 /// the slug from the title in lower-case ASCII letters, digits and
-/// dashes, at most 40 characters. Numbered so the stack sorts in order.
+/// dashes, at most 40 characters and cut at a whole word. Numbered so the stack sorts in order.
 pub fn branch_name(prefix: &str, n: usize, of: usize, title: &str) -> String {
     let mut slug = String::new();
     // Accented Latin letters lose their accents; other letters, which have
@@ -532,10 +532,27 @@ pub fn branch_name(prefix: &str, n: usize, of: usize, title: &str) -> String {
         } else if !slug.is_empty() && !slug.ends_with('-') {
             slug.push('-');
         }
-        if slug.len() >= 40 {
+        // One past the limit, to tell whether the 40th character ends a word.
+        if slug.len() > 40 {
             break;
         }
     }
+    let slug = if slug.len() > 40 {
+        let head = &slug[..40];
+        // Cut at the last whole word. When that would keep less than half
+        // the limit (one long word after a short one, or a single word
+        // longer than the limit), cut where the limit falls instead.
+        if slug.as_bytes()[40] == b'-' {
+            head
+        } else {
+            match head.rfind('-') {
+                Some(i) if i >= 20 => &head[..i],
+                _ => head,
+            }
+        }
+    } else {
+        &slug
+    };
     let slug = slug.trim_end_matches('-');
     let width = of.to_string().len().max(2);
     if slug.is_empty() {
@@ -683,6 +700,31 @@ mod tests {
         assert_eq!(branch_name("t", 3, 3, "Ünïcödé façade"), "t/03-unicode-facade");
         assert_eq!(branch_name("t", 2, 3, "日本語のタイトル"), "t/02");
         assert!(branch_name("t", 1, 1, &"word ".repeat(30)).len() <= "t/01-".len() + 40);
+    }
+
+    #[test]
+    fn a_long_title_is_cut_at_a_whole_word() {
+        assert_eq!(
+            branch_name("t", 2, 9, "The rules where claims and closes are recorded"),
+            "t/02-the-rules-where-claims-and-closes-are"
+        );
+        assert_eq!(
+            branch_name("t", 7, 9, "CLI: project update flags and project show output"),
+            "t/07-cli-project-update-flags-and-project"
+        );
+        // A word that ends exactly at the limit is kept.
+        assert_eq!(branch_name("t", 1, 1, &format!("{} tail", "a".repeat(40))), format!("t/01-{}", "a".repeat(40)));
+        assert_eq!(branch_name("t", 1, 1, &format!("{} {} tail", "b".repeat(9), "c".repeat(30))), format!("t/01-{}-{}", "b".repeat(9), "c".repeat(30)));
+        // One word longer than the limit has nowhere else to be cut.
+        assert_eq!(branch_name("t", 1, 1, &"x".repeat(60)), format!("t/01-{}", "x".repeat(40)));
+        // A short word before a long one keeps the long one's start rather
+        // than shrinking to the short word.
+        assert_eq!(
+            branch_name("t", 4, 9, "Fix reallyLongGeneratedIdentifierNameForTheClient"),
+            "t/04-fix-reallylonggeneratedidentifiernamefor"
+        );
+        // Punctuation runs don't leave a trailing dash.
+        assert_eq!(branch_name("t", 1, 1, "abcdefghij abcdefghij abcdefghij abcdefg -- more"), "t/01-abcdefghij-abcdefghij-abcdefghij-abcdefg");
     }
 
     #[test]

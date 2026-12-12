@@ -132,7 +132,15 @@ const handlers: Record<string, (a: any) => unknown> = {
   cut_preview: () => {
     if (cutParam === "refused") throw "1 change is in no chapter, so no branch would hold it";
     const prefix = `threshold/${REVIEW.replace(/\.jsonl$/, "")}`;
-    const slug = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40).replace(/-$/, "");
+    // branch_name's length rule (ASCII titles only; the app also drops accents):
+    // at most 40 characters, at a whole word unless that keeps under 20.
+    const slug = (t: string) => {
+      const s = t.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+      if (s.length <= 40) return s;
+      const head = s.slice(0, 40);
+      const i = head.lastIndexOf("-");
+      return (s[40] === "-" || i < 20 ? head : head.slice(0, i)).replace(/-$/, "");
+    };
     const branches = chapters.map((c, i) => {
       const own = files.filter((f) => c.hunks.some((r) => r.file === path(f)));
       return { chapter: i + 1, title: c.title, name: `${prefix}/${String(i + 1).padStart(2, "0")}-${slug(c.title)}`, added: own.reduce((n, f) => n + f.additions, 0), removed: own.reduce((n, f) => n + f.deletions, 0), files: own.map(path) };

@@ -211,6 +211,15 @@ skim this" is a real chapter and does that job honestly.
 
 Chapters may overlap when a hunk genuinely serves two purposes.
 
+**Keep generated files with the change that produces them.** A rebuilt
+bundle, a regenerated client or a snapshot belongs in the chapter whose
+source change makes it, not in a "mechanical" chapter at the end. If the
+reviewer cuts the review into branches, each branch then ships output
+that matches its source; otherwise an earlier branch builds and passes
+while carrying the old output. When one rebuild serves several chapters,
+it can only go in one of them, so say in that chapter's summary that the
+output is ahead of or behind the branches around it.
+
 **Split a hunk when it holds two unrelated changes.** git joins changes
 that sit within a few lines of each other into one hunk, so a new helper
 and an unrelated table above it can come out as a single `@@`. Don't move
@@ -662,8 +671,10 @@ not be pinned; treat it as covering only what the log says was reviewed.
 review's chapters into a stack of branches in the repo, one per chapter,
 each on the one before:
 `threshold/<log name without .jsonl>/01-<chapter title>`, `02-…`, and so
-on. Branch N holds the pinned base plus exactly chapters 1 to N, and the
-last is the reviewed change. Nothing about this is written to the log,
+on, the title in lower case with dashes and shortened to 40 characters
+(at a whole word where it can), so match a branch to its chapter by its number. Branch
+N holds the pinned base plus exactly chapters 1 to N, and the last is
+the reviewed change. Nothing about this is written to the log,
 so you only know if the reviewer tells you; list them with
 `git branch --list 'threshold/<log name>/*'`. Threshold won't cut a
 review again while any branch is under that prefix, so what's listed is
@@ -673,7 +684,12 @@ one stack. When asked to check or open PRs from them:
   range and not necessarily `main`'s tip; each commit message says which
   commit the stack starts from. Open each PR against the branch before it.
 - Build and test each branch in order. The cut is textual: a chapter can
-  need code a later one adds.
+  need code a later one adds, and a generated file (a built bundle, a
+  regenerated client) in a later chapter than its source leaves the
+  earlier branches with the old output; one rebuild that serves several
+  chapters is ahead of the source on some branch whichever chapter holds
+  it. Rebuild it on each branch, or tell the reviewer which branches carry
+  output that doesn't match their source.
 - Read each commit message: a "Not cut cleanly" section there says what
   Threshold couldn't split, such as a lockfile spread across chapters.
 - A chapter with nothing of its own gets an empty commit; GitHub won't
