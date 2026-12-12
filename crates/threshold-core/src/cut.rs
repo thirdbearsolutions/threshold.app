@@ -539,13 +539,14 @@ pub fn branch_name(prefix: &str, n: usize, of: usize, title: &str) -> String {
     }
     let slug = if slug.len() > 40 {
         let head = &slug[..40];
-        // Cut at the last whole word; a single word longer than the limit
-        // has no boundary to cut at, so it is cut where the limit falls.
+        // Cut at the last whole word. When that would keep less than half
+        // the limit (one long word after a short one, or a single word
+        // longer than the limit), cut where the limit falls instead.
         if slug.as_bytes()[40] == b'-' {
             head
         } else {
             match head.rfind('-') {
-                Some(i) if i > 0 => &head[..i],
+                Some(i) if i >= 20 => &head[..i],
                 _ => head,
             }
         }
@@ -716,6 +717,12 @@ mod tests {
         assert_eq!(branch_name("t", 1, 1, &format!("{} {} tail", "b".repeat(9), "c".repeat(30))), format!("t/01-{}-{}", "b".repeat(9), "c".repeat(30)));
         // One word longer than the limit has nowhere else to be cut.
         assert_eq!(branch_name("t", 1, 1, &"x".repeat(60)), format!("t/01-{}", "x".repeat(40)));
+        // A short word before a long one keeps the long one's start rather
+        // than shrinking to the short word.
+        assert_eq!(
+            branch_name("t", 4, 9, "Fix reallyLongGeneratedIdentifierNameForTheClient"),
+            "t/04-fix-reallylonggeneratedidentifiernamefor"
+        );
         // Punctuation runs don't leave a trailing dash.
         assert_eq!(branch_name("t", 1, 1, "abcdefghij abcdefghij abcdefghij abcdefg -- more"), "t/01-abcdefghij-abcdefghij-abcdefghij-abcdefg");
     }

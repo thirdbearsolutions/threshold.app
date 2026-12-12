@@ -672,7 +672,7 @@ review's chapters into a stack of branches in the repo, one per chapter,
 each on the one before:
 `threshold/<log name without .jsonl>/01-<chapter title>`, `02-…`, and so
 on, the title in lower case with dashes and shortened to 40 characters
-at a whole word, so match a branch to its chapter by its number. Branch
+(at a whole word where it can), so match a branch to its chapter by its number. Branch
 N holds the pinned base plus exactly chapters 1 to N, and the last is
 the reviewed change. Nothing about this is written to the log,
 so you only know if the reviewer tells you; list them with

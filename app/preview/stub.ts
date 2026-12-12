@@ -132,13 +132,14 @@ const handlers: Record<string, (a: any) => unknown> = {
   cut_preview: () => {
     if (cutParam === "refused") throw "1 change is in no chapter, so no branch would hold it";
     const prefix = `threshold/${REVIEW.replace(/\.jsonl$/, "")}`;
-    // As threshold-core's branch_name: at most 40 characters, cut at a whole word.
+    // branch_name's length rule (ASCII titles only; the app also drops accents):
+    // at most 40 characters, at a whole word unless that keeps under 20.
     const slug = (t: string) => {
       const s = t.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
       if (s.length <= 40) return s;
       const head = s.slice(0, 40);
       const i = head.lastIndexOf("-");
-      return (s[40] === "-" || i <= 0 ? head : head.slice(0, i)).replace(/-$/, "");
+      return (s[40] === "-" || i < 20 ? head : head.slice(0, i)).replace(/-$/, "");
     };
     const branches = chapters.map((c, i) => {
       const own = files.filter((f) => c.hunks.some((r) => r.file === path(f)));

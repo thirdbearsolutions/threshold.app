@@ -6,11 +6,11 @@ What changed in Threshold, newest first, for anyone deciding whether to update.
 
 ### Fixed
 
-- Cut into branches no longer chops long chapter titles mid-word in branch names, so `02-the-rules-where-claims-and-closes-are-re` is now `02-the-rules-where-claims-and-closes-are`. The message after cutting only mentions a "Not cut cleanly" section when a commit actually has one.
+- Cut into branches now ends long branch names at a whole word, so `02-the-rules-where-claims-and-closes-are-re` is now `02-the-rules-where-claims-and-closes-are`. The message after cutting only mentions a "Not cut cleanly" section when a commit actually has one.
 
 ### Changed
 
-- Your agent now keeps generated files, such as a rebuilt bundle, in the same chapter as the change that produces them, so each branch you cut ships output that matches its code. Reinstall the agent's instructions (user guide, chapter 3).
+- Your agent now keeps generated files, such as a rebuilt bundle, in the same chapter as the change that produces them, and says when one rebuild serves several chapters, so a branch you cut doesn't quietly ship output that doesn't match its code. Reinstall the agent's instructions (user guide, chapter 3).
 
 ## 2026-12-10
 
