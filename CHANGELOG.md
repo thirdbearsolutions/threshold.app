@@ -7,11 +7,11 @@ What changed in Threshold, newest first, for anyone deciding whether to update.
 ### Fixed
 
 - When you turn a review's chapters into branches, long branch names now end at a whole word: `02-the-rules-where-claims-and-closes-are-re` becomes `02-the-rules-where-claims-and-closes-are`.
-- After making those branches, Threshold no longer says the commit messages list parts it couldn't split cleanly between chapters unless one actually does.
+- After making those branches, Threshold now points you to a list of parts it couldn't split cleanly between chapters only when a commit message actually has one.
 
 ### Changed
 
-- Your agent now puts a generated file, such as a rebuilt bundle, in the same chapter as the code that produces it. When one rebuild serves several chapters, the chapter's summary says so. Without this, a branch made from an earlier chapter could ship an old bundle. Reinstall the agent's instructions to get this (user guide, chapter 3).
+- Your agent now puts a generated file, such as a rebuilt bundle, in the same chapter as the code that produces it. When one rebuild serves several chapters, the summary of the chapter holding it says so. Without this, a branch made from an earlier chapter could ship an old bundle. Reinstall the agent's instructions to get this (user guide, chapter 3).
 
 ## 2026-12-10
 
