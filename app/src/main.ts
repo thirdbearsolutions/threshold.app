@@ -5,7 +5,7 @@
 import type { BundlePayload, Pairing, PhoneStatus, UiPlace, Update, Chapter, ChapterState, Decision, DiffFile, DiffSize, HunkRef, LineAnchor, Mark, NotificationTarget, Pin, Place, ReviewSummary, DiffFacts, SessionEvent, Verdict } from "./api";
 import { attachmentsLabel, brokenLabel, isVideo, stepIndex } from "./media";
 import { activeReview, chapterStates, decide, hasSession, loadPlace, savePlace, initialRepo, initialRevision, lineAnchors, listDecisions, listReviews, fileText, loadBundle, loadDiff, markChapter, nativeNotifications, notify, openReview, phonePairing, phoneRevoke, phoneStatus, pickRepoFolder, postNote, reviewRepo, reviewSizes, sessionEvents, setArchived, deleteReview, fileImage, updateReady, restartForUpdate, approveStack, noteToLayer, type About, skillStatus, installSkill, revealSkill, startSample, isSample, openExternal, resolveThread, answerQuestion, saveAttachment, attachmentImage, cutPreview, cutBranches, type Attachment, type CutBranch, type CutPreview, type SkillStatus } from "./api";
-import { branchList, cutOffer, shellWord } from "./cut";
+import { branchList, cutOffer, madeNote, shellWord } from "./cut";
 import { listen } from "@tauri-apps/api/event";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { gapsAround, layout, open as openGap, sizeOf, spanOf, STEP, type Gap, type Opened } from "./context";
@@ -3093,7 +3093,7 @@ function renderCut(): HTMLElement | "" {
     foot = [close("Close")];
   } else if (c.phase === "done") {
     body = [
-      h("p", { class: "cut-intro", text: `Made ${n(c.made.length, "branch", "branches")} in ${c.preview.repo}, each on the one before. Each commit message names its chapter and what wasn't cut cleanly. Your checkout is as it was.` }),
+      h("p", { class: "cut-intro", text: `Made ${n(c.made.length, "branch", "branches")} in ${c.preview.repo}, each on the one before. ${madeNote(c.preview)} Your checkout is as it was.` }),
       rows(c.preview, c.made),
       problems(c.preview),
     ];

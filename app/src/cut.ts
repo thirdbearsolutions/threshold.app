@@ -1,7 +1,7 @@
 // Cutting a review's chapters into a stack of branches: the parts of it
 // that are plain logic, kept out of main.ts so they can be tested.
 
-import type { CutBranch } from "./api";
+import type { CutBranch, CutPreview } from "./api";
 
 /** Whether the contents list offers the cut, and what its button says
  *  when it can't be used yet. Threshold's backend checks all of this
@@ -17,6 +17,14 @@ export function cutOffer(chapters: number, unbundled: number, pinned: boolean): 
  *  order, ready to paste to an agent or a terminal. */
 export function branchList(made: CutBranch[]): string {
   return [...made].sort((a, b) => a.chapter - b.chapter).map((b) => b.name).join("\n");
+}
+
+/** What the "Made N branches" line says about the commit messages. It
+ *  mentions a "Not cut cleanly" section only when some commit has one. */
+export function madeNote(p: Pick<CutPreview, "problems">): string {
+  return p.problems.length
+    ? "Each commit message names its chapter, and says what wasn't cut cleanly where something wasn't."
+    : "Each commit message names its chapter.";
 }
 
 /** `s` as one word for a POSIX shell, for a command the reviewer copies. */

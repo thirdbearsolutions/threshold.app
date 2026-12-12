@@ -160,7 +160,8 @@ diff:
 - **Cutting into branches.** **Cut into branches…**, under the chapters,
   turns the narrative into a stack: one branch per chapter, each on the
   one before, starting from the pinned base, named
-  `threshold/<review>/01-<chapter>` and so on. Branch N holds exactly
+  `threshold/<review>/01-<chapter>` and so on, the chapter title cut at
+  a whole word within 40 characters. Branch N holds exactly
   chapters 1 to N, and the last is checked to be the reviewed change. It
   lists what can't be cut cleanly before making anything: a change two
   chapters claim, a lockfile or migration split across chapters, a
