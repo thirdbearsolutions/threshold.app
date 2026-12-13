@@ -226,12 +226,10 @@ at the end. That covers more than build output:
 
 To find them, look for a `generated` path, a "do not edit" header, or a
 repo script or CI check that regenerates files and fails when they
-differ. That check is also the test of your order: run it as a chapter's
-branch would be, and if it changes files the chapter doesn't hold, the
-output is in the wrong chapter. If the reviewer cuts the review into
-branches, each branch then ships output that matches its source;
-otherwise an earlier branch builds and passes while carrying the old
-output, or fails a client check until the last branch. When one rebuild
+differ. Ask of each: which chapter's change makes the generator write
+this? Put it there. Otherwise, once the reviewer cuts the review into
+branches, every branch before the generated files fails that check or
+ships old output. When one rebuild
 serves several chapters, it can only go in one of them, so say in that
 chapter's summary that the output is ahead of or behind the branches
 around it.
@@ -258,6 +256,9 @@ and when the header reads `+N,0` (nothing left on the new side, as with
 `-U0`), git's `N` is the line above, so its removals count at `N + 1`.
 A range may include unchanged lines, and parts may overlap; only the
 changes in it matter.
+
+One chapter can take several parts of the same hunk, when the lines
+between them belong elsewhere.
 
 The reviewer sees each part with a few unchanged lines around it, marked
 as part of a hunk. Coverage counts changed lines for a split hunk: a
