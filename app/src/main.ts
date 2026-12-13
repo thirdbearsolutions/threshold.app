@@ -4,7 +4,7 @@
 
 import type { BundlePayload, Pairing, PhoneStatus, UiPlace, Update, Chapter, ChapterState, Decision, DiffFile, DiffSize, HunkRef, LineAnchor, Mark, NotificationTarget, Pin, Place, ReviewSummary, DiffFacts, SessionEvent, Verdict } from "./api";
 import { attachmentsLabel, brokenLabel, isVideo, stepIndex } from "./media";
-import { pinState, reposLabel, type RepoView } from "./repos";
+import { pinState, reposLabel, shortName, type RepoView } from "./repos";
 import { activeReview, chapterStates, decide, hasSession, loadPlace, savePlace, initialRepo, initialRevision, lineAnchors, listDecisions, listReviews, fileText, loadBundle, loadDiff, markChapter, nativeNotifications, notify, openReview, phonePairing, phoneRevoke, phoneStatus, pickRepoFolder, postNote, reviewRepo, reviewSizes, sessionEvents, setArchived, deleteReview, fileImage, updateReady, restartForUpdate, approveStack, noteToLayer, type About, skillStatus, installSkill, revealSkill, startSample, isSample, openExternal, resolveThread, answerQuestion, saveAttachment, attachmentImage, cutPreview, cutBranches, type Attachment, type CutBranch, type CutPreview, type SkillStatus } from "./api";
 import { branchList, cutOffer, madeNote, shellWord } from "./cut";
 import { listen } from "@tauri-apps/api/event";
@@ -1269,7 +1269,7 @@ function renderOutline(runs: FileRun[], files: boolean): HTMLElement | string {
             "button",
             { class: "outline-file", "data-nav-run": String(k), title: run.path, onClick: () => jumpWithin(`[data-run="${k}"]`) },
             statusBadge(run.file.status),
-            h("span", { class: "outline-name", text: run.path.slice(run.path.lastIndexOf("/") + 1) }),
+            h("span", { class: "outline-name", text: shortName(run.path, state.repos.length > 0) }),
             h("span", { class: "outline-counts" }, ...(run.file.binary ? [h("span", { text: "binary" })] : [h("span", { class: "file-stat added", text: `+${run.added}` }), h("span", { class: "file-stat removed", text: `−${run.removed}` })])),
           )
         : "",
@@ -2754,7 +2754,7 @@ function renderInbox(): HTMLElement {
           { class: "review-meta" },
           // The project is the section heading when grouped by it.
           r.repo && grouping !== "project" ? h("span", { class: "review-repo", text: projectName(r.repo) }) : "",
-          reposLabel(r.repos) ? h("span", { class: "review-repo", title: "One review across these repositories", text: reposLabel(r.repos) }) : "",
+          reposLabel(r.repos) && grouping !== "project" ? h("span", { class: "review-repo", title: "One review across these repositories", text: reposLabel(r.repos) }) : "",
           r.revision ? h("span", { class: "review-rev", text: r.revision }) : "",
           h("span", { class: "review-age", text: ago(r.last_at_ms) }),
         ),
@@ -3277,7 +3277,7 @@ function goToLine(file: string, line: number, before = nav.back.length): void {
 /** How a thread's anchor reads in the list. */
 function anchorLabel(note: SessionEvent): string {
   const at = placeOf(note);
-  if (at) return `${at.file.split("/").pop()}:${at.line}${at.status === "outdated" ? " (outdated)" : ""}`;
+  if (at) return `${shortName(at.file, state.repos.length > 0)}:${at.line}${at.status === "outdated" ? " (outdated)" : ""}`;
   if (note.chapter) return note.chapter;
   return "whole change";
 }
@@ -4347,7 +4347,7 @@ function render(): void {
           "div",
           { class: "crumb" },
           h("span", { class: "crumb-title", text: currentReviewTitle() }),
-          state.repoPath ? h("span", { class: "crumb-repo", text: state.repoPath.split("/").pop() ?? "" }) : "",
+          state.repoPath ? h("span", { class: "crumb-repo", text: state.repos.length ? reposLabel(state.repos.map((r) => r.name)) : state.repoPath.split("/").pop() ?? "" }) : "",
           crumbSize(),
         )
       : state.wholeStack
@@ -4355,7 +4355,7 @@ function render(): void {
             "div",
             { class: "crumb" },
             h("span", { class: "crumb-title", text: `${stackLayers()[0]?.stack ?? "Stack"} · the whole stack` }),
-            state.repoPath ? h("span", { class: "crumb-repo", text: state.repoPath.split("/").pop() ?? "" }) : "",
+            state.repoPath ? h("span", { class: "crumb-repo", text: state.repos.length ? reposLabel(state.repos.map((r) => r.name)) : state.repoPath.split("/").pop() ?? "" }) : "",
             crumbSize(),
           )
         : state.repoPath

@@ -884,7 +884,25 @@ pub(crate) fn run_checks(path: &PathBuf, revision: Option<String>) {
         }
         let pins = multi::ensure_pinned(path, &parts, revision.clone());
         match multi::diff(&parts, pins.as_deref(), revision.as_deref()) {
-            Ok(p) => p.files,
+            Ok(p) => {
+                // A repo with nothing in it is almost always a wrong
+                // revision, and the rest of the review hides it.
+                let empty: Vec<String> = parts
+                    .iter()
+                    .filter(|part| !p.files.iter().any(|f| threshold_core::repos::split(&parts, f.display_path()).is_some_and(|(q, _)| q.name == part.name)))
+                    .map(|part| format!("`{}`: `{}` in `{}`", part.name, part.revision, part.repo))
+                    .collect();
+                if !empty.is_empty() && empty.len() < parts.len() {
+                    let _ = threshold_core::diagnose(
+                        path,
+                        revision.clone(),
+                        "repo_diff_empty",
+                        "Some of this review's repos have no changes at their revision. Check the revision, or leave the repo out of `repos`.".into(),
+                        empty,
+                    );
+                }
+                p.files
+            }
             Err(e) => {
                 let (code, message) = if pins.is_some() {
                     ("pin_unreachable", format!("The commits this review was pinned to are no longer in the repository, so its diff cannot be produced: {e}. Push a `revised` event to re-pin it."))
@@ -1005,9 +1023,10 @@ fn check_files(path: &PathBuf, revision: Option<String>, files: &[DiffFile]) {
                 revision,
                 "bundle_phantom_hunks",
                 format!(
-                    "{} hunk reference{} in the bundle are not in this diff (or name lines with no change in them), so the narrative describes a different revision.",
+                    "{} hunk reference{} in the bundle {} not in this diff (or name lines with no change in them), so the narrative describes a different revision.",
                     cov.phantom.len(),
-                    if cov.phantom.len() == 1 { "" } else { "s" }
+                    if cov.phantom.len() == 1 { "" } else { "s" },
+                    if cov.phantom.len() == 1 { "is" } else { "are" }
                 ),
                 cov.phantom.iter().map(hunk_ref_label).collect(),
             );

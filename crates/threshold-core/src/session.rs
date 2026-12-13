@@ -163,12 +163,13 @@ pub enum Body {
     /// the log rather than held in memory so a review reopened tomorrow,
     /// in an app that has since restarted, is still the same review.
     Pinned {
-        /// The commit the diff starts from. Empty for a review across
-        /// several repos, whose pins are in `repos`.
-        #[serde(default)]
+        /// The commit the diff starts from. Empty, and left out of the
+        /// line, for a review across several repos, whose pins are in
+        /// `repos`.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
         base: String,
         /// The commit the diff ends at.
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "String::is_empty")]
         head: String,
         /// SHA-256 of the diff text at the moment of pinning, so a
         /// verdict can name content rather than a revision spec. For a
@@ -705,11 +706,14 @@ pub fn open_questions(events: &[Event]) -> Vec<QuestionState> {
 }
 
 /// The repo the review is about, from the brief it was last sent with.
+///
+/// None for a review across several repos, even if its brief also names
+/// a `repo`: the review is about the repos it lists.
 pub fn current_repo(events: &[Event]) -> Option<String> {
     current_view(events).into_iter().find_map(|e| match e.body {
-        Body::Brief { repo, .. } => repo,
+        Body::Brief { repo, repos, .. } => Some(repo.filter(|_| repos.is_empty())),
         _ => None,
-    })
+    })?
 }
 
 /// The `seq` of the agent's latest re-send (a `revised` event with
@@ -1174,23 +1178,32 @@ pub fn append_in_repos(path: &Path, from: Author, revision: Option<String>, body
         Body::Note { file: Some(f), .. } => crate::repos::split(parts, f).map(|(p, rest)| (p.name.clone(), rest.to_string())),
         _ => None,
     };
-    let Some((repo, file)) = split else {
+    let Some((repo, inner)) = split else {
         return append_attached(path, from, revision, body, attachments);
     };
-    write_event(path, from, revision, body, attachments, Some(|v: &mut serde_json::Value| {
-        if let Some(o) = v.as_object_mut() {
-            o.insert("repo".into(), serde_json::Value::String(repo));
-            o.insert("file".into(), serde_json::Value::String(file));
+    let mut written = body.clone();
+    if let Body::Note { file, .. } = &mut written {
+        *file = Some(inner);
+    }
+    // Spliced in after the kind, so the line keeps its usual order: `seq`
+    // first, which is how `threshold-log` finds a reviewer's line to say
+    // it has been seen.
+    let repo_field = format!("\"repo\":{},", serde_json::Value::String(repo));
+    let mut event = write_event(path, from, revision, written, attachments, Some(move |line: &mut String| {
+        if let Some(at) = line.find("\"kind\":\"note\",") {
+            line.insert_str(at + "\"kind\":\"note\",".len(), &repo_field);
         }
-    }))
+    }))?;
+    event.body = body;
+    Ok(event)
 }
 
 /// [`append`], with images attached to the message.
 pub fn append_attached(path: &Path, from: Author, revision: Option<String>, body: Body, attachments: Vec<Attachment>) -> std::io::Result<Event> {
-    write_event(path, from, revision, body, attachments, None::<fn(&mut serde_json::Value)>)
+    write_event(path, from, revision, body, attachments, None::<fn(&mut String)>)
 }
 
-fn write_event(path: &Path, from: Author, revision: Option<String>, body: Body, attachments: Vec<Attachment>, edit: Option<impl FnOnce(&mut serde_json::Value)>) -> std::io::Result<Event> {
+fn write_event(path: &Path, from: Author, revision: Option<String>, body: Body, attachments: Vec<Attachment>, edit: Option<impl FnOnce(&mut String)>) -> std::io::Result<Event> {
     let event = Event {
         seq: last_seq(path) + 1,
         at_ms: crate::log::now_ms(),
@@ -1202,17 +1215,10 @@ fn write_event(path: &Path, from: Author, revision: Option<String>, body: Body, 
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    // Through a JSON value only when there is something to add: a value
-    // sorts its keys, and every other line keeps the order a person
-    // reading the log expects (`seq` first).
-    let mut line = match edit {
-        Some(edit) => {
-            let mut value = serde_json::to_value(&event)?;
-            edit(&mut value);
-            serde_json::to_string(&value)?
-        }
-        None => serde_json::to_string(&event)?,
-    };
+    let mut line = serde_json::to_string(&event)?;
+    if let Some(edit) = edit {
+        edit(&mut line);
+    }
     line.push('\n');
     // A review the reviewer deleted stays deleted: no writer, Threshold's
     // own checks or the phone included, brings it back into being.
@@ -2171,6 +2177,7 @@ mod tests {
         append_in_repos(&p, Author::Human, None, note, vec![], &parts).unwrap();
         let last = std::fs::read_to_string(&p).unwrap().lines().last().unwrap().to_string();
         assert!(last.contains(r#""repo":"api""#) && last.contains(r#""file":"src/x.rs""#), "{last}");
+        assert!(last.starts_with(r#"{"seq":5,"at_ms":"#) && last.contains(r#""from":"human""#), "the usual order, which threshold-log reads by: {last}");
         assert!(matches!(&read(&p)[4].body, Body::Note { file: Some(f), .. } if f == "api/src/x.rs"));
     }
 

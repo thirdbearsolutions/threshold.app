@@ -235,8 +235,9 @@ each repo's two commits and digest, and the header reads **pinned in N
 repos**. One verdict covers the review. In place of `digest` it carries
 `digests`, the SHA-256 of each repo's diff by name, so the agent checks
 each with the same one-liner in that repo. Names are unique, up to 40
-letters, digits, `.`, `_` or `-`; a bad name, a missing repo or a repo
-that can't be pinned is reported as a diagnostic. Notes follow their line
+letters, digits, `.`, `_` or `-`; a bad name, a missing repo, a repo
+with no changes or a repo that can't be pinned is reported as a
+diagnostic. Notes follow their line
 by its text across a revision rather than by git's diff between heads. Such a review can't be
 cut into branches or be a layer of a stack.
 

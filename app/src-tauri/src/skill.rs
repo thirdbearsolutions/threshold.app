@@ -463,6 +463,7 @@ mod tests {
                     r#"{"kind":"brief","title":"t","summary":"s","repos":[{"name":"a","repo":"r/a","revision":"main...HEAD"}]}"#,
                     r#"{"kind":"brief","title":"t","summary":"s","repos":[{"name":"a","repo":"/r/a","revision":"--output=x"}]}"#,
                     r#"{"kind":"brief","title":"t","summary":"s","stack":"s","layer":1,"repos":[{"name":"a","repo":"/r/a","revision":"main...HEAD"}]}"#,
+                    r#"{"kind":"brief","title":"t","summary":"s","repo":"/r/a","repos":[{"name":"a","repo":"/r/a","revision":"main...HEAD"}]}"#,
                 ];
                 if *checker != "shell" {
                     bad.extend([

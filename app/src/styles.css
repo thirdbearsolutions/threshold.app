@@ -412,7 +412,7 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .review-row.decided:hover { opacity: 0.8; }
 .review-title { font-size: var(--fs-md); line-height: 1.4; margin-bottom: 3px; }
 .review-meta { display: flex; gap: 7px; align-items: baseline; font-family: var(--mono); font-size: var(--fs-xs); color: var(--dim); }
-.review-repo { color: var(--muted); }
+.review-repo { color: var(--muted); white-space: nowrap; }
 .review-rev { color: var(--accent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 90px; }
 .review-age { margin-left: auto; flex: 0 0 auto; }
 .btn.ghost.on { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }

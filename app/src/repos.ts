@@ -30,3 +30,13 @@ export function pinState(pin: Pin | null, repos: RepoView[]): { pinned: boolean;
 export function reposLabel(repos: string[] | undefined): string {
   return repos && repos.length ? repos.join(" + ") : "";
 }
+
+/** A file's short name where space is tight: its own name, and in a
+ *  review across several repos its repo too, since two repos can each
+ *  have a `src/session.ts`. */
+export function shortName(path: string, acrossRepos: boolean): string {
+  const base = path.slice(path.lastIndexOf("/") + 1);
+  if (!acrossRepos) return base;
+  const repo = path.slice(0, path.indexOf("/"));
+  return repo && repo !== path ? `${repo} · ${base}` : base;
+}

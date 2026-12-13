@@ -281,5 +281,14 @@ mod tests {
         assert!(events.iter().any(|e| matches!(&e.body, Body::Diagnostic { code, detail, .. } if code == "review_unpinned" && detail[0].starts_with("`web`"))));
         assert!(threshold_core::repo_pins_in(&events, Some("main...work")).is_none(), "all or nothing");
         assert_eq!(crate::review_diff(&log, Some("main...work")).unwrap().unwrap().repos.len(), 2, "it still opens");
+
+        // A repo with nothing at its revision is called out, and a stray
+        // `repo` beside `repos` is not taken for the review's repo.
+        let log = tmp.path().join("t.jsonl");
+        line(&log, &format!(r#""kind":"brief","title":"t","summary":"s","repo":"{0}","repos":[{{"name":"api","repo":"{0}","revision":"main...work"}},{{"name":"web","repo":"{1}","revision":"main...main"}}]"#, api.display(), web.display()));
+        crate::run_checks(&log, Some("main...work".into()));
+        let events = threshold_core::read_session(&log);
+        assert!(events.iter().any(|e| matches!(&e.body, Body::Diagnostic { code, detail, .. } if code == "repo_diff_empty" && detail.len() == 1 && detail[0].starts_with("`web`"))), "{events:?}");
+        assert_eq!(crate::repo_of(&log), None);
     }
 }
