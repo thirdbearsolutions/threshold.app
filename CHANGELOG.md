@@ -6,7 +6,7 @@ What changed in Threshold, newest first, for anyone deciding whether to update.
 
 ### Changed
 
-- Your agent now keeps a generated API client or schema dump, not just a built bundle, in the same chapter as the API change that produces it. So branches cut from the review pass a client check from the first branch, not only the last. Reinstall the agent's instructions to get this.
+- Your agent's instructions now name generated API clients, schema dumps and stubs, so it keeps them in the same chapter as the API change that produces them. A branch cut from an earlier chapter no longer carries an out-of-date client. Reinstall the agent's instructions to get this.
 
 ### Added
 

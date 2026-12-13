@@ -228,8 +228,8 @@ To find them, look for a `generated` path, a "do not edit" header, or a
 repo script or CI check that regenerates files and fails when they
 differ. Ask of each: which chapter's change makes the generator write
 this? Put it there. Otherwise, once the reviewer cuts the review into
-branches, every branch before the generated files fails that check or
-ships old output. When one rebuild
+branches, every branch from the source change's chapter up to the one
+before the generated files fails that check or ships old output. When one rebuild
 serves several chapters, it can only go in one of them, so say in that
 chapter's summary that the output is ahead of or behind the branches
 around it.
