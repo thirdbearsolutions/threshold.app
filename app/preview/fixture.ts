@@ -321,3 +321,42 @@ if (stackParam != null) {
     stack: name, layer: 3, verdict: null, pin: { base: "a71d0b4e19", head: "5e6f7a8b9c" } };
   reviews.splice(1, 0, bottom as any, top as any);
 }
+
+// ?repos: one review across two repositories. The server's files are under
+// `server/`, and a web client's change under `web/`; the second chapter
+// takes a hunk from each. Each repo is pinned on its own.
+export const reposParam = typeof location !== "undefined" && new URLSearchParams(location.search).has("repos");
+export const REPOS = [
+  { name: "server", repo: REPO, revision: rev },
+  { name: "web", repo: "/Users/you/code/stacks-web", revision: rev },
+];
+if (reposParam) {
+  const WEB_DIFF = `diff --git a/src/BookCard.tsx b/src/BookCard.tsx
+index 1c2d3e4..5f6a7b8 100644
+--- a/src/BookCard.tsx
++++ b/src/BookCard.tsx
+@@ -4,7 +4,8 @@ export function BookCard({ book }: Props) {
+   return (
+     <div className="book-card">
+-      <img src={book.coverUrl} alt="" />
++      {/* The server sends a placeholder when the cover is missing. */}
++      <img src={book.coverUrl} alt="" loading="lazy" />
+       <h3>{book.title}</h3>
+     </div>
+   );
+`;
+  for (const f of files) {
+    if (f.old_path) f.old_path = `server/${f.old_path}`;
+    if (f.new_path) f.new_path = `server/${f.new_path}`;
+  }
+  const web = parse(WEB_DIFF).map((f) => ({ ...f, old_path: `web/${f.old_path}`, new_path: `web/${f.new_path}` }));
+  files.push(...web);
+  for (const c of chapters) for (const h of c.hunks) h.file = `server/${h.file}`;
+  chapters[1].hunks.push({ file: "web/src/BookCard.tsx", header: web[0].hunks[0].header });
+  for (const e of events) {
+    if (e.kind === "note" && e.file) e.file = `server/${e.file}`;
+    if (e.kind === "pinned") { delete e.base; delete e.head; }
+  }
+  events[0] = { ...events[0], repo: undefined, repos: REPOS, title: "Covers from storage, server and web" };
+  Object.assign(reviews[0], { title: "Covers from storage, server and web", repo: null, repos: REPOS.map((r) => r.name) });
+}

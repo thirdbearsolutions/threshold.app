@@ -17,6 +17,7 @@ import { linkAction } from "../src/links";
 import { foldUnchanged } from "../src/mdfold";
 import { repeatedFlags, splitAtRestart, threadOf } from "../src/threads";
 import { currentDiagnostics } from "../src/diagnostics";
+import { pinState } from "../src/repos";
 
 type Loaded<T> = T | "loading" | { error: string };
 
@@ -624,7 +625,7 @@ function renderPage(r: Review, p: Page, i: number): HTMLElement {
       messageBody(brief?.summary ?? "", "div", "brief-summary"),
       brief?.implications?.length ? h("ul", { class: "brief-impl" }, ...brief.implications.map((x) => messageBody(x, "li", "", true))) : "",
       h("div", { class: "meta muted", text: [r.revision, r.diff ? `${r.diff.summary.files_changed} files, +${r.diff.summary.lines_added} −${r.diff.summary.lines_removed}` : ""].filter(Boolean).join(" · ") }),
-      r.diff && !r.diff.pin ? h("div", { class: "warn", text: "Not pinned: this diff includes files on disk and can change while you read it." }) : "",
+      r.diff && !pinState(r.diff.pin, r.diff.repos ?? []).pinned ? h("div", { class: "warn", text: "Not pinned: this diff includes files on disk and can change while you read it." }) : "",
       r.diffError ? h("div", { class: "warn", text: r.diffError }) : "",
       ...currentDiagnostics(r.events).slice(-3).map((e) => h("div", { class: "diag muted", text: e.message ?? "" })),
       r.pages.length > 1 ? h("p", { class: "hint muted", text: "Swipe for the chapters →" }) : "",

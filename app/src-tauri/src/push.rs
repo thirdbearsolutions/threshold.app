@@ -535,7 +535,7 @@ mod tests {
     }
 
     fn brief() -> Body {
-        Body::Brief { title: "t".into(), summary: "s".into(), implications: vec![], repo: Some("/r".into()), stack: None, layer: None }
+        Body::Brief { title: "t".into(), summary: "s".into(), implications: vec![], repo: Some("/r".into()), stack: None, layer: None, repos: Default::default() }
     }
 
     #[test]

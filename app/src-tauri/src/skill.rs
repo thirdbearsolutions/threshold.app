@@ -446,6 +446,42 @@ mod tests {
         }
 
         #[test]
+        fn a_brief_across_several_repos_is_checked_with_every_checker() {
+            let tmp = tempfile::tempdir().unwrap();
+            let paths = [
+                (std::env::var_os("PATH").unwrap(), "node"),
+                (path_without(tmp.path(), &["node"]).into_os_string(), "python"),
+                (path_without(tmp.path(), &["node", "python", "osascript"]).into_os_string(), "shell"),
+            ];
+            for (i, (path, checker)) in paths.iter().enumerate() {
+                let log = tmp.path().join(format!("m{i}.jsonl"));
+                let l = log.to_str().unwrap();
+                let run = |event: &str| Command::new("sh").arg(SCRIPT).args(["append", l, event]).env("PATH", path).output().unwrap();
+                let mut bad = vec![
+                    r#"{"kind":"brief","title":"t","summary":"s","repos":[]}"#,
+                    r#"{"kind":"brief","title":"t","summary":"s","repos":[{"name":"a b","repo":"/r/a","revision":"main...HEAD"}]}"#,
+                    r#"{"kind":"brief","title":"t","summary":"s","repos":[{"name":"a","repo":"r/a","revision":"main...HEAD"}]}"#,
+                    r#"{"kind":"brief","title":"t","summary":"s","repos":[{"name":"a","repo":"/r/a","revision":"--output=x"}]}"#,
+                    r#"{"kind":"brief","title":"t","summary":"s","stack":"s","layer":1,"repos":[{"name":"a","repo":"/r/a","revision":"main...HEAD"}]}"#,
+                ];
+                if *checker != "shell" {
+                    bad.extend([
+                        r#"{"kind":"brief","title":"t","summary":"s","repos":[{"name":"a","repo":"/r/a","revision":"x...y"},{"name":"a","repo":"/r/b","revision":"x...y"}]}"#,
+                        r#"{"kind":"brief","title":"t","summary":"s","repos":[{"name":"..","repo":"/r/a","revision":"x...y"}]}"#,
+                        r#"{"kind":"brief","title":"t","summary":"s","repos":[{"name":"a","repo":"/r/a"}]}"#,
+                    ]);
+                }
+                for e in bad {
+                    assert_eq!(run(e).status.code(), Some(2), "{checker}: {e}");
+                }
+                let good = r#"{"revision":"main...HEAD","kind":"brief","title":"t","summary":"s","repos":[{"name":"provider","repo":"/r/provider","revision":"main...HEAD"},{"name":"web-client","repo":"/r/web","revision":"main...sign-out"}]}"#;
+                assert!(run(good).status.success(), "{checker}: {good}");
+                let got = threshold_core::read_session(&log);
+                assert_eq!(threshold_core::current_repos(&got).len(), 2, "{checker}: it reads back");
+            }
+        }
+
+        #[test]
         fn a_layer_of_a_stack_needs_both_its_stack_and_its_layer_with_every_checker() {
             let tmp = tempfile::tempdir().unwrap();
             let paths = [

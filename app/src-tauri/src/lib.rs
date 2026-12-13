@@ -14,6 +14,7 @@ mod branches;
 mod icon;
 mod links;
 mod mobile;
+pub(crate) mod multi;
 mod notify;
 mod push;
 mod sample;
@@ -92,6 +93,10 @@ pub(crate) struct DiffPayload {
     /// approval names the change rather than the question that produced
     /// it.
     digest: String,
+    /// For a review across several repos: each repo's part, with its
+    /// pin and digest. Empty for a review of one. `pin` is then `None`
+    /// and `digest` is the combined one.
+    repos: Vec<multi::RepoView>,
 }
 
 #[tauri::command]
@@ -281,6 +286,7 @@ pub(crate) fn diff_at(path: &str, staged: bool, revision: Option<&str>, pin: Opt
         source,
         pin: pin.filter(|p| p.is_valid()).cloned(),
         digest: digest(&text),
+        repos: vec![],
     })
 }
 
@@ -304,8 +310,34 @@ fn pin_for(app: &AppHandle, revision: Option<&str>) -> Option<Pin> {
     threshold_core::current_pin(&session, revision).map(|(p, _)| p)
 }
 
+/// The open review and its repos, when it spans several and `revision`
+/// is the review's own: a revision typed in to look around is not.
+fn multi_for(app: &AppHandle, revision: Option<&str>) -> Option<(PathBuf, Vec<threshold_core::RepoPart>)> {
+    let log = session_path_for(app)?;
+    let parts = multi::parts_of(&log);
+    let current = app.state::<SessionState>().revision.lock().unwrap().clone();
+    let trim = |r: Option<&str>| r.map(str::trim).filter(|r| !r.is_empty()).map(str::to_string);
+    (!parts.is_empty() && trim(current.as_deref()) == trim(revision)).then_some((log, parts))
+}
+
+/// The diff a review renders at `revision`: its repo's, pinned if it is,
+/// or, for a review across several repos, all of theirs joined. `None`
+/// when the review names no repo.
+pub(crate) fn review_diff(log: &Path, revision: Option<&str>) -> Option<Result<DiffPayload, String>> {
+    let parts = multi::parts_of(log);
+    if !parts.is_empty() {
+        return Some(multi::current(log, &parts, revision));
+    }
+    let repo = repo_of(log)?;
+    let pin = threshold_core::current_pin(log, revision).map(|(p, _)| p);
+    Some(diff_at(&repo, false, revision, pin.as_ref()))
+}
+
 #[tauri::command]
 fn load_diff(app: AppHandle, path: String, staged: bool, revision: Option<String>) -> Result<DiffPayload, String> {
+    if let Some((log, parts)) = multi_for(&app, revision.as_deref()) {
+        return multi::current(&log, &parts, revision.as_deref());
+    }
     let pin = pin_for(&app, revision.as_deref().map(str::trim).filter(|r| !r.is_empty()));
     diff_at(&path, staged, revision.as_deref(), pin.as_ref())
 }
@@ -459,6 +491,10 @@ pub(crate) fn image_at(repo: &str, staged: bool, revision: Option<&str>, pin: Op
 #[tauri::command]
 fn file_image(app: AppHandle, path: String, staged: bool, revision: Option<String>, file: String, old: bool) -> Result<String, String> {
     let spec = revision.as_deref().map(str::trim).filter(|r| !r.is_empty());
+    if let Some((log, _)) = multi_for(&app, spec) {
+        let (repo, rev, pin, inner) = multi::route(&log, spec, &file).ok_or("that file is in none of this review's repos")?;
+        return image_at(&repo, false, Some(&rev), pin.as_ref(), &inner, old);
+    }
     let pin = pin_for(&app, spec);
     image_at(&path, staged, spec, pin.as_ref(), &file, old)
 }
@@ -466,6 +502,10 @@ fn file_image(app: AppHandle, path: String, staged: bool, revision: Option<Strin
 #[tauri::command]
 fn file_text(app: AppHandle, path: String, staged: bool, revision: Option<String>, file: String) -> Result<Vec<String>, String> {
     let spec = revision.as_deref().map(str::trim).filter(|r| !r.is_empty());
+    if let Some((log, _)) = multi_for(&app, spec) {
+        let (repo, rev, pin, inner) = multi::route(&log, spec, &file).ok_or("that file is in none of this review's repos")?;
+        return file_text_at(&repo, false, Some(&rev), pin.as_ref(), &inner);
+    }
     let pin = pin_for(&app, spec);
     file_text_at(&path, staged, spec, pin.as_ref(), &file)
 }
@@ -500,6 +540,21 @@ pub(crate) fn record_verdict(
     // appended to the session log alongside the permanent decision log.
     // An agent watching the log therefore needs to watch only one thing
     // to learn the review ended.
+    // A review across several repos is approved with each repo's digest,
+    // so the agent can check each with its own `git diff`. Only if what
+    // was on screen is what is pinned now: the combined digest says so.
+    let mut digests = std::collections::BTreeMap::new();
+    if let Some(log) = session {
+        let parts = multi::parts_of(log);
+        if !parts.is_empty() {
+            let now = multi::current(log, &parts, revision.as_deref())?;
+            if digest.as_deref() != Some(now.digest.as_str()) {
+                return Err("the diff changed since it was loaded; reload it and read it again before deciding".into());
+            }
+            digests = now.repos.iter().map(|r| (r.name.clone(), r.digest.clone())).collect();
+        }
+    }
+    let digest = if digests.is_empty() { digest } else { None };
     if let Some(path) = session {
         let _ = threshold_core::append_event(
             path,
@@ -509,7 +564,7 @@ pub(crate) fn record_verdict(
             // return now. A verdict is a statement about what the human
             // read, and if those two have diverged the agent must be
             // able to tell.
-            Body::Verdict { verdict, reason: reason.clone(), digest: digest.clone() },
+            Body::Verdict { verdict, reason: reason.clone(), digest: digest.clone(), digests: digests.clone() },
         );
     }
     // The tour's sample is practice: its verdict ends that review and
@@ -517,7 +572,7 @@ pub(crate) fn record_verdict(
     if session.is_some_and(sample::is_sample) {
         return Ok(threshold_core::load_decisions(decisions));
     }
-    let decision = Decision { summary, verdict, reason, decided_at_ms: threshold_core::now_ms(), source, digest };
+    let decision = Decision { summary, verdict, reason, decided_at_ms: threshold_core::now_ms(), source, digest, digests };
     threshold_core::append_decision(decisions, decision).map_err(|e| e.to_string())
 }
 
@@ -620,8 +675,17 @@ fn check_drift(app: &AppHandle) {
     if threshold_core::current_pin(&path, revision.as_deref()).is_some() {
         return;
     }
-    let Some(repo) = repo_of(&path) else { return };
-    let Ok(payload) = diff_at(&repo, false, revision.as_deref(), None) else { return };
+    let parts = multi::parts_of(&path);
+    if !parts.is_empty() && multi::pins_of(&path, &parts, revision.as_deref()).is_some() {
+        return;
+    }
+    let payload = if parts.is_empty() {
+        let Some(repo) = repo_of(&path) else { return };
+        diff_at(&repo, false, revision.as_deref(), None)
+    } else {
+        multi::diff(&parts, None, revision.as_deref())
+    };
+    let Ok(payload) = payload else { return };
 
     let st = app.state::<SessionState>();
     let mut seen = st.live_digest.lock().unwrap();
@@ -704,7 +768,7 @@ fn ensure_pinned(path: &PathBuf, repo: &str, revision: Option<String>) -> Option
         path,
         Author::Threshold,
         revision,
-        Body::Pinned { base: pin.base.clone(), head: pin.head.clone(), digest: payload.digest },
+        Body::Pinned { base: pin.base.clone(), head: pin.head.clone(), digest: payload.digest, repos: Default::default() },
     );
     Some(pin)
 }
@@ -808,7 +872,37 @@ pub(crate) fn run_checks(path: &PathBuf, revision: Option<String>) {
             skipped.iter().map(|e| skipped_detail(e)).collect(),
         );
     }
-    let Some(repo) = threshold_core::current_repo(&events) else {
+    let parts = threshold_core::current_repos(&events);
+    let files = if parts.is_empty() {
+        match single_repo_files(path, &events, revision.clone()) {
+            Some(f) => f,
+            None => return,
+        }
+    } else {
+        if !multi::check_parts(path, &parts, revision.clone()) {
+            return;
+        }
+        let pins = multi::ensure_pinned(path, &parts, revision.clone());
+        match multi::diff(&parts, pins.as_deref(), revision.as_deref()) {
+            Ok(p) => p.files,
+            Err(e) => {
+                let (code, message) = if pins.is_some() {
+                    ("pin_unreachable", format!("The commits this review was pinned to are no longer in the repository, so its diff cannot be produced: {e}. Push a `revised` event to re-pin it."))
+                } else {
+                    ("revision_unreadable", format!("git could not produce this diff: {e}"))
+                };
+                let _ = threshold_core::diagnose(path, revision, code, message, vec![]);
+                return;
+            }
+        }
+    };
+    check_files(path, revision, &files);
+}
+
+/// The diff of a review of one repo, pinned first, or `None` having said
+/// in the log why there is none.
+fn single_repo_files(path: &PathBuf, events: &[Event], revision: Option<String>) -> Option<Vec<DiffFile>> {
+    let Some(repo) = threshold_core::current_repo(events) else {
         // Worse than an untidy narrative: without a repo the review
         // cannot be rendered at all, and the human has no way to know who
         // to tell.
@@ -819,7 +913,7 @@ pub(crate) fn run_checks(path: &PathBuf, revision: Option<String>) {
             "This review has no `repo` on its brief, so the diff cannot be loaded. Add an absolute repo path and push again.".into(),
             vec![],
         );
-        return;
+        return None;
     };
 
     if !PathBuf::from(&repo).join(".git").exists() {
@@ -830,7 +924,7 @@ pub(crate) fn run_checks(path: &PathBuf, revision: Option<String>) {
             format!("`{repo}` is not a git repository, so the diff cannot be loaded."),
             vec![],
         );
-        return;
+        return None;
     }
 
     // Pin before anything reads the diff, so every check below — and the
@@ -858,7 +952,7 @@ pub(crate) fn run_checks(path: &PathBuf, revision: Option<String>) {
                 ),
                 vec![],
             );
-            return;
+            return None;
         }
         Err(e) => {
             let _ = threshold_core::diagnose(
@@ -868,10 +962,16 @@ pub(crate) fn run_checks(path: &PathBuf, revision: Option<String>) {
                 format!("git could not produce this diff: {e}"),
                 vec![],
             );
-            return;
+            return None;
         }
     };
 
+    Some(files)
+}
+
+/// What is checked on a review's diff, whatever repos it comes from: that
+/// there is something to read, and that the narrative accounts for it.
+fn check_files(path: &PathBuf, revision: Option<String>, files: &[DiffFile]) {
     if files.is_empty() {
         let _ = threshold_core::diagnose(
             path,
@@ -885,7 +985,7 @@ pub(crate) fn run_checks(path: &PathBuf, revision: Option<String>) {
 
     // Narrative coverage: the reason this whole channel exists.
     if let Some(chapters) = threshold_core::current_bundle(path, revision.as_deref()) {
-        let cov = threshold_core::coverage(&files, &chapters);
+        let cov = threshold_core::coverage(files, &chapters);
         if !cov.unbundled.is_empty() {
             let _ = threshold_core::diagnose(
                 path,
@@ -1008,6 +1108,11 @@ static PINNED_SIZES: std::sync::LazyLock<Mutex<HashMap<(String, String, String),
 /// the review pane loads, with the same pin, so the inbox and the open
 /// review can never disagree about it.
 fn size_of_review(review: &ReviewSummary) -> Option<DiffSize> {
+    if !review.repos.is_empty() {
+        let revision = review.revision.as_deref().map(str::trim).filter(|r| !r.is_empty());
+        let s = review_diff(&review.path, revision)?.ok()?.summary;
+        return Some(DiffSize { files: s.files_changed, added: s.lines_added, removed: s.lines_removed });
+    }
     let repo = review.repo.as_deref()?;
     let revision = review.revision.as_deref().map(str::trim).filter(|r| !r.is_empty());
     let pin = threshold_core::current_pin(&review.path, revision).map(|(p, _)| p);
@@ -1120,7 +1225,10 @@ fn open_review(app: AppHandle, path: String) -> Result<Vec<Event>, String> {
 /// The repo a review is about, taken from its brief.
 #[tauri::command]
 fn review_repo(app: AppHandle) -> Option<String> {
-    repo_of(&session_path_for(&app)?)
+    let log = session_path_for(&app)?;
+    // A review across repos has no one repo. Its first stands in where the
+    // UI needs a path; every read of the review's own diff goes by the log.
+    repo_of(&log).or_else(|| multi::parts_of(&log).into_iter().next().map(|p| p.repo))
 }
 
 /// The narrative for the diff currently on screen, with the audit of how
@@ -1143,8 +1251,13 @@ fn load_bundle(app: AppHandle, path: String, staged: bool, revision: Option<Stri
     let chapters = threshold_core::current_bundle(&session, current.as_deref())?;
     // Audited against the same diff the UI is rendering, not against
     // whatever the bundle claims to describe.
-    let pin = pin_for(&app, revision.as_deref().map(str::trim).filter(|r| !r.is_empty()));
-    let payload = diff_at(&path, staged, revision.as_deref(), pin.as_ref()).ok()?;
+    let payload = match multi_for(&app, revision.as_deref()) {
+        Some((log, parts)) => multi::current(&log, &parts, revision.as_deref()).ok()?,
+        None => {
+            let pin = pin_for(&app, revision.as_deref().map(str::trim).filter(|r| !r.is_empty()));
+            diff_at(&path, staged, revision.as_deref(), pin.as_ref()).ok()?
+        }
+    };
     let coverage = threshold_core::coverage(&payload.files, &chapters);
     Some(BundlePayload { chapters, coverage })
 }
@@ -1275,7 +1388,7 @@ pub(crate) fn append_note(path: &Path, revision: Option<String>, note: NoteArgs)
     if let Some(a) = attachments.iter().find(|a| !threshold_core::is_attachment_of(path, &a.path)) {
         return Err(format!("{} is not in this review's attachments folder", a.path));
     }
-    threshold_core::append_attached(
+    threshold_core::append_in_repos(
         path,
         Author::Human,
         revision,
@@ -1283,6 +1396,8 @@ pub(crate) fn append_note(path: &Path, revision: Option<String>, note: NoteArgs)
         // looked at, and a human note is already the thing being looked at.
         Body::Note { text, file, line, line_content, chapter, in_reply_to, flag: None },
         attachments,
+        // In a review across repos, a line note names its repo.
+        &multi::parts_of(path),
     )
     .map_err(|e| format!("writing to the session log: {e}"))?;
     Ok(threshold_core::read_session(path))
@@ -1424,7 +1539,16 @@ fn rendered(app: &AppHandle) -> Option<(String, Vec<Event>, Option<Pin>, Vec<Dif
 }
 
 /// A review's events, pin and diff at `revision`.
+///
+/// A review across several repos has no one repo or pin: it comes back
+/// with an empty repo and no pin, so its notes are placed by their line's
+/// text, and anything that needs one repo says it can't.
 pub(crate) fn rendered_at(path: &Path, revision: Option<&str>) -> Option<(String, Vec<Event>, Option<Pin>, Vec<DiffFile>)> {
+    let parts = multi::parts_of(path);
+    if !parts.is_empty() {
+        let diff = multi::current(path, &parts, revision).ok()?.files;
+        return Some((String::new(), threshold_core::read_session(path), None, diff));
+    }
     let repo = repo_of(path)?;
     let events = threshold_core::read_session(path);
     let pin = threshold_core::current_pin(path, revision).map(|(p, _)| p);
@@ -2184,7 +2308,7 @@ mod tests {
     fn push(inbox: &Path, name: &str, repo: &str) -> PathBuf {
         let p = inbox.join(name);
         let rev = Some("main...HEAD".to_string());
-        let brief = Body::Brief { title: name.into(), summary: "s".into(), implications: vec![], repo: Some(repo.into()), stack: None, layer: None };
+        let brief = Body::Brief { title: name.into(), summary: "s".into(), implications: vec![], repo: Some(repo.into()), stack: None, layer: None, repos: Default::default() };
         threshold_core::append_event(&p, Author::Agent, rev.clone(), brief).unwrap();
         // A chapter that claims nothing, so the one hunk goes unbundled.
         let chapters = vec![Chapter { title: "empty".into(), summary: String::new(), hunks: vec![] }];
@@ -2298,7 +2422,7 @@ mod tests {
         let review = push(inbox.path(), "sized.jsonl", p);
         check_inbox(inbox.path(), &mut HashMap::new(), Duration::ZERO);
         let decided = push(inbox.path(), "decided.jsonl", p);
-        threshold_core::append_event(&decided, Author::Human, None, Body::Verdict { verdict: Verdict::Approved, reason: None, digest: None }).unwrap();
+        threshold_core::append_event(&decided, Author::Human, None, Body::Verdict { verdict: Verdict::Approved, reason: None, digest: None, digests: Default::default() }).unwrap();
 
         let pin = threshold_core::current_pin(&review, Some("main...HEAD")).unwrap().0;
         let rendered = diff_at(p, false, Some("main...HEAD"), Some(&pin)).unwrap().summary;
@@ -2335,7 +2459,7 @@ mod tests {
         let empty = inbox.path().join("empty.jsonl");
         std::fs::write(&empty, "").unwrap();
         let decided = push(inbox.path(), "decided.jsonl", dir.path().to_str().unwrap());
-        threshold_core::append_event(&decided, Author::Human, None, Body::Verdict { verdict: Verdict::Approved, reason: None, digest: None }).unwrap();
+        threshold_core::append_event(&decided, Author::Human, None, Body::Verdict { verdict: Verdict::Approved, reason: None, digest: None, digests: Default::default() }).unwrap();
 
         assert!(!check_inbox(inbox.path(), &mut HashMap::new(), Duration::ZERO));
         assert!(threshold_core::read_session(&empty).is_empty());
@@ -2353,7 +2477,7 @@ mod tests {
         let session = dir.path().join("s.jsonl");
         let rev = Some("main...HEAD".to_string());
         let first = resolve_pin(p, "main...HEAD").unwrap().unwrap();
-        threshold_core::append_event(&session, Author::Threshold, rev.clone(), Body::Pinned { base: first.base.clone(), head: first.head.clone(), digest: "d".into() }).unwrap();
+        threshold_core::append_event(&session, Author::Threshold, rev.clone(), Body::Pinned { base: first.base.clone(), head: first.head.clone(), digest: "d".into(), repos: Default::default() }).unwrap();
         let note = Body::Note { text: "why?".into(), file: Some("a.txt".into()), line: Some(2), line_content: Some("two".into()), chapter: None, in_reply_to: None, flag: None };
         let n = threshold_core::append_event(&session, Author::Human, rev.clone(), note).unwrap();
 
@@ -2363,7 +2487,7 @@ mod tests {
         threshold_core::append_event(&session, Author::Agent, rev.clone(), Body::Revised { to: "main...HEAD".into(), note: None, restart: false }).unwrap();
         let second = resolve_pin(p, "main...HEAD").unwrap().unwrap();
         assert_ne!(first.head, second.head);
-        threshold_core::append_event(&session, Author::Threshold, rev.clone(), Body::Pinned { base: second.base.clone(), head: second.head.clone(), digest: "d".into() }).unwrap();
+        threshold_core::append_event(&session, Author::Threshold, rev.clone(), Body::Pinned { base: second.base.clone(), head: second.head.clone(), digest: "d".into(), repos: Default::default() }).unwrap();
 
         let events = threshold_core::read_session(&session);
         let diff = diff_at(p, false, Some("main...HEAD"), Some(&second)).unwrap().files;

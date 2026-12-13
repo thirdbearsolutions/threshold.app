@@ -39,7 +39,7 @@ the event was written against. The kinds:
 
 | kind | from | what it is |
 | --- | --- | --- |
-| `brief` | agent | What the change is and what it implies. Opens the review and names the repo, and, for a layer of a stack, the stack and which layer. |
+| `brief` | agent | What the change is and what it implies. Opens the review and names the repo (or, with `repos`, several repos by name), and, for a layer of a stack, the stack and which layer. |
 | `bundle` | agent | The narrative: chapters of hunks, or parts of hunks, in the order that explains the change. |
 | `note` | either | A comment, on a line, a chapter or the whole review. An agent's note with a `flag` marks a line before anyone has read it. |
 | `reply` | agent | An answer to a note. |
@@ -51,7 +51,7 @@ the event was written against. The kinds:
 | `settled` | either | A question is settled: answered by the note it names, or withdrawn. |
 | `chaptermark` | human | The reviewer has been through a chapter. Progress, not approval. |
 | `ack` | agent | How far the agent has got with the notes it names: `seen`, `working` or `done`. `threshold-log read` sends `seen` by itself. |
-| `verdict` | human | `approved` or `rejected`, with a reason and the digest of the diff on screen. The last event. |
+| `verdict` | human | `approved` or `rejected`, with a reason and the digest of the diff on screen (for a review across repos, `digests`: one per repo). The last event. |
 
 The agent's side of all this, with every command it needs, is the
 [`threshold-review` skill](skills/threshold-review/SKILL.md), with
@@ -212,6 +212,33 @@ the every-hunk check runs per layer. What Threshold adds across them:
   `threshold-log wait-stack` watches every layer's log at once.
 
 An older Threshold shows each layer as a review on its own.
+
+## One change across several repositories
+
+A change that spans repos, a provider in one and its clients in others,
+can be one review. The brief names each repo instead of one `repo`:
+
+```json
+{"revision":"main...HEAD","kind":"brief","title":"Sign out everywhere","summary":"…","repos":[{"name":"provider","repo":"/src/provider","revision":"main...HEAD"},{"name":"web","repo":"/src/web","revision":"main...sign-out"}]}
+```
+
+Every file is shown, and named, under its repo's name:
+`web/src/session.ts`. So a chapter can take hunks from any repo, the
+every-hunk check runs across all of them, and search, flags and threads
+work as in a one-repo review. A note or a hunk in the log may name its
+file as `"file":"web/src/session.ts"` or as
+`"repo":"web","file":"src/session.ts"`; Threshold writes a reviewer's line
+note the second way.
+
+Each repo is pinned on its own, all or none: one `pinned` event lists
+each repo's two commits and digest, and the header reads **pinned in N
+repos**. One verdict covers the review. In place of `digest` it carries
+`digests`, the SHA-256 of each repo's diff by name, so the agent checks
+each with the same one-liner in that repo. Names are unique, up to 40
+letters, digits, `.`, `_` or `-`; a bad name, a missing repo or a repo
+that can't be pinned is reported as a diagnostic. Notes follow their line
+by its text across a revision rather than by git's diff between heads. Such a review can't be
+cut into branches or be a layer of a stack.
 
 ## Someone else's pull request
 
@@ -447,7 +474,11 @@ its code through a real `git commit --amend`. Cutting chapters into
 branches is tested on real repos, with an added, deleted, renamed and
 binary file and a split hunk: each branch's files, its parent, the last
 branch's tree against the reviewed head, an untouched checkout, and a
-second cut refused. Approving a stack is tested on a real three-layer
+second cut refused. A review across two real repos is tested end to end: both are
+pinned, the narrative's coverage runs across them, the diff stays put
+when one repo's branch moves, a file's text comes from its own repo, a
+reviewer's note names its repo in the log, and the verdict carries each
+repo's own `git diff` digest. Approving a stack is tested on a real three-layer
 stack: each layer's verdict carries the digest `git diff` gives for that
 layer's own range, a layer already decided is left alone, and a rejected
 layer, a layer not yet pinned, or a lower layer fixed and not merged up

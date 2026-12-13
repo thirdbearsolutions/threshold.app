@@ -44,6 +44,9 @@ pub struct Decision {
     /// review that could not be pinned at all.
     #[serde(default)]
     pub digest: Option<String>,
+    /// For a review across several repos: each repo's digest, by name.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub digests: std::collections::BTreeMap<String, String>,
 }
 
 pub fn now_ms() -> u64 {
@@ -87,7 +90,7 @@ mod tests {
     fn appending_then_loading_round_trips() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("log.json");
-        let decision = Decision { summary: sample_summary(), verdict: Verdict::Approved, reason: None, decided_at_ms: 12345, source: None, digest: None };
+        let decision = Decision { summary: sample_summary(), verdict: Verdict::Approved, reason: None, decided_at_ms: 12345, source: None, digest: None, digests: Default::default() };
         append(&path, decision.clone()).unwrap();
         assert_eq!(load(&path), vec![decision]);
     }
@@ -96,8 +99,8 @@ mod tests {
     fn appending_twice_preserves_order_and_both_entries() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("log.json");
-        let a = Decision { summary: sample_summary(), verdict: Verdict::Approved, reason: None, decided_at_ms: 1, source: None, digest: None };
-        let b = Decision { summary: sample_summary(), verdict: Verdict::Rejected, reason: Some("too risky".into()), decided_at_ms: 2, source: Some("--cached".into()), digest: None };
+        let a = Decision { summary: sample_summary(), verdict: Verdict::Approved, reason: None, decided_at_ms: 1, source: None, digest: None, digests: Default::default() };
+        let b = Decision { summary: sample_summary(), verdict: Verdict::Rejected, reason: Some("too risky".into()), decided_at_ms: 2, source: Some("--cached".into()), digest: None, digests: Default::default() };
         append(&path, a.clone()).unwrap();
         let after = append(&path, b.clone()).unwrap();
         assert_eq!(after, vec![a, b]);
@@ -107,7 +110,7 @@ mod tests {
     fn a_rejection_keeps_its_reason() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("log.json");
-        let decision = Decision { summary: sample_summary(), verdict: Verdict::Rejected, reason: Some("breaks the public API".into()), decided_at_ms: 99, source: Some("main...HEAD".into()), digest: Some("abc".into()) };
+        let decision = Decision { summary: sample_summary(), verdict: Verdict::Rejected, reason: Some("breaks the public API".into()), decided_at_ms: 99, source: Some("main...HEAD".into()), digest: Some("abc".into()), digests: Default::default() };
         append(&path, decision).unwrap();
         let loaded = load(&path);
         assert_eq!(loaded[0].reason.as_deref(), Some("breaks the public API"));

@@ -78,6 +78,9 @@ fn prefix(log: &Path) -> String {
 }
 
 fn prepare(log: &Path, revision: Option<&str>) -> Result<Cut, String> {
+    if !crate::multi::parts_of(log).is_empty() {
+        return Err("only a review of one repository can be cut into branches: this one spans several".into());
+    }
     let (repo, events, pin, files) = rendered_at(log, revision).ok_or("this review has no repo, or its diff can't be read")?;
     let pin = pin.filter(|p| p.is_valid()).ok_or(
         "only a review pinned to two commits can be cut: this one compares against the working tree, which has no commit to build on",
@@ -468,11 +471,11 @@ mod tests {
     fn review(inbox: &Path, repo: &Path, chapters: impl Fn(&[DiffFile]) -> Vec<Chapter>) -> PathBuf {
         let p = inbox.join("2026-12-07-093000-stack.jsonl");
         let rev = Some("main...HEAD".to_string());
-        let brief = Body::Brief { title: "Stack me".into(), summary: "s".into(), implications: vec![], repo: Some(repo.to_str().unwrap().into()), stack: None, layer: None };
+        let brief = Body::Brief { title: "Stack me".into(), summary: "s".into(), implications: vec![], repo: Some(repo.to_str().unwrap().into()), stack: None, layer: None, repos: Default::default() };
         threshold_core::append_event(&p, Author::Agent, rev.clone(), brief).unwrap();
         let base = run(repo, &["merge-base", "main", "HEAD"]).trim().to_string();
         let head = run(repo, &["rev-parse", "HEAD"]).trim().to_string();
-        threshold_core::append_event(&p, Author::Threshold, rev.clone(), Body::Pinned { base, head, digest: String::new() }).unwrap();
+        threshold_core::append_event(&p, Author::Threshold, rev.clone(), Body::Pinned { base, head, digest: String::new(), repos: Default::default() }).unwrap();
         let files = rendered_at(&p, rev.as_deref()).unwrap().3;
         threshold_core::append_event(&p, Author::Agent, rev, Body::Bundle { chapters: chapters(&files) }).unwrap();
         p
@@ -563,7 +566,7 @@ mod tests {
         assert_eq!(run(dir.path(), &["branch", "--list", "threshold/*"]), "");
 
         let loose = inbox.path().join("loose.jsonl");
-        let brief = Body::Brief { title: "t".into(), summary: "s".into(), implications: vec![], repo: Some(dir.path().to_str().unwrap().into()), stack: None, layer: None };
+        let brief = Body::Brief { title: "t".into(), summary: "s".into(), implications: vec![], repo: Some(dir.path().to_str().unwrap().into()), stack: None, layer: None, repos: Default::default() };
         threshold_core::append_event(&loose, Author::Agent, Some("HEAD~1".into()), brief).unwrap();
         let e = preview(&loose, Some("HEAD~1")).unwrap_err();
         assert!(e.contains("pinned"), "{e}");

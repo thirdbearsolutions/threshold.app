@@ -2,7 +2,7 @@
 // browser (npm run dev:preview), against preview/fixture.ts. For design work:
 // nothing is written anywhere, and every command answers from the fixture.
 
-import { chapters, DOC, DOC_PATH, events, files, PREVIEW_IMAGES, REPO, REVIEW, reviews, splitParam } from "./fixture";
+import { chapters, DOC, DOC_PATH, events, files, PREVIEW_IMAGES, REPO, REPOS, REVIEW, reviews, reposParam, splitParam } from "./fixture";
 import { restartedAt, splitAtRestart } from "../src/threads";
 
 const path = (f: { new_path: string | null; old_path: string | null }) => f.new_path ?? f.old_path ?? "";
@@ -47,7 +47,10 @@ const handlers: Record<string, (a: any) => unknown> = {
   review_sizes: () => Object.fromEntries(reviews.filter((r) => !r.decided).map((r) => [r.path, { files: 5, added: summary.lines_added, removed: summary.lines_removed }])),
   load_place: () => ({ review: REVIEW, scroll: {}, chapter: {}, mode: {}, read: {}, ui: {} }),
   save_place: () => null,
-  load_diff: () => ({ files, summary, source: "main...HEAD", pin: { base: "3f9e1c2b7a", head: "a71d0b4e19" }, digest: "9c1d" }),
+  load_diff: () => reposParam
+    ? { files, summary, source: "main...HEAD", pin: null, digest: "9c1d",
+        repos: REPOS.map((r, i) => ({ ...r, pin: { base: ["3f9e1c2b7a", "77c0de11aa"][i], head: ["a71d0b4e19", "b0b5e2f001"][i] }, digest: ["9c1d", "e4f0"][i] })) }
+    : { files, summary, source: "main...HEAD", pin: { base: "3f9e1c2b7a", head: "a71d0b4e19" }, digest: "9c1d", repos: [] },
   // ?split=gap: the imports part of covers.py's hunk is in no chapter.
   load_bundle: () => splitParam === "gap"
     ? { chapters, coverage: { claimed: allHunks.length - 1, total: allHunks.length, unbundled: [{ ...chapters[0].hunks[0], lines: [1, 3] }], phantom: [] } }
