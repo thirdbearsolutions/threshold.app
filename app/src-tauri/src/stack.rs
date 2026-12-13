@@ -184,7 +184,7 @@ mod tests {
             git(&repo, &["commit", "-qm", name]);
             let spec = format!("{below}...{name}");
             let log = dir.join(format!("{i}-{name}.jsonl"));
-            let brief = Body::Brief { title: name.to_uppercase(), summary: "s".into(), implications: vec![], repo: Some(repo.to_str().unwrap().into()), stack: Some("abc".into()), layer: Some(i as u32 + 1) };
+            let brief = Body::Brief { title: name.to_uppercase(), summary: "s".into(), implications: vec![], repo: Some(repo.to_str().unwrap().into()), stack: Some("abc".into()), layer: Some(i as u32 + 1), repos: Default::default() };
             threshold_core::append_event(&log, Author::Agent, Some(spec.clone()), brief).unwrap();
             pin(&repo, &log, &spec);
             logs.push(log);
@@ -198,7 +198,7 @@ mod tests {
         let r = repo.to_str().unwrap();
         let pin = crate::resolve_pin(r, spec).unwrap().unwrap();
         let digest = crate::diff_at(r, false, Some(spec), Some(&pin)).unwrap().digest;
-        threshold_core::append_event(log, Author::Threshold, Some(spec.into()), Body::Pinned { base: pin.base, head: pin.head, digest }).unwrap();
+        threshold_core::append_event(log, Author::Threshold, Some(spec.into()), Body::Pinned { base: pin.base, head: pin.head, digest, repos: Default::default() }).unwrap();
     }
 
     fn verdicts(log: &Path) -> Vec<(Verdict, Option<String>)> {
@@ -216,7 +216,7 @@ mod tests {
         let (tmp, dir, logs) = stack();
         let decisions = tmp.path().join("decisions.json");
         // The middle layer was approved on its own already.
-        threshold_core::append_event(&logs[1], Author::Human, None, Body::Verdict { verdict: Verdict::Approved, reason: None, digest: Some("earlier".into()) }).unwrap();
+        threshold_core::append_event(&logs[1], Author::Human, None, Body::Verdict { verdict: Verdict::Approved, reason: None, digest: Some("earlier".into()), digests: Default::default() }).unwrap();
         let list = approve_all(&dir, &decisions, &logs[2]).unwrap();
         assert!(list.iter().all(|r| r.verdict == Some(Verdict::Approved)));
         assert_eq!(verdicts(&logs[1]).len(), 1, "a layer with a verdict keeps it");
@@ -240,7 +240,7 @@ mod tests {
     fn a_rejected_layer_or_an_unpinned_one_stops_the_whole_approval_before_anything_is_written() {
         let (tmp, dir, logs) = stack();
         let decisions = tmp.path().join("decisions.json");
-        threshold_core::append_event(&logs[0], Author::Human, None, Body::Verdict { verdict: Verdict::Rejected, reason: Some("no".into()), digest: None }).unwrap();
+        threshold_core::append_event(&logs[0], Author::Human, None, Body::Verdict { verdict: Verdict::Rejected, reason: Some("no".into()), digest: None, digests: Default::default() }).unwrap();
         let e = approve_all(&dir, &decisions, &logs[1]).unwrap_err();
         assert!(e.contains("Layer 1 (A) was rejected"), "{e}");
         assert!(verdicts(&logs[1]).is_empty() && verdicts(&logs[2]).is_empty());

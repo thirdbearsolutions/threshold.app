@@ -254,10 +254,9 @@ async fn diff(_: Paired, State(ctx): State<Ctx>, UrlPath(name): UrlPath<String>)
 }
 
 fn current_diff(path: &std::path::Path) -> Result<crate::DiffPayload, ApiError> {
-    let repo = crate::repo_of(path).ok_or_else(|| ApiError::Conflict("this review names no repo".into()))?;
-    let revision = revision_of(path);
-    let pin = threshold_core::current_pin(path, revision.as_deref()).map(|(p, _)| p);
-    crate::diff_at(&repo, false, revision.as_deref(), pin.as_ref()).map_err(ApiError::Conflict)
+    crate::review_diff(path, revision_of(path).as_deref())
+        .ok_or_else(|| ApiError::Conflict("this review names no repo".into()))?
+        .map_err(ApiError::Conflict)
 }
 
 async fn bundle(_: Paired, State(ctx): State<Ctx>, UrlPath(name): UrlPath<String>) -> Result<Json<Option<crate::BundlePayload>>, ApiError> {
@@ -545,12 +544,20 @@ struct FileQuery {
     old: bool,
 }
 
-/// Where a review's files come from: its repo, revision and pin.
-fn source_of(path: &std::path::Path) -> Result<(String, Option<String>, Option<threshold_core::Pin>), ApiError> {
+/// Where one of a review's files comes from: its repo, revision and pin,
+/// and its path there. A review across several repos finds the file's
+/// repo by the name it is under.
+fn source_of(path: &std::path::Path, file: &str) -> Result<(String, Option<String>, Option<threshold_core::Pin>, String), ApiError> {
+    let revision = revision_of(path);
+    if !crate::multi::parts_of(path).is_empty() {
+        let (repo, rev, pin, inner) = crate::multi::route(path, revision.as_deref(), file)
+            .ok_or_else(|| ApiError::NotFoundMsg("that file is in none of this review's repos".into()))?;
+        return Ok((repo, Some(rev), pin, inner));
+    }
     let repo = crate::repo_of(path).ok_or_else(|| ApiError::Conflict("this review names no repo".into()))?;
     let revision = revision_of(path);
     let pin = threshold_core::current_pin(path, revision.as_deref()).map(|(p, _)| p);
-    Ok((repo, revision, pin))
+    Ok((repo, revision, pin, file.to_string()))
 }
 
 /// A file's new side, one entry per line, from the review's own commits:
@@ -558,8 +565,8 @@ fn source_of(path: &std::path::Path) -> Result<(String, Option<String>, Option<t
 async fn file_text(_: Paired, State(ctx): State<Ctx>, UrlPath(name): UrlPath<String>, axum::extract::Query(q): axum::extract::Query<FileQuery>) -> ApiResult<Vec<String>> {
     let path = review_path(&ctx, &name)?;
     let lines = blocking(move || {
-        let (repo, revision, pin) = source_of(&path)?;
-        crate::file_text_at(&repo, false, revision.as_deref(), pin.as_ref(), &q.path).map_err(ApiError::NotFoundMsg)
+        let (repo, revision, pin, file) = source_of(&path, &q.path)?;
+        crate::file_text_at(&repo, false, revision.as_deref(), pin.as_ref(), &file).map_err(ApiError::NotFoundMsg)
     })
     .await?;
     Ok(Json(lines))
@@ -571,8 +578,8 @@ async fn file_text(_: Paired, State(ctx): State<Ctx>, UrlPath(name): UrlPath<Str
 async fn file_image(_: Paired, State(ctx): State<Ctx>, UrlPath(name): UrlPath<String>, axum::extract::Query(q): axum::extract::Query<FileQuery>) -> ApiResult<String> {
     let path = review_path(&ctx, &name)?;
     let url = blocking(move || {
-        let (repo, revision, pin) = source_of(&path)?;
-        crate::image_at(&repo, false, revision.as_deref(), pin.as_ref(), &q.path, q.old).map_err(ApiError::NotFoundMsg)
+        let (repo, revision, pin, file) = source_of(&path, &q.path)?;
+        crate::image_at(&repo, false, revision.as_deref(), pin.as_ref(), &file, q.old).map_err(ApiError::NotFoundMsg)
     })
     .await?;
     Ok(Json(url))
@@ -825,7 +832,7 @@ mod tests {
         run(&["commit", "-qam", "change"]);
 
         let inbox = tempfile::tempdir().unwrap();
-        let brief = Body::Brief { title: "t".into(), summary: "s".into(), implications: vec![], repo: Some(repo.path().to_str().unwrap().into()), stack: None, layer: None };
+        let brief = Body::Brief { title: "t".into(), summary: "s".into(), implications: vec![], repo: Some(repo.path().to_str().unwrap().into()), stack: None, layer: None, repos: Default::default() };
         threshold_core::append_event(&inbox.path().join("r.jsonl"), Author::Agent, Some("main...HEAD".into()), brief).unwrap();
 
         let data = tempfile::tempdir().unwrap();
@@ -1022,7 +1029,7 @@ mod tests {
         threshold_core::append_event(&p, Author::Agent, None, Body::Reply { text: "heads up".into(), in_reply_to: None }).unwrap();
 
         // A second review nobody has spoken in.
-        let brief = Body::Brief { title: "fresh one".into(), summary: "s".into(), implications: vec![], repo: Some("/x/proj".into()), stack: None, layer: None };
+        let brief = Body::Brief { title: "fresh one".into(), summary: "s".into(), implications: vec![], repo: Some("/x/proj".into()), stack: None, layer: None, repos: Default::default() };
         threshold_core::append_event(&w.ctx.inbox.join("s.jsonl"), Author::Agent, None, brief).unwrap();
 
         let (status, body) = call(&w, "GET", "/api/threads", None, true, None).await;
@@ -1079,7 +1086,7 @@ mod tests {
         let (status, _) = call(&w, "POST", "/api/reviews/r.jsonl/verdict", Some(elsewhere), true, Some(&w.machine)).await;
         assert_eq!(status, StatusCode::OK);
         let v = threshold_core::session_verdict(&w.ctx.inbox.join("r.jsonl")).unwrap();
-        assert!(matches!(v.body, Body::Verdict { verdict: Verdict::Approved, ref reason, ref digest } if reason.is_none() && digest.as_deref() == diff["digest"].as_str()));
+        assert!(matches!(v.body, Body::Verdict { verdict: Verdict::Approved, ref reason, ref digest, .. } if reason.is_none() && digest.as_deref() == diff["digest"].as_str()));
     }
 
     #[tokio::test]

@@ -153,6 +153,10 @@ cp skills/threshold-review/SKILL.md skills/threshold-review/threshold-log ~/.cla
     <p>A note you write while reading one layer can be for another: under a line's comment box, and under the box for the whole layer, <b>For</b> picks the layer. The note goes into that layer's conversation, saying which layer it was written on and which line it was about, so "fix this in layer 1" reaches the agent where it will act on it.</p>
     <p>Each layer gets its own verdict, with the digest of its own diff. <b>Approve all N waiting layers…</b>, under the verdict, approves every layer still waiting, after listing them; a layer you archived is left alone. It can't be used while a layer is rejected or not yet pinned, or while a layer no longer sits on the one below; it says which. The layers above a rejected one are marked as built on it, dashed with a red <b>!</b>. When a lower layer changes and isn't merged up into the ones above, the strip says which layer no longer sits on the one below. The agent then merges up and restacks, and every layer is pinned again.</p>
 
+    <h3 id="repos">One change across several repositories</h3>
+    <p>Some changes span repositories: a service in one, its clients in others. The agent can send them as one review. Its brief names each repository with a short name, such as <code>provider</code> or <code>web</code>, and every file is shown under its repository's name: <code>web/src/BookCard.tsx</code>. A chapter can take changes from any of them, so "the client side of sign-out" is one chapter, not one per repository, and Threshold checks every change in every repository is in a chapter. The inbox lists the review under its repositories' names.</p>
+    <p>Each repository is pinned on its own, and the header says <b>pinned in N repos</b> once all of them are; hover it to see each one's commits. Notes and flags say which repository their line is in. One verdict covers the whole review, and it carries the digest of each repository's diff, so the agent can check every one before it ships. Such a review can't be cut into branches or be a layer of a stack.</p>
+
     <h2 id="others"><span class="n">08</span>Other people's changes</h2>
     <p>An agent can also write a review of a colleague's PR. Ask it:</p>
     <pre><code>Read PR 214 (branch feature/cover-storage) and hand it to me in Threshold.
@@ -206,7 +210,7 @@ and tell me what you couldn't work out from the code.</code></pre>
     <p><code>seq</code> is one greater than the highest in the file. <code>from</code> is <code>agent</code>, <code>human</code> or <code>threshold</code>. <code>revision</code> records which version of the change the event was written against.</p>
     <table>
       <tr><th>kind</th><th>from</th><th>what it is</th></tr>
-      <tr><td><code>brief</code></td><td>agent</td><td>What the change is and what it implies. Opens the review and names the repo.</td></tr>
+      <tr><td><code>brief</code></td><td>agent</td><td>What the change is and what it implies. Opens the review and names the repo, or, with <code>repos</code>, each of several repos by name.</td></tr>
       <tr><td><code>bundle</code></td><td>agent</td><td>The narrative: chapters of hunks in the order that explains the change. A hunk can be split between chapters by line.</td></tr>
       <tr><td><code>note</code></td><td>either</td><td>A comment on a line, a chapter or the whole review. An agent's note with a <code>flag</code> marks a line.</td></tr>
       <tr><td><code>reply</code></td><td>agent</td><td>An answer to a note.</td></tr>
@@ -218,7 +222,7 @@ and tell me what you couldn't work out from the code.</code></pre>
       <tr><td><code>settled</code></td><td>either</td><td>A question is settled: answered by a note it names, or withdrawn.</td></tr>
       <tr><td><code>ack</code></td><td>agent</td><td>How far the agent has got with the notes it names: <code>seen</code>, <code>working</code> or <code>done</code>.</td></tr>
       <tr><td><code>chaptermark</code></td><td>human</td><td>The reviewer has been through a chapter. Progress, not approval.</td></tr>
-      <tr><td><code>verdict</code></td><td>human</td><td><code>approved</code> or <code>rejected</code>, with a reason and the digest of the diff on screen.</td></tr>
+      <tr><td><code>verdict</code></td><td>human</td><td><code>approved</code> or <code>rejected</code>, with a reason and the digest of the diff on screen; across several repos, <code>digests</code>, one per repo.</td></tr>
     </table>
     <p>Because it's a file, you can read any review with <code>cat</code>, and it survives a restart on either side.</p>
 

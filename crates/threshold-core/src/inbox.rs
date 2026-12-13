@@ -59,6 +59,9 @@ pub struct ReviewSummary {
     /// A stack's layer is built on the one below when its base is that
     /// layer's head.
     pub pin: Option<crate::pin::Pin>,
+    /// For a review across several repos, their names, in the brief's
+    /// order; `repo` is then `None`. Empty for a review of one repo.
+    pub repos: Vec<String>,
 }
 
 /// Whether an event is someone saying something in a review. Threshold's
@@ -181,6 +184,9 @@ fn summarise(path: &Path, archive: &Archive) -> ReviewSummary {
             _ => None,
         })
         .and_then(|(s, l)| Some((s.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())?, l.filter(|&l| l >= 1)?)))
+        // A review across several repos is not a layer of a stack: a
+        // stack's layers sit on one another in one repo.
+        .filter(|_| session::current_repos(&events).is_empty())
         .map_or((None, None), |(s, l)| (Some(s), Some(l)));
     // So a review that has been revised lists its current state rather
     // than the one it opened on.
@@ -196,7 +202,11 @@ fn summarise(path: &Path, archive: &Archive) -> ReviewSummary {
         _ => None,
     });
     let pin = session::pin_in(&events, revision.as_deref()).map(|(p, _)| p);
+    let repos: Vec<String> = session::current_repos(&events).into_iter().map(|p| p.name).collect();
+    // Named by its repos, it has no one repo of its own.
+    let repo = if repos.is_empty() { repo } else { None };
     ReviewSummary {
+        repos,
         path: path.to_path_buf(),
         title,
         repo,
@@ -390,11 +400,12 @@ mod tests {
             repo: Some(repo.into()),
             stack: None,
             layer: None,
+            repos: Default::default(),
         }
     }
 
     fn layer(title: &str, repo: &str, stack: &str, layer: u32) -> Body {
-        Body::Brief { title: title.into(), summary: "s".into(), implications: vec![], repo: Some(repo.into()), stack: Some(stack.into()), layer: Some(layer) }
+        Body::Brief { title: title.into(), summary: "s".into(), implications: vec![], repo: Some(repo.into()), stack: Some(stack.into()), layer: Some(layer), repos: Default::default() }
     }
 
     #[test]
@@ -403,13 +414,13 @@ mod tests {
         let p = dir.path().join("b.jsonl");
         let rev = Some("main...backend".to_string());
         append(&p, Author::Agent, rev.clone(), layer("Backend", "/r", "  analytics  ", 1)).unwrap();
-        append(&p, Author::Threshold, rev.clone(), Body::Pinned { base: "a".repeat(40), head: "b".repeat(40), digest: "d".into() }).unwrap();
+        append(&p, Author::Threshold, rev.clone(), Body::Pinned { base: "a".repeat(40), head: "b".repeat(40), digest: "d".into(), repos: Default::default() }).unwrap();
         let r = &list(dir.path())[0];
         assert_eq!((r.stack.as_deref(), r.layer), (Some("analytics"), Some(1)), "the name is trimmed");
         assert_eq!(r.pin.as_ref().map(|p| p.head.clone()), Some("b".repeat(40)));
         assert_eq!(r.verdict, None);
 
-        append(&p, Author::Human, rev.clone(), Body::Verdict { verdict: Verdict::Rejected, reason: Some("no".into()), digest: None }).unwrap();
+        append(&p, Author::Human, rev.clone(), Body::Verdict { verdict: Verdict::Rejected, reason: Some("no".into()), digest: None, digests: Default::default() }).unwrap();
         assert_eq!(list(dir.path())[0].verdict, Some(Verdict::Rejected));
         // A revision retires the pin and the verdict alike.
         append(&p, Author::Agent, rev.clone(), Body::Revised { to: "main...backend".into(), note: None, restart: false }).unwrap();
@@ -422,7 +433,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         for (i, (stack, n)) in [(Some(" "), Some(1)), (Some("s"), Some(0)), (Some("s"), None), (None, Some(2))].into_iter().enumerate() {
             let p = dir.path().join(format!("{i}.jsonl"));
-            append(&p, Author::Agent, None, Body::Brief { title: "t".into(), summary: "s".into(), implications: vec![], repo: Some("/r".into()), stack: stack.map(Into::into), layer: n }).unwrap();
+            append(&p, Author::Agent, None, Body::Brief { title: "t".into(), summary: "s".into(), implications: vec![], repo: Some("/r".into()), stack: stack.map(Into::into), layer: n, repos: Default::default() }).unwrap();
         }
         assert!(list(dir.path()).iter().all(|r| r.stack.is_none() && r.layer.is_none()));
     }
@@ -476,7 +487,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let done = dir.path().join("done.jsonl");
         append(&done, Author::Agent, None, brief("finished", "/r")).unwrap();
-        append(&done, Author::Human, None, Body::Verdict { verdict: Verdict::Approved, reason: None, digest: None }).unwrap();
+        append(&done, Author::Human, None, Body::Verdict { verdict: Verdict::Approved, reason: None, digest: None, digests: Default::default() }).unwrap();
 
         let open = dir.path().join("open.jsonl");
         append(&open, Author::Agent, None, brief("still waiting", "/r")).unwrap();
@@ -492,7 +503,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("revised.jsonl");
         append(&p, Author::Agent, Some("main...HEAD".into()), brief("Drop the column", "/r")).unwrap();
-        append(&p, Author::Human, None, Body::Verdict { verdict: Verdict::Approved, reason: None, digest: Some("d1".into()) }).unwrap();
+        append(&p, Author::Human, None, Body::Verdict { verdict: Verdict::Approved, reason: None, digest: Some("d1".into()), digests: Default::default() }).unwrap();
         assert_eq!(waiting(dir.path()), 0);
 
         append(&p, Author::Agent, None, Body::Revised { to: "main...HEAD".into(), note: Some("fixed the down path".into()), restart: false }).unwrap();
@@ -505,7 +516,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("r.jsonl");
         append(&p, Author::Agent, Some("main...HEAD".into()), brief("First go", "/r")).unwrap();
-        append(&p, Author::Human, None, Body::Verdict { verdict: Verdict::Rejected, reason: Some("redo".into()), digest: None }).unwrap();
+        append(&p, Author::Human, None, Body::Verdict { verdict: Verdict::Rejected, reason: Some("redo".into()), digest: None, digests: Default::default() }).unwrap();
         append(&p, Author::Agent, None, Body::Revised { to: "main...HEAD".into(), note: None, restart: true }).unwrap();
         append(&p, Author::Agent, Some("main...HEAD".into()), brief("Second go", "/r")).unwrap();
         let all = list(dir.path());

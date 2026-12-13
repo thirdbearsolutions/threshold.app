@@ -69,6 +69,12 @@ test("the project list counts what is in the view being looked at", () => {
   assert.deepEqual(projectsIn(list, "archived"), [{ repo: "/code/acme", name: "acme", count: 1 }]);
 });
 
+test("a review across several repos is filed under them together", () => {
+  const list = [review({ title: "sign out", repo: null, repos: ["provider", "web"] }), review({ title: "a", repo: "/code/acme" })];
+  assert.deepEqual(projectsIn(list, "inbox").map((p) => p.name), ["acme", "provider + web"]);
+  assert.deepEqual(titles(arrange(list, "inbox", "project", "provider + web")), [["provider + web", ["sign out"]]]);
+});
+
 // ---- Stacks
 
 const pin = (base: string, head: string) => ({ base, head });

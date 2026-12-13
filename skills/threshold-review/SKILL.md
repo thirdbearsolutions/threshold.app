@@ -646,6 +646,60 @@ exactly (no spaces at either end), or the layers are listed apart.
   left undecided. A rejected layer means the layers above it are
   built on something rejected: stop and ask before shipping any of them.
 
+### One change across several repos
+
+When one change spans repositories (a provider and its clients, say),
+send **one review**, not one per repo, so a chapter can be one idea
+across them. In the brief, put `repos` in place of `repo`: each repo's
+`name` (unique, up to 40 letters, digits, `.`, `_` or `-`), its
+absolute `repo` path and its own two-commit `revision`. Leave out the
+brief's own `repo`; `threshold-log` refuses both. Set the event's
+`revision` to one label for the whole review, used on every event as
+usual; `main...HEAD` is fine when the repos share it.
+
+```bash
+~/.claude/skills/threshold-review/threshold-log append ~/.threshold/reviews/2026-09-10-143005-sign-out.jsonl '{"revision":"main...HEAD","kind":"brief","title":"Sign out everywhere","summary":"…","implications":["…"],"repos":[{"name":"provider","repo":"/abs/provider","revision":"main...HEAD"},{"name":"web","repo":"/abs/web","revision":"main...sign-out"}]}'
+```
+
+Every file in the review is under its repo's name. In a bundle, a hunk
+names its repo and the file as `git diff` prints it in that repo, or
+the joined path; both are the same hunk. With `repo`, `file` is the path
+inside that repo, never the joined one (that names `web/web/…`, which
+isn't in the diff). Everything else is as in that repo's own `git diff`:
+a rename's new path, a deleted file's old path, and a binary file's
+header copied verbatim (`Binary files /dev/null and b/docs/x.png differ`).
+
+```json
+{"repo":"web","file":"src/session.ts","header":"@@ -10,6 +10,9 @@"}
+{"file":"web/src/session.ts","header":"@@ -10,6 +10,9 @@"}
+```
+
+Flags take the same `repo` and `file`; `repo` is always one of the
+brief's names (it means nothing in a review of one repo). A reviewer's note on a line
+arrives with `"repo"` and the file inside that repo. Every hunk of every
+repo must be in a chapter, as usual. Threshold pins each repo; a
+`revised` re-pins them all from the brief's revisions, so after amending
+in any repo send one `revised` with the same label; every repo picks up
+whatever its revision names by then. A `revised` doesn't change the
+list: to change a repo's revision or the set of repos, re-send the
+review with a new brief. A repo with no changes at its revision is
+reported as `repo_diff_empty`.
+
+**The verdict carries `digests`, not `digest`**: each repo's SHA-256 by
+name. Check every one in its own repo before acting on an approval:
+
+```bash
+git -C /abs/provider diff main...HEAD | shasum -a 256   # must equal digests.provider
+git -C /abs/web diff main...sign-out | shasum -a 256    # must equal digests.web
+```
+
+(`sha256sum` on Linux.) Its `digest` is null; that's expected here.
+
+A repo missing from `digests`, or one that doesn't match, means the
+approval isn't about what you would ship there: don't proceed; re-push.
+A review across repos can't be a layer of a stack, and the reviewer
+can't cut it into branches.
+
 ### 4. The verdict
 
 On **approved**, proceed, saying what you are proceeding with. On
@@ -662,10 +716,12 @@ whatever it now resolves to:
 git diff main...HEAD | shasum -a 256   # must equal the verdict's digest
 ```
 
-(`sha256sum` on Linux.) A mismatch means the code moved between the render they judged and now,
+(`sha256sum` on Linux.) For a review across several repos, check each
+of `digests` instead, as *One change across several repos* says. A mismatch means the code moved between the render they judged and now,
 so the approval is not about what is in the tree. Re-push rather than
 proceed. A verdict with no `digest` at all came from a review that could
-not be pinned; treat it as covering only what the log says was reviewed.
+not be pinned; treat it as covering only what the log says was reviewed
+(a verdict with `digests` is a review across repos: check those).
 
 **If the reviewer cut the chapters into branches.** Threshold can turn a
 review's chapters into a stack of branches in the repo, one per chapter,
@@ -726,7 +782,9 @@ read exactly what is on them.
   while it is read — hand over a two-commit range), `pin_failed` (git
   could not resolve the spec), `pin_unreachable` (the pinned commits are
   gone, usually an amend without a `revised` event), `diff_drifted`
-  (an unpinned diff changed mid-read) and `note_skipped` (you sent a
+  (an unpinned diff changed mid-read), `repos_invalid` (a brief's
+  `repos` has a bad or repeated name, a relative path or a bad
+  revision: its `detail` says which) and `note_skipped` (you sent a
   revision or bundle past a reviewer note you never answered: its
   `detail` names the note's `seq`; answer it).
 - **Empty diff, no review.** If the revision has no changes there is

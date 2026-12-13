@@ -113,7 +113,7 @@ pub fn pin_when(events: &[Event], seq: u64) -> Option<Pin> {
         .min()
         .unwrap_or(u64::MAX);
     events.iter().rev().find_map(|e| match &e.body {
-        Body::Pinned { base, head, .. } if e.seq > start && e.seq < end => Some(Pin { base: base.clone(), head: head.clone() }),
+        Body::Pinned { base, head, repos, .. } if repos.is_empty() && e.seq > start && e.seq < end => Some(Pin { base: base.clone(), head: head.clone() }),
         _ => None,
     })
 }
@@ -279,7 +279,7 @@ mod tests {
     }
 
     fn pinned(head: char) -> Body {
-        Body::Pinned { base: oid('0'), head: oid(head), digest: "d".into() }
+        Body::Pinned { base: oid('0'), head: oid(head), digest: "d".into(), repos: Default::default() }
     }
 
     #[test]

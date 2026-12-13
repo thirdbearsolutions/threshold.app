@@ -28,8 +28,9 @@ export interface Section {
 /** What a review with no repo on its brief is filed under. */
 export const NO_PROJECT = "";
 
+/** A review across several repos is filed under all of them together. */
 export function projectOf(r: ReviewSummary): string {
-  return r.repo ?? NO_PROJECT;
+  return r.repo ?? (r.repos?.length ? r.repos.join(" + ") : NO_PROJECT);
 }
 
 /** A project's short name: the repo directory's own name. */

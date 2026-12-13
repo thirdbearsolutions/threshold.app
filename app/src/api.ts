@@ -37,6 +37,9 @@ export interface DiffFacts {
 }
 
 /** The two commits a review is pinned to. */
+import type { RepoView } from "./repos";
+export type { RepoView };
+
 export interface Pin {
   base: string;
   head: string;
@@ -50,8 +53,12 @@ export interface DiffPayload {
   /** The commits this diff was taken between. null means the working tree
    *  is one side of it, so what is on screen can change while it is read. */
   pin: Pin | null;
-  /** SHA-256 of the diff text on screen; quoted by the verdict. */
+  /** SHA-256 of the diff text on screen; quoted by the verdict. For a
+   *  review across several repos, the combined one. */
   digest: string;
+  /** For a review across several repos, each repo's part; `pin` is then
+   *  null. Empty for a review of one repo. */
+  repos: RepoView[];
 }
 
 export interface Decision {
@@ -63,6 +70,8 @@ export interface Decision {
   source?: string | null;
   /** SHA-256 of the diff that was read. Absent before pinning existed. */
   digest?: string | null;
+  /** For a review across several repos: each repo's digest, by name. */
+  digests?: Record<string, string>;
 }
 
 export type Author = "agent" | "human" | "threshold";
@@ -164,6 +173,8 @@ export interface ReviewSummary {
   verdict?: Verdict | null;
   /** The two commits the current revision is pinned to, once it is. */
   pin?: Pin | null;
+  /** For a review across several repos, their names; `repo` is then null. */
+  repos?: string[];
   /** Filled in by the inbox for the one entry that stands for a stack:
    *  its layers, bottom first. Never sent by the backend. */
   layers?: ReviewSummary[];

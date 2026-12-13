@@ -95,6 +95,11 @@ pub enum Body {
         /// Where this review sits in its stack, from 1 at the bottom.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         layer: Option<u32>,
+        /// For a review that spans several repositories, in place of
+        /// `repo`: each one's name, path and revision. See
+        /// [`crate::repos`]. Empty for a review of one repo.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        repos: Vec<crate::repos::RepoPart>,
     },
     /// A human comment that is deliberately *not* a decision. Attached to
     /// a line when `file` is set, general otherwise.
@@ -158,13 +163,22 @@ pub enum Body {
     /// the log rather than held in memory so a review reopened tomorrow,
     /// in an app that has since restarted, is still the same review.
     Pinned {
-        /// The commit the diff starts from.
+        /// The commit the diff starts from. Empty, and left out of the
+        /// line, for a review across several repos, whose pins are in
+        /// `repos`.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
         base: String,
         /// The commit the diff ends at.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
         head: String,
         /// SHA-256 of the diff text at the moment of pinning, so a
-        /// verdict can name content rather than a revision spec.
+        /// verdict can name content rather than a revision spec. For a
+        /// review across repos, the combined digest (see
+        /// [`crate::repos::combined_digest`]).
         digest: String,
+        /// Each repo's pin, for a review across several.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        repos: Vec<crate::repos::RepoPin>,
     },
     /// The agent changed the code; the diff under review moves to `to`.
     ///
@@ -299,6 +313,10 @@ pub enum Body {
         /// `serde(default)` for verdicts written before pinning existed.
         #[serde(default)]
         digest: Option<String>,
+        /// For a review across several repos, in place of `digest`: the
+        /// SHA-256 of each repo's diff the human read, by repo name.
+        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        digests: std::collections::BTreeMap<String, String>,
     },
 }
 
@@ -480,11 +498,50 @@ pub fn read(path: &Path) -> Vec<Event> {
     let Ok(text) = std::fs::read_to_string(path) else {
         return Vec::new();
     };
-    text.lines()
-        .filter(|l| !l.trim().is_empty())
-        .filter_map(|l| serde_json::from_str::<Event>(l).ok())
+    let values: Vec<serde_json::Value> = text.lines().filter(|l| !l.trim().is_empty()).filter_map(|l| serde_json::from_str(l).ok()).collect();
+    // Only a review across repos has repos to name, and only the names
+    // its briefs give count: a `repo` anywhere else is left alone.
+    let names: std::collections::HashSet<String> = values
+        .iter()
+        .filter(|v| v.get("kind").and_then(|k| k.as_str()) == Some("brief"))
+        .filter_map(|v| v.get("repos").and_then(|r| r.as_array()))
+        .flatten()
+        .filter_map(|p| p.get("name").and_then(|n| n.as_str()).map(str::to_string))
+        .collect();
+    values
+        .into_iter()
+        .map(|v| if names.is_empty() { v } else { join_repo(v, &names) })
+        .filter_map(|v| serde_json::from_value::<Event>(v).ok())
         .map(plain_names)
         .collect()
+}
+
+/// In a review across several repos, a note or a hunk may name its file
+/// as `"repo":"provider","file":"src/x.rs"`. Read it as the review's own
+/// name for that file, `provider/src/x.rs`, so it finds its line. See
+/// [`crate::repos`].
+fn join_repo(mut v: serde_json::Value, names: &std::collections::HashSet<String>) -> serde_json::Value {
+    let join = |o: &mut serde_json::Map<String, serde_json::Value>| {
+        let Some(repo) = o.get("repo").and_then(|r| r.as_str()).filter(|r| names.contains(*r)).map(str::to_string) else { return };
+        if let Some(serde_json::Value::String(f)) = o.get_mut("file") {
+            *f = crate::repos::join(&repo, f);
+        }
+    };
+    let Some(o) = v.as_object_mut() else { return v };
+    match o.get("kind").and_then(|k| k.as_str()) {
+        Some("note") => join(o),
+        Some("bundle") => {
+            if let Some(chapters) = o.get_mut("chapters").and_then(|c| c.as_array_mut()) {
+                for h in chapters.iter_mut().filter_map(|c| c.get_mut("hunks")).filter_map(|h| h.as_array_mut()).flatten() {
+                    if let Some(h) = h.as_object_mut() {
+                        join(h);
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    v
 }
 
 /// A log written before Threshold read git's quoted paths as names may
@@ -658,11 +715,17 @@ pub fn open_questions(events: &[Event]) -> Vec<QuestionState> {
 }
 
 /// The repo the review is about, from the brief it was last sent with.
+///
+/// None for a review across several repos, even if its brief also names
+/// a `repo`: the review is about the repos it lists.
 pub fn current_repo(events: &[Event]) -> Option<String> {
+    // The first brief that says where the review is: one sent without a
+    // `repo`, and then again with one, is about the repo it names.
     current_view(events).into_iter().find_map(|e| match e.body {
-        Body::Brief { repo, .. } => repo,
+        Body::Brief { repos, .. } if !repos.is_empty() => Some(None),
+        Body::Brief { repo: Some(repo), .. } => Some(Some(repo)),
         _ => None,
-    })
+    })?
 }
 
 /// The `seq` of the agent's latest re-send (a `revised` event with
@@ -1016,11 +1079,43 @@ pub fn pin_in(events: &[Event], revision: Option<&str>) -> Option<(crate::pin::P
         .map(|e| e.seq)
         .unwrap_or(0);
     events.iter().rev().find_map(|e| match &e.body {
-        Body::Pinned { base, head, digest } if e.revision.as_deref() == revision && e.seq > revised_at => {
+        Body::Pinned { base, head, digest, repos } if repos.is_empty() && e.revision.as_deref() == revision && e.seq > revised_at => {
             Some((crate::pin::Pin { base: base.clone(), head: head.clone() }, digest.clone()))
         }
         _ => None,
     })
+}
+
+/// The pins in force for a review across several repos, with their
+/// combined digest: [`pin_in`]'s rules, for the `pinned` event that
+/// names each repo's commits.
+pub fn repo_pins_in(events: &[Event], revision: Option<&str>) -> Option<(Vec<crate::repos::RepoPin>, String)> {
+    let revised_at = events
+        .iter()
+        .rev()
+        .find(|e| matches!(e.body, Body::Revised { .. }))
+        .map(|e| e.seq)
+        .unwrap_or(0);
+    events.iter().rev().find_map(|e| match &e.body {
+        Body::Pinned { digest, repos, .. } if !repos.is_empty() && e.revision.as_deref() == revision && e.seq > revised_at => {
+            Some((repos.clone(), digest.clone()))
+        }
+        _ => None,
+    })
+}
+
+/// The repos a review spans, from the brief it was last sent with. Empty
+/// for a review of one repo.
+pub fn current_repos(events: &[Event]) -> Vec<crate::repos::RepoPart> {
+    // By the same brief [`current_repo`] reads.
+    current_view(events)
+        .into_iter()
+        .find_map(|e| match e.body {
+            Body::Brief { repos, .. } if !repos.is_empty() => Some(repos),
+            Body::Brief { repo: Some(_), .. } => Some(vec![]),
+            _ => None,
+        })
+        .unwrap_or_default()
 }
 
 /// The revision a review is about now.
@@ -1088,8 +1183,41 @@ pub fn is_deleted(log: &Path) -> bool {
     std::fs::read_to_string(Path::new(&cursor)).is_ok_and(|t| t.starts_with(DELETED_MARK))
 }
 
+/// [`append_attached`], for a review across several repos: a note on a
+/// line names its repo and the file inside it, `"repo":"provider",
+/// "file":"src/x.rs"`, the way an agent reading the log can find it.
+/// Returns the event as Threshold reads it back.
+pub fn append_in_repos(path: &Path, from: Author, revision: Option<String>, body: Body, attachments: Vec<Attachment>, parts: &[crate::repos::RepoPart]) -> std::io::Result<Event> {
+    let split = match &body {
+        Body::Note { file: Some(f), .. } => crate::repos::split(parts, f).map(|(p, rest)| (p.name.clone(), rest.to_string())),
+        _ => None,
+    };
+    let Some((repo, inner)) = split else {
+        return append_attached(path, from, revision, body, attachments);
+    };
+    let mut written = body.clone();
+    if let Body::Note { file, .. } = &mut written {
+        *file = Some(inner);
+    }
+    // Spliced in after the kind, so the line keeps its usual order: `seq`
+    // first, which is how `threshold-log` finds a reviewer's line to say
+    // it has been seen.
+    let repo_field = format!("\"repo\":{},", serde_json::Value::String(repo));
+    let mut event = write_event(path, from, revision, written, attachments, Some(move |line: &mut String| {
+        if let Some(at) = line.find("\"kind\":\"note\",") {
+            line.insert_str(at + "\"kind\":\"note\",".len(), &repo_field);
+        }
+    }))?;
+    event.body = body;
+    Ok(event)
+}
+
 /// [`append`], with images attached to the message.
 pub fn append_attached(path: &Path, from: Author, revision: Option<String>, body: Body, attachments: Vec<Attachment>) -> std::io::Result<Event> {
+    write_event(path, from, revision, body, attachments, None::<fn(&mut String)>)
+}
+
+fn write_event(path: &Path, from: Author, revision: Option<String>, body: Body, attachments: Vec<Attachment>, edit: Option<impl FnOnce(&mut String)>) -> std::io::Result<Event> {
     let event = Event {
         seq: last_seq(path) + 1,
         at_ms: crate::log::now_ms(),
@@ -1102,6 +1230,9 @@ pub fn append_attached(path: &Path, from: Author, revision: Option<String>, body
         let _ = std::fs::create_dir_all(parent);
     }
     let mut line = serde_json::to_string(&event)?;
+    if let Some(edit) = edit {
+        edit(&mut line);
+    }
     line.push('\n');
     // A review the reviewer deleted stays deleted: no writer, Threshold's
     // own checks or the phone included, brings it back into being.
@@ -1125,6 +1256,7 @@ mod tests {
             repo: Some("/tmp/repo".into()),
             stack: None,
             layer: None,
+            repos: Default::default(),
         }
     }
 
@@ -1203,7 +1335,7 @@ mod tests {
         append(&p, Author::Agent, None, brief()).unwrap();
         assert!(verdict(&p).is_none(), "no verdict until one is written");
 
-        append(&p, Author::Human, None, Body::Verdict { verdict: Verdict::Rejected, reason: Some("no down path".into()), digest: None }).unwrap();
+        append(&p, Author::Human, None, Body::Verdict { verdict: Verdict::Rejected, reason: Some("no down path".into()), digest: None, digests: Default::default() }).unwrap();
         let v = verdict(&p).expect("verdict must be found");
         assert!(v.is_verdict());
         assert!(matches!(v.body, Body::Verdict { verdict: Verdict::Rejected, reason: Some(r), .. } if r == "no down path"));
@@ -1217,11 +1349,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("s.jsonl");
         append(&p, Author::Agent, None, brief()).unwrap();
-        append(&p, Author::Human, None, Body::Verdict { verdict: Verdict::Approved, reason: None, digest: Some("d1".into()) }).unwrap();
+        append(&p, Author::Human, None, Body::Verdict { verdict: Verdict::Approved, reason: None, digest: Some("d1".into()), digests: Default::default() }).unwrap();
         append(&p, Author::Agent, None, Body::Revised { to: "main...HEAD".into(), note: None, restart: false }).unwrap();
         assert!(verdict(&p).is_none(), "the approval was of the old commits");
 
-        append(&p, Author::Human, None, Body::Verdict { verdict: Verdict::Approved, reason: None, digest: Some("d2".into()) }).unwrap();
+        append(&p, Author::Human, None, Body::Verdict { verdict: Verdict::Approved, reason: None, digest: Some("d2".into()), digests: Default::default() }).unwrap();
         assert!(matches!(verdict(&p).unwrap().body, Body::Verdict { digest: Some(d), .. } if d == "d2"));
     }
 
@@ -1265,8 +1397,8 @@ mod tests {
             Body::Reply { text: "because".into(), in_reply_to: Some(2) },
             Body::Revised { to: "HEAD".into(), note: None, restart: false },
             Body::Bundle { chapters: vec![crate::bundle::Chapter { title: "t".into(), summary: "s".into(), hunks: vec![] }] },
-            Body::Verdict { verdict: Verdict::Approved, reason: None, digest: Some("abc".into()) },
-            Body::Pinned { base: "a".repeat(40), head: "b".repeat(40), digest: "c".repeat(64) },
+            Body::Verdict { verdict: Verdict::Approved, reason: None, digest: Some("abc".into()), digests: Default::default() },
+            Body::Pinned { base: "a".repeat(40), head: "b".repeat(40), digest: "c".repeat(64), repos: Default::default() },
             Body::Diagnostic { code: "bundle_incomplete".into(), message: "m".into(), detail: vec!["d".into()] },
             Body::ChapterMark { chapter: "A chapter".into(), mark: Mark::Ok },
         ];
@@ -1295,7 +1427,7 @@ mod tests {
             &p,
             Author::Threshold,
             Some("main...HEAD".into()),
-            Body::Pinned { base: oid('a'), head: oid('b'), digest: "d1".into() },
+            Body::Pinned { base: oid('a'), head: oid('b'), digest: "d1".into(), repos: Default::default() },
         )
         .unwrap();
 
@@ -1318,14 +1450,14 @@ mod tests {
         let oid = |c: char| std::iter::repeat(c).take(40).collect::<String>();
         let rev = Some("main...HEAD".to_string());
 
-        append(&p, Author::Threshold, rev.clone(), Body::Pinned { base: oid('a'), head: oid('b'), digest: "d".into() }).unwrap();
+        append(&p, Author::Threshold, rev.clone(), Body::Pinned { base: oid('a'), head: oid('b'), digest: "d".into(), repos: Default::default() }).unwrap();
         assert!(current_pin(&p, Some("main...HEAD")).is_some());
 
         append(&p, Author::Agent, rev.clone(), Body::Revised { to: "main...HEAD".into(), note: None, restart: false }).unwrap();
         assert!(current_pin(&p, Some("main...HEAD")).is_none(), "the pin must not survive the revision it predates");
 
         // Re-pinning puts the review back on a fixed referent.
-        append(&p, Author::Threshold, rev.clone(), Body::Pinned { base: oid('a'), head: oid('e'), digest: "d2".into() }).unwrap();
+        append(&p, Author::Threshold, rev.clone(), Body::Pinned { base: oid('a'), head: oid('e'), digest: "d2".into(), repos: Default::default() }).unwrap();
         let (pin, _) = current_pin(&p, Some("main...HEAD")).expect("re-pinned");
         assert_eq!(pin.head, oid('e'));
     }
@@ -1359,8 +1491,8 @@ mod tests {
         let oid = |c: char| std::iter::repeat(c).take(40).collect::<String>();
         let rev = Some("main...HEAD".to_string());
 
-        append(&p, Author::Threshold, rev.clone(), Body::Pinned { base: oid('a'), head: oid('b'), digest: "old".into() }).unwrap();
-        append(&p, Author::Threshold, rev.clone(), Body::Pinned { base: oid('a'), head: oid('c'), digest: "new".into() }).unwrap();
+        append(&p, Author::Threshold, rev.clone(), Body::Pinned { base: oid('a'), head: oid('b'), digest: "old".into(), repos: Default::default() }).unwrap();
+        append(&p, Author::Threshold, rev.clone(), Body::Pinned { base: oid('a'), head: oid('c'), digest: "new".into(), repos: Default::default() }).unwrap();
 
         let (pin, digest) = current_pin(&p, Some("main...HEAD")).unwrap();
         assert_eq!(pin.head, oid('c'));
@@ -1736,7 +1868,7 @@ mod tests {
         // Written past again, then decided: nobody is waiting any more.
         events.push(ev(21, Author::Agent, revised()));
         assert_eq!(skipped_notes(&events).iter().map(|e| e.seq).collect::<Vec<_>>(), vec![20]);
-        events.push(ev(22, Author::Human, Body::Verdict { verdict: crate::log::Verdict::Approved, reason: None, digest: None }));
+        events.push(ev(22, Author::Human, Body::Verdict { verdict: crate::log::Verdict::Approved, reason: None, digest: None, digests: Default::default() }));
         assert!(skipped_notes(&events).is_empty());
     }
 
@@ -1803,12 +1935,12 @@ mod tests {
         append(&p, Author::Human, rev.clone(), Body::Resolved { thread: 4 }).unwrap(); // 6
         append(&p, Author::Human, rev.clone(), note("still open", Some("a.rs"), None, None)).unwrap(); // 7
         append(&p, Author::Human, rev.clone(), Body::ChapterMark { chapter: "One".into(), mark: Mark::Ok }).unwrap(); // 8
-        append(&p, Author::Human, rev.clone(), Body::Verdict { verdict: crate::log::Verdict::Approved, reason: None, digest: None }).unwrap(); // 9
+        append(&p, Author::Human, rev.clone(), Body::Verdict { verdict: crate::log::Verdict::Approved, reason: None, digest: None, digests: Default::default() }).unwrap(); // 9
         assert_eq!(restarted_at(&read(&p)), 0);
         assert_eq!(current_view(&read(&p)).len(), 9, "a review never re-sent is all view");
 
         append(&p, Author::Agent, rev.clone(), Body::Revised { to: "main...HEAD".into(), note: Some("re-sent".into()), restart: true }).unwrap(); // 10
-        append(&p, Author::Agent, rev.clone(), Body::Brief { title: "Second go".into(), summary: "s".into(), implications: vec![], repo: Some("/tmp/repo".into()), stack: None, layer: None }).unwrap(); // 11
+        append(&p, Author::Agent, rev.clone(), Body::Brief { title: "Second go".into(), summary: "s".into(), implications: vec![], repo: Some("/tmp/repo".into()), stack: None, layer: None, repos: Default::default() }).unwrap(); // 11
         let events = read(&p);
         assert_eq!(restarted_at(&events), 10);
         let view: Vec<u64> = current_view(&events).iter().map(|e| e.seq).collect();
@@ -1819,7 +1951,7 @@ mod tests {
         assert_eq!(skipped_notes(&events).iter().map(|e| e.seq).collect::<Vec<_>>(), vec![7], "the agent re-sent past an unanswered note");
         assert!(current_bundle(&p, rev.as_deref()).is_none(), "the old narrative is not offered under the same spec");
         assert_eq!(current_repo(&events).as_deref(), Some("/tmp/repo"));
-        append(&p, Author::Agent, rev.clone(), Body::Brief { title: "Third go".into(), summary: "s".into(), implications: vec![], repo: Some("/tmp/other".into()), stack: None, layer: None }).unwrap();
+        append(&p, Author::Agent, rev.clone(), Body::Brief { title: "Third go".into(), summary: "s".into(), implications: vec![], repo: Some("/tmp/other".into()), stack: None, layer: None, repos: Default::default() }).unwrap();
         append(&p, Author::Agent, rev.clone(), Body::Bundle { chapters: vec![] }).unwrap();
         assert_eq!(current_repo(&read(&p)).as_deref(), Some("/tmp/repo"), "the first brief since the re-send names the repo");
         assert!(current_bundle(&p, rev.as_deref()).is_some(), "a bundle sent with the re-send is");
@@ -2035,4 +2167,54 @@ mod tests {
         let line = serde_json::to_string(&events[1]).unwrap();
         assert!(line.contains(r#""kind":"ack","state":"working","of":[1]"#), "{line}");
     }
+
+    #[test]
+    fn a_note_or_hunk_naming_its_repo_reads_as_the_reviews_path_for_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("r.jsonl");
+        std::fs::write(&p, concat!(
+            r#"{"seq":1,"at_ms":1,"from":"agent","kind":"brief","title":"t","summary":"s","repos":[{"name":"api","repo":"/r/api","revision":"main...HEAD"}]}"#, "\n",
+            r#"{"seq":2,"at_ms":1,"from":"agent","kind":"note","repo":"api","file":"src/x.rs","line":3,"text":"here","flag":"context"}"#, "\n",
+            r#"{"seq":3,"at_ms":1,"from":"agent","kind":"bundle","chapters":[{"title":"c","hunks":[{"repo":"api","file":"src/x.rs","header":"@@ -1 +1 @@"},{"file":"api/y.rs","header":"@@ -1 +1 @@"}]}]}"#, "\n",
+            r#"{"seq":4,"at_ms":1,"from":"agent","kind":"note","file":"plain.rs","line":1,"text":"no repo"}"#, "\n",
+        )).unwrap();
+        let events = read(&p);
+        assert!(matches!(&events[1].body, Body::Note { file: Some(f), .. } if f == "api/src/x.rs"));
+        let Body::Bundle { chapters } = &events[2].body else { panic!() };
+        assert_eq!(chapters[0].hunks.iter().map(|h| h.file.as_str()).collect::<Vec<_>>(), ["api/src/x.rs", "api/y.rs"]);
+        assert!(matches!(&events[3].body, Body::Note { file: Some(f), .. } if f == "plain.rs"));
+
+        // In a review of one repo, or under a name no brief gives, `repo`
+        // is not part of the path.
+        let one = dir.path().join("one.jsonl");
+        std::fs::write(&one, concat!(
+            r#"{"seq":1,"at_ms":1,"from":"agent","kind":"brief","title":"t","summary":"s","repo":"/r/x"}"#, "\n",
+            r#"{"seq":2,"at_ms":1,"from":"agent","kind":"note","repo":"/r/x","file":"src/a.rs","line":1,"text":"f","flag":"context"}"#, "\n",
+        )).unwrap();
+        assert!(matches!(&read(&one)[1].body, Body::Note { file: Some(f), .. } if f == "src/a.rs"));
+        std::fs::write(dir.path().join("unknown.jsonl"), concat!(
+            r#"{"seq":1,"at_ms":1,"from":"agent","kind":"brief","title":"t","summary":"s","repos":[{"name":"api","repo":"/r/api","revision":"main...HEAD"}]}"#, "\n",
+            r#"{"seq":2,"at_ms":1,"from":"agent","kind":"note","repo":"android","file":"a.kt","line":1,"text":"f"}"#, "\n",
+        )).unwrap();
+        assert!(matches!(&read(&dir.path().join("unknown.jsonl"))[1].body, Body::Note { file: Some(f), .. } if f == "a.kt"));
+
+        // A brief sent without a repo, then again with one, is about that repo.
+        let late = dir.path().join("late.jsonl");
+        std::fs::write(&late, concat!(
+            r#"{"seq":1,"at_ms":1,"from":"agent","kind":"brief","title":"t","summary":"s"}"#, "\n",
+            r#"{"seq":2,"at_ms":1,"from":"agent","kind":"brief","title":"t","summary":"s","repo":"/r/x"}"#, "\n",
+        )).unwrap();
+        assert_eq!(current_repo(&read(&late)).as_deref(), Some("/r/x"));
+        assert_eq!(current_repos(&events)[0].name, "api");
+
+        // Threshold writes a line note the same way, and reads it back joined.
+        let parts = current_repos(&events);
+        let note = Body::Note { text: "q".into(), file: Some("api/src/x.rs".into()), line: Some(3), line_content: None, chapter: None, in_reply_to: None, flag: None };
+        append_in_repos(&p, Author::Human, None, note, vec![], &parts).unwrap();
+        let last = std::fs::read_to_string(&p).unwrap().lines().last().unwrap().to_string();
+        assert!(last.contains(r#""repo":"api""#) && last.contains(r#""file":"src/x.rs""#), "{last}");
+        assert!(last.starts_with(r#"{"seq":5,"at_ms":"#) && last.contains(r#""from":"human""#), "the usual order, which threshold-log reads by: {last}");
+        assert!(matches!(&read(&p)[4].body, Body::Note { file: Some(f), .. } if f == "api/src/x.rs"));
+    }
+
 }

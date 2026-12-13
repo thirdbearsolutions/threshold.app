@@ -170,6 +170,7 @@ pub(crate) fn create(root: &Path, inbox: &Path, stamp: &str) -> Result<PathBuf, 
         repo: Some(repo_str),
         stack: None,
         layer: None,
+        repos: Default::default(),
     })?;
     append(Body::Bundle { chapters })?;
     for (file, content, flag, text) in FLAGS {

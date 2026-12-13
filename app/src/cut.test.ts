@@ -11,6 +11,9 @@ test("the cut is offered only on a narrative, and enabled only when it can work"
   const gap = cutOffer(3, 2, true);
   assert.equal(gap.enabled, false);
   assert.match(gap.why, /no chapter/);
+  const across = cutOffer(3, 0, false, true);
+  assert.equal(across.show && !across.enabled, true);
+  assert.match(across.why, /spans several/);
 });
 
 test("the copied list is the branch names in stack order", () => {

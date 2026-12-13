@@ -6,8 +6,9 @@ import type { CutBranch, CutPreview } from "./api";
 /** Whether the contents list offers the cut, and what its button says
  *  when it can't be used yet. Threshold's backend checks all of this
  *  again; this only spares the reviewer a dialog that can only refuse. */
-export function cutOffer(chapters: number, unbundled: number, pinned: boolean): { show: boolean; enabled: boolean; why: string } {
+export function cutOffer(chapters: number, unbundled: number, pinned: boolean, acrossRepos = false): { show: boolean; enabled: boolean; why: string } {
   if (chapters === 0) return { show: false, enabled: false, why: "" };
+  if (acrossRepos) return { show: true, enabled: false, why: "Only a review of one repository can be cut into branches; this one spans several." };
   if (!pinned) return { show: true, enabled: false, why: "Only a review pinned to two commits can be cut into branches." };
   if (unbundled > 0) return { show: true, enabled: false, why: "Some changes are in no chapter, so no branch would hold them." };
   return { show: true, enabled: true, why: "Make a branch for each chapter, each on the one before. Asks first." };
