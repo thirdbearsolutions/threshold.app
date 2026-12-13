@@ -6,7 +6,7 @@ What changed in Threshold, newest first, for anyone deciding whether to update.
 
 ### Changed
 
-- Your agent now keeps a generated API client or schema file in the same chapter as the API change that produces it. When you turn the chapters into branches (Cut into branches…), each branch's client then matches its own API. Reinstall the agent's instructions to get this (user guide, chapter 3).
+- Your agent now keeps a generated API client or schema file in the same chapter as the API change that produces it, not in a later chapter of its own. So when you use Cut into branches…, each branch's client matches its own API. Reinstall the agent's instructions to get this (user guide, chapter 3).
 
 ### Added
 
