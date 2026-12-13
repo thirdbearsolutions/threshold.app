@@ -544,17 +544,25 @@ pub(crate) fn record_verdict(
     // so the agent can check each with its own `git diff`. Only if what
     // was on screen is what is pinned now: the combined digest says so.
     let mut digests = std::collections::BTreeMap::new();
+    let mut across = false;
     if let Some(log) = session {
         let parts = multi::parts_of(log);
         if !parts.is_empty() {
-            let now = multi::current(log, &parts, revision.as_deref())?;
-            if digest.as_deref() != Some(now.digest.as_str()) {
-                return Err("the diff changed since it was loaded; reload it and read it again before deciding".into());
+            across = true;
+            match multi::current(log, &parts, revision.as_deref()) {
+                Ok(now) if digest.as_deref() == Some(now.digest.as_str()) => {
+                    digests = now.repos.iter().map(|r| (r.name.clone(), r.digest.clone())).collect();
+                }
+                // A rejection stands whatever the repos say now: it gives
+                // the agent nothing to ship.
+                _ if verdict == Verdict::Rejected => {}
+                Ok(_) => return Err("what is on screen isn't this review's diff as it stands: go back to the review's own revision, or reload it, and read it again before approving".into()),
+                Err(e) => return Err(format!("this review's diff can't be read now, so it can't be approved: {e}")),
             }
-            digests = now.repos.iter().map(|r| (r.name.clone(), r.digest.clone())).collect();
         }
     }
-    let digest = if digests.is_empty() { digest } else { None };
+    // The combined digest is Threshold's own check, never the agent's.
+    let digest = if across { None } else { digest };
     if let Some(path) = session {
         let _ = threshold_core::append_event(
             path,

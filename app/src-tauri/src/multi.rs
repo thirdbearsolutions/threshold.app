@@ -37,6 +37,13 @@ pub(crate) fn pins_of(log: &Path, parts: &[RepoPart], revision: Option<&str>) ->
 /// The review's diff: each repo's, pinned when `pins` is given, its files
 /// under the repo's name, in the brief's order.
 pub(crate) fn diff(parts: &[RepoPart], pins: Option<&[RepoPin]>, label: Option<&str>) -> Result<DiffPayload, String> {
+    // Names the checks refuse aren't rendered either: two repos under one
+    // name would show twice, read their files from one, and approve with
+    // one digest for both.
+    let problems = threshold_core::repos::problems(parts);
+    if !problems.is_empty() {
+        return Err(format!("this review's repos can't be read: {}", problems.join(" ")));
+    }
     let mut files = vec![];
     let mut digests = vec![];
     let mut views = vec![];
@@ -271,6 +278,12 @@ mod tests {
         let events = threshold_core::read_session(&log);
         assert!(events.iter().any(|e| matches!(&e.body, Body::Diagnostic { code, detail, .. } if code == "repos_invalid" && detail[0].contains("Two repos"))));
         assert!(threshold_core::repo_pins_in(&events, Some("main...work")).is_none());
+        assert!(crate::review_diff(&log, Some("main...work")).unwrap().is_err(), "two repos under one name aren't rendered as one");
+        let decisions = tmp.path().join("decisions.json");
+        let summary = threshold_core::summarize(&[]);
+        assert!(crate::record_verdict(&decisions, Some(&log), Some("main...work".into()), summary.clone(), Verdict::Approved, None, None, Some("x".into())).is_err(), "nor approved");
+        crate::record_verdict(&decisions, Some(&log), Some("main...work".into()), summary, Verdict::Rejected, Some("wrong repos".into()), None, Some("x".into())).unwrap();
+        assert!(matches!(threshold_core::session_verdict(&log).unwrap().body, Body::Verdict { verdict: Verdict::Rejected, digest: None, ref digests, .. } if digests.is_empty()), "a rejection still stands");
 
         // One repo whose revision is a single commit: none of them is pinned.
         let log = tmp.path().join("s.jsonl");

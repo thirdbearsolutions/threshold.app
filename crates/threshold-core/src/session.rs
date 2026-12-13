@@ -498,10 +498,19 @@ pub fn read(path: &Path) -> Vec<Event> {
     let Ok(text) = std::fs::read_to_string(path) else {
         return Vec::new();
     };
-    text.lines()
-        .filter(|l| !l.trim().is_empty())
-        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
-        .map(join_repo)
+    let values: Vec<serde_json::Value> = text.lines().filter(|l| !l.trim().is_empty()).filter_map(|l| serde_json::from_str(l).ok()).collect();
+    // Only a review across repos has repos to name, and only the names
+    // its briefs give count: a `repo` anywhere else is left alone.
+    let names: std::collections::HashSet<String> = values
+        .iter()
+        .filter(|v| v.get("kind").and_then(|k| k.as_str()) == Some("brief"))
+        .filter_map(|v| v.get("repos").and_then(|r| r.as_array()))
+        .flatten()
+        .filter_map(|p| p.get("name").and_then(|n| n.as_str()).map(str::to_string))
+        .collect();
+    values
+        .into_iter()
+        .map(|v| if names.is_empty() { v } else { join_repo(v, &names) })
         .filter_map(|v| serde_json::from_value::<Event>(v).ok())
         .map(plain_names)
         .collect()
@@ -511,13 +520,13 @@ pub fn read(path: &Path) -> Vec<Event> {
 /// as `"repo":"provider","file":"src/x.rs"`. Read it as the review's own
 /// name for that file, `provider/src/x.rs`, so it finds its line. See
 /// [`crate::repos`].
-fn join_repo(mut v: serde_json::Value) -> serde_json::Value {
-    fn join(o: &mut serde_json::Map<String, serde_json::Value>) {
-        let Some(repo) = o.get("repo").and_then(|r| r.as_str()).map(str::to_string) else { return };
+fn join_repo(mut v: serde_json::Value, names: &std::collections::HashSet<String>) -> serde_json::Value {
+    let join = |o: &mut serde_json::Map<String, serde_json::Value>| {
+        let Some(repo) = o.get("repo").and_then(|r| r.as_str()).filter(|r| names.contains(*r)).map(str::to_string) else { return };
         if let Some(serde_json::Value::String(f)) = o.get_mut("file") {
             *f = crate::repos::join(&repo, f);
         }
-    }
+    };
     let Some(o) = v.as_object_mut() else { return v };
     match o.get("kind").and_then(|k| k.as_str()) {
         Some("note") => join(o),
@@ -710,8 +719,11 @@ pub fn open_questions(events: &[Event]) -> Vec<QuestionState> {
 /// None for a review across several repos, even if its brief also names
 /// a `repo`: the review is about the repos it lists.
 pub fn current_repo(events: &[Event]) -> Option<String> {
+    // The first brief that says where the review is: one sent without a
+    // `repo`, and then again with one, is about the repo it names.
     current_view(events).into_iter().find_map(|e| match e.body {
-        Body::Brief { repo, repos, .. } => Some(repo.filter(|_| repos.is_empty())),
+        Body::Brief { repos, .. } if !repos.is_empty() => Some(None),
+        Body::Brief { repo: Some(repo), .. } => Some(Some(repo)),
         _ => None,
     })?
 }
@@ -1095,10 +1107,12 @@ pub fn repo_pins_in(events: &[Event], revision: Option<&str>) -> Option<(Vec<cra
 /// The repos a review spans, from the brief it was last sent with. Empty
 /// for a review of one repo.
 pub fn current_repos(events: &[Event]) -> Vec<crate::repos::RepoPart> {
+    // By the same brief [`current_repo`] reads.
     current_view(events)
         .into_iter()
         .find_map(|e| match e.body {
-            Body::Brief { repos, .. } => Some(repos),
+            Body::Brief { repos, .. } if !repos.is_empty() => Some(repos),
+            Body::Brief { repo: Some(_), .. } => Some(vec![]),
             _ => None,
         })
         .unwrap_or_default()
@@ -2169,6 +2183,28 @@ mod tests {
         let Body::Bundle { chapters } = &events[2].body else { panic!() };
         assert_eq!(chapters[0].hunks.iter().map(|h| h.file.as_str()).collect::<Vec<_>>(), ["api/src/x.rs", "api/y.rs"]);
         assert!(matches!(&events[3].body, Body::Note { file: Some(f), .. } if f == "plain.rs"));
+
+        // In a review of one repo, or under a name no brief gives, `repo`
+        // is not part of the path.
+        let one = dir.path().join("one.jsonl");
+        std::fs::write(&one, concat!(
+            r#"{"seq":1,"at_ms":1,"from":"agent","kind":"brief","title":"t","summary":"s","repo":"/r/x"}"#, "\n",
+            r#"{"seq":2,"at_ms":1,"from":"agent","kind":"note","repo":"/r/x","file":"src/a.rs","line":1,"text":"f","flag":"context"}"#, "\n",
+        )).unwrap();
+        assert!(matches!(&read(&one)[1].body, Body::Note { file: Some(f), .. } if f == "src/a.rs"));
+        std::fs::write(dir.path().join("unknown.jsonl"), concat!(
+            r#"{"seq":1,"at_ms":1,"from":"agent","kind":"brief","title":"t","summary":"s","repos":[{"name":"api","repo":"/r/api","revision":"main...HEAD"}]}"#, "\n",
+            r#"{"seq":2,"at_ms":1,"from":"agent","kind":"note","repo":"android","file":"a.kt","line":1,"text":"f"}"#, "\n",
+        )).unwrap();
+        assert!(matches!(&read(&dir.path().join("unknown.jsonl"))[1].body, Body::Note { file: Some(f), .. } if f == "a.kt"));
+
+        // A brief sent without a repo, then again with one, is about that repo.
+        let late = dir.path().join("late.jsonl");
+        std::fs::write(&late, concat!(
+            r#"{"seq":1,"at_ms":1,"from":"agent","kind":"brief","title":"t","summary":"s"}"#, "\n",
+            r#"{"seq":2,"at_ms":1,"from":"agent","kind":"brief","title":"t","summary":"s","repo":"/r/x"}"#, "\n",
+        )).unwrap();
+        assert_eq!(current_repo(&read(&late)).as_deref(), Some("/r/x"));
         assert_eq!(current_repos(&events)[0].name, "api");
 
         // Threshold writes a line note the same way, and reads it back joined.

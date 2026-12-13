@@ -674,7 +674,8 @@ header copied verbatim (`Binary files /dev/null and b/docs/x.png differ`).
 {"file":"web/src/session.ts","header":"@@ -10,6 +10,9 @@"}
 ```
 
-Flags take the same `repo` and `file`. A reviewer's note on a line
+Flags take the same `repo` and `file`; `repo` is always one of the
+brief's names (it means nothing in a review of one repo). A reviewer's note on a line
 arrives with `"repo"` and the file inside that repo. Every hunk of every
 repo must be in a chapter, as usual. Threshold pins each repo; a
 `revised` re-pins them all from the brief's revisions, so after amending
