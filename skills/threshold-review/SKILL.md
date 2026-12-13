@@ -211,14 +211,30 @@ skim this" is a real chapter and does that job honestly.
 
 Chapters may overlap when a hunk genuinely serves two purposes.
 
-**Keep generated files with the change that produces them.** A rebuilt
-bundle, a regenerated client or a snapshot belongs in the chapter whose
-source change makes it, not in a "mechanical" chapter at the end. If the
-reviewer cuts the review into branches, each branch then ships output
-that matches its source; otherwise an earlier branch builds and passes
-while carrying the old output. When one rebuild serves several chapters,
-it can only go in one of them, so say in that chapter's summary that the
-output is ahead of or behind the branches around it.
+**Keep generated files with the change that produces them.** Anything a
+tool writes from other files in the change belongs in the chapter whose
+source change makes it, not in a "mechanical" or "regenerated" chapter
+at the end. That covers more than build output:
+
+- a built bundle or minified asset, from its source;
+- an API client, SDK or schema dump (`openapi.json`, a `generated/`
+  folder, Kotlin, Swift or TypeScript models), from the API or schema
+  change it describes, which is often in the first chapter;
+- protobuf, GraphQL or ORM stubs and types, from their `.proto`,
+  `.graphql` or model change;
+- snapshots and golden files, from the code whose output they record.
+
+To find them, look for a `generated` path, a "do not edit" header, or a
+repo script or CI check that regenerates files and fails when they
+differ. That check is also the test of your order: run it as a chapter's
+branch would be, and if it changes files the chapter doesn't hold, the
+output is in the wrong chapter. If the reviewer cuts the review into
+branches, each branch then ships output that matches its source;
+otherwise an earlier branch builds and passes while carrying the old
+output, or fails a client check until the last branch. When one rebuild
+serves several chapters, it can only go in one of them, so say in that
+chapter's summary that the output is ahead of or behind the branches
+around it.
 
 **Split a hunk when it holds two unrelated changes.** git joins changes
 that sit within a few lines of each other into one hunk, so a new helper
@@ -740,8 +756,8 @@ one stack. When asked to check or open PRs from them:
   range and not necessarily `main`'s tip; each commit message says which
   commit the stack starts from. Open each PR against the branch before it.
 - Build and test each branch in order. The cut is textual: a chapter can
-  need code a later one adds, and a generated file (a built bundle, a
-  regenerated client) in a later chapter than its source leaves the
+  need code a later one adds, and a generated file (a built bundle, an
+  API client generated from a schema) in a later chapter than its source leaves the
   earlier branches with the old output; one rebuild that serves several
   chapters is ahead of the source on some branch whichever chapter holds
   it. Rebuild it on each branch, or tell the reviewer which branches carry
