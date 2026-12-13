@@ -6,11 +6,11 @@ What changed in Threshold, newest first, for anyone deciding whether to update.
 
 ### Changed
 
-- Your agent's instructions now name generated API clients, schema dumps and stubs, so it keeps them in the same chapter as the API change that produces them. A branch cut from an earlier chapter no longer carries an out-of-date client. Reinstall the agent's instructions to get this.
+- Your agent now keeps a generated API client or schema file in the same chapter as the API change that produces it. When you turn the chapters into branches (Cut into branches…), each branch's client then matches its own API. Reinstall the agent's instructions to get this (user guide, chapter 3).
 
 ### Added
 
-- Your agent can now send a change that spans several repositories as one review, with chapters that take changes from any of them. Files show under each repository's name, such as `web/src/session.ts`, and one approval covers all of them, with a digest for each. Reinstall the agent's instructions first (user guide, chapter 7).
+- Your agent can now send a change spanning several repositories as one review, with chapters mixing changes from all of them. Files show under the name the agent gives each repository, such as `web/src/session.ts`. One verdict covers them all, and your agent can check each repository is exactly what you approved. Reinstall the agent's instructions first (user guide, chapter 7).
 
 ## 2026-12-12
 
