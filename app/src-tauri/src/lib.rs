@@ -11,6 +11,7 @@
 //! session log, which the agent is already watching.
 
 mod branches;
+mod cite;
 mod icon;
 mod links;
 mod mobile;
@@ -2122,6 +2123,10 @@ pub fn run() {
             start_sample,
             restart_for_update,
             links::open_external,
+            cite::cite_commits,
+            cite::commit_view,
+            cite::github_remote,
+            cite::github_issue,
             branches::cut_preview,
             branches::cut_branches
         ])

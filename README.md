@@ -116,6 +116,17 @@ diff:
   answered elsewhere by pointing at that note, or withdraws it. A thread
   shows the questions raised in it, and the count of open ones sits
   above Approve. Like threads, they inform and never block.
+- **Commits and pull requests in the conversation.** When the agent
+  backs a claim with a commit hash or a `#294`, it becomes a link. A
+  hash git finds in the review's repo (any of them, across repos) shows
+  the commit's title, author and date on hover, and opens its diff,
+  read-only, over the review on a click. `#294` opens that pull request
+  or issue on GitHub, in the repo the review's repo is a clone of
+  (`origin`, or its only GitHub remote), and on hover shows its title,
+  author, date and state. A private repo's preview needs the `gh`
+  command-line tool signed in; Threshold uses its token only to ask
+  api.github.com. A hash git doesn't know, or one that is ambiguous,
+  stays plain text, and so does `#294` in a repo that isn't on GitHub.
 - **Images in the conversation.** Drop or paste a screenshot (PNG,
   JPEG, GIF or WebP) into any comment box and it goes with the message:
   saved beside the review's log in `<log>.assets/`, named by its hash,

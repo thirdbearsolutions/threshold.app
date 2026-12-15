@@ -96,6 +96,12 @@ wrap lines or draw lists by hand.
   one line. A line break in your text is kept as a line break.
 - Put every identifier, file name and expression in backticks. Outside
   them, Markdown reads `__init__` as bold and `a*b*c` as italics.
+- Cite a commit by its hash (7 or more characters, like `0784f2b20`)
+  and a pull request or issue by its number (`#294`), bare or alone in
+  backticks. Threshold links a hash git finds in the review's repo to
+  that commit's diff, and `#294` to the repo's GitHub page, each with a
+  preview on hover, so the reviewer can check your evidence in place.
+  A hash inside a path or a URL is left as it is.
 - Each of the `implications` is one line: emphasis, code and links
   render in it, a list or a code block does not.
 - Raw HTML is shown as text, and a task list (`- [ ]`) as plain

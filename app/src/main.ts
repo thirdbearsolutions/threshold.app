@@ -5,7 +5,7 @@
 import type { BundlePayload, Pairing, PhoneStatus, UiPlace, Update, Chapter, ChapterState, Decision, DiffFile, DiffSize, HunkRef, LineAnchor, Mark, NotificationTarget, Pin, Place, ReviewSummary, DiffFacts, SessionEvent, Verdict } from "./api";
 import { attachmentsLabel, brokenLabel, isVideo, stepIndex } from "./media";
 import { pinState, reposLabel, shortName, type RepoView } from "./repos";
-import { activeReview, chapterStates, decide, hasSession, loadPlace, savePlace, initialRepo, initialRevision, lineAnchors, listDecisions, listReviews, fileText, loadBundle, loadDiff, markChapter, nativeNotifications, notify, openReview, phonePairing, phoneRevoke, phoneStatus, pickRepoFolder, postNote, reviewRepo, reviewSizes, sessionEvents, setArchived, deleteReview, fileImage, updateReady, restartForUpdate, approveStack, noteToLayer, type About, skillStatus, installSkill, revealSkill, startSample, isSample, openExternal, resolveThread, answerQuestion, saveAttachment, attachmentImage, cutPreview, cutBranches, type Attachment, type CutBranch, type CutPreview, type SkillStatus } from "./api";
+import { activeReview, chapterStates, decide, hasSession, loadPlace, savePlace, initialRepo, initialRevision, lineAnchors, listDecisions, listReviews, fileText, loadBundle, loadDiff, markChapter, nativeNotifications, notify, openReview, phonePairing, phoneRevoke, phoneStatus, pickRepoFolder, postNote, reviewRepo, reviewSizes, sessionEvents, setArchived, deleteReview, fileImage, updateReady, restartForUpdate, approveStack, noteToLayer, type About, skillStatus, installSkill, revealSkill, startSample, isSample, openExternal, resolveThread, answerQuestion, saveAttachment, attachmentImage, cutPreview, cutBranches, citeCommits, commitView, githubRemote, githubIssue, type CommitView, type Attachment, type CutBranch, type CutPreview, type SkillStatus } from "./api";
 import { branchList, cutOffer, madeNote, shellWord } from "./cut";
 import { listen } from "@tauri-apps/api/event";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
@@ -18,6 +18,7 @@ import { ScrollMemory } from "./scroll";
 import { changesOf, isMarkdown, proseText, renderMarkdown, renderProse, renderProseInline, resolveRepoPath } from "./markdown";
 import { foldUnchanged } from "./mdfold";
 import { activates, linkAction, linkTitle, OpenOnce } from "./links";
+import { citeDate, findCites, issueUrl, wholeCite, type Cite, type CommitCite, type GithubRepo, type IssueCite } from "./cites";
 import { formatTime, h } from "./util";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { initTheme, isDark } from "./theme";
@@ -136,6 +137,9 @@ const state = {
   cut: null as CutState | null,
   // A message's images and videos shown full size, and which of them.
   lightbox: null as { items: Attachment[]; index: number; opener?: string } | null,
+  /** A commit cited in the conversation, opened to read: its hash as
+   *  written, and once loaded, its message and diff. */
+  commitView: null as { hash: string; view?: CommitView; error?: string } | null,
   // The thread open in the chat pane, or null for the channel. Belongs to
   // the chat pane, and nothing the review pane does moves it.
   chatThread: null as number | null,
@@ -974,6 +978,7 @@ async function selectReview(r: ReviewSummary): Promise<void> {
   rememberPlace();
   state.wholeStack = null;
   state.activeReview = r.path;
+  state.commitView = null;
   scroll.load(`${r.path}|`, state.place.scroll[r.path]);
   // Both panes' positions belong to the review they were in.
   state.chatThread = null;
@@ -1429,8 +1434,296 @@ function prose(text: string, cls: string, inline = false): HTMLElement {
   // markdown-it with HTML disabled: every tag here is one it wrote.
   el.innerHTML = html;
   dressLinks(el);
+  dressCites(el);
   if (findOn("discussion")) markIn(el);
   return el;
+}
+
+// --- Commits and pull requests cited in the conversation ----------------
+//
+// "0784f2b20 (#294) added that call" is evidence, and checking it should
+// not mean leaving the review. A hash becomes a link once git has found
+// it in the review's repos; `#294` once the repo is known to be on
+// GitHub. Until then, and for anything that isn't one, the text stays as
+// written: a link that went nowhere would be a false lead.
+
+/** What a hash names, by review and hash: a commit, `null` for nothing,
+ *  or "asked" while git is being asked. */
+const commitCites = new Map<string, CommitCite | null | "asked">();
+let citesAsked = new Set<string>();
+let citeTimer = 0;
+/** The review's GitHub repo, by review. */
+const remotes = new Map<string, GithubRepo | null | "asked">();
+/** Pull requests and issues, by `owner/name#number`. */
+const issueCites = new Map<string, IssueCite | { error: string } | "asked">();
+
+function knownCommit(hash: string): CommitCite | null {
+  const key = `${state.activeReview ?? ""}|${hash}`;
+  const known = commitCites.get(key);
+  if (known === undefined) {
+    commitCites.set(key, "asked");
+    citesAsked.add(hash);
+    // One question to git for everything on screen, not one per hash.
+    if (!citeTimer) citeTimer = window.setTimeout(askCommits, 0);
+    return null;
+  }
+  return known === "asked" ? null : known;
+}
+
+async function askCommits(): Promise<void> {
+  citeTimer = 0;
+  const review = state.activeReview ?? "";
+  const hashes = [...citesAsked];
+  citesAsked = new Set();
+  let found: Record<string, CommitCite> = {};
+  try {
+    found = await citeCommits(hashes);
+  } catch {
+    // No git, no repo: every hash stays plain text.
+  }
+  for (const hash of hashes) commitCites.set(`${review}|${hash}`, found[hash] ?? null);
+  if (Object.keys(found).length && state.activeReview === review) render();
+}
+
+function knownRemote(): GithubRepo | null {
+  const review = state.activeReview ?? "";
+  const known = remotes.get(review);
+  if (known === undefined) {
+    remotes.set(review, "asked");
+    githubRemote().then(
+      (gh) => { remotes.set(review, gh); if (gh && state.activeReview === review) render(); },
+      () => remotes.set(review, null),
+    );
+    return null;
+  }
+  return known === "asked" ? null : known;
+}
+
+/** The link a citation becomes, or null while it isn't known to be one. */
+function citeLink(c: Cite, text: string): HTMLElement | null {
+  if (c.kind === "commit") {
+    const commit = knownCommit(c.value);
+    if (!commit) return null;
+    return h("a", { class: "cite cite-commit", href: `#commit-${commit.oid}`, "data-cite": "commit", "data-hash": c.value, "aria-label": `Commit ${c.value}: ${commit.title}. Opens its diff.` }, text);
+  }
+  const gh = knownRemote();
+  if (!gh) return null;
+  return h("a", { class: "cite cite-issue ext", href: issueUrl(gh, c.value), "data-cite": "issue", "data-number": c.value, "aria-label": `#${c.value} on GitHub` }, text);
+}
+
+/** Turn the commits and pull requests cited in rendered prose into
+ *  links. Not inside a link or a code block; inline code only when it
+ *  is nothing but the citation. */
+function dressCites(root: HTMLElement): void {
+  for (const code of root.querySelectorAll("code")) {
+    if (code.closest("pre, a")) continue;
+    const c = wholeCite(code.textContent ?? "");
+    const link = c && citeLink(c, "");
+    if (!link) continue;
+    code.replaceWith(link);
+    link.append(code);
+  }
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode: (n) => (n.parentElement?.closest("a, code, pre") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+  });
+  const nodes: Text[] = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode as Text);
+  for (const t of nodes) {
+    const cites = findCites(t.data);
+    if (!cites.length) continue;
+    const out: (string | HTMLElement)[] = [];
+    let at = 0;
+    let linked = false;
+    for (const c of cites) {
+      if (c.start < at) continue;
+      const link = citeLink(c, t.data.slice(c.start, c.end));
+      if (!link) continue;
+      out.push(t.data.slice(at, c.start), link);
+      at = c.end;
+      linked = true;
+    }
+    if (!linked) continue;
+    out.push(t.data.slice(at));
+    t.replaceWith(...out.filter((p) => p !== ""));
+  }
+}
+
+// The card a citation shows while hovered or focused. It lives outside
+// the app's own tree, which every render replaces.
+let card: HTMLElement | null = null;
+let cardFor: HTMLElement | null = null;
+let cardTimer = 0;
+
+function hideCard(): void {
+  clearTimeout(cardTimer);
+  card?.remove();
+  card = null;
+  cardFor = null;
+}
+
+function cardContent(a: HTMLElement): HTMLElement[] {
+  if (a.dataset.cite === "commit") {
+    const c = knownCommit(a.dataset.hash ?? "");
+    if (!c) return [];
+    return [
+      h("div", { class: "cite-card-title", text: c.title || "(no message)" }),
+      h("div", { class: "cite-card-meta" }, h("code", { text: c.oid.slice(0, 10) }), ` · ${c.author} · ${citeDate(c.date)}${c.repo ? ` · in ${c.repo}` : ""}`),
+      h("div", { class: "cite-card-hint", text: "Click to see its diff" }),
+    ];
+  }
+  const gh = knownRemote();
+  const n = a.dataset.number ?? "";
+  if (!gh) return [];
+  const key = `${gh.owner}/${gh.name}#${n}`;
+  let issue = issueCites.get(key);
+  if (issue === undefined) {
+    issueCites.set(key, "asked");
+    issue = "asked";
+    githubIssue(Number(n)).then(
+      (i) => { issueCites.set(key, i); if (cardFor === a) showCard(a); },
+      (err) => { issueCites.set(key, { error: String(err) }); if (cardFor === a) showCard(a); },
+    );
+  }
+  const where = `${gh.owner}/${gh.name}`;
+  if (issue === "asked") return [h("div", { class: "cite-card-meta", text: `#${n} in ${where}` }), h("div", { class: "cite-card-hint", text: "Asking GitHub…" })];
+  if ("error" in issue) return [h("div", { class: "cite-card-meta", text: `#${n} in ${where}` }), h("div", { class: "cite-card-hint", text: `No preview: ${issue.error} Click to open it on GitHub.` })];
+  return [
+    h("div", { class: "cite-card-title", text: issue.title }),
+    h("div", { class: "cite-card-meta" }, h("span", { class: `cite-state ${issue.state}`, text: `${issue.kind === "pull" ? "Pull request" : "Issue"} #${issue.number} · ${issue.state}` }), ` · ${issue.author} · ${citeDate(issue.date)}`),
+    h("div", { class: "cite-card-hint", text: "Click to open it on GitHub" }),
+  ];
+}
+
+function showCard(a: HTMLElement): void {
+  if (!a.isConnected) return hideCard();
+  const content = cardContent(a);
+  card?.remove();
+  if (!content.length) { card = null; return; }
+  card = h("div", { class: "cite-card", role: "tooltip" }, ...content);
+  document.body.append(card);
+  const r = a.getBoundingClientRect();
+  const w = card.offsetWidth;
+  const hgt = card.offsetHeight;
+  const left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8));
+  const below = r.bottom + 6 + hgt <= window.innerHeight - 8;
+  card.style.left = `${left}px`;
+  card.style.top = `${below ? r.bottom + 6 : Math.max(8, r.top - 6 - hgt)}px`;
+}
+
+function citeHover(e: Event): void {
+  const a = e.target instanceof Element ? e.target.closest<HTMLElement>("a[data-cite]") : null;
+  if (a === cardFor) return;
+  hideCard();
+  if (!a) return;
+  cardFor = a;
+  cardTimer = window.setTimeout(() => showCard(a), e.type === "focusin" ? 0 : 250);
+}
+document.addEventListener("mouseover", citeHover);
+document.addEventListener("focusin", citeHover);
+document.addEventListener("scroll", hideCard, true);
+
+async function openCommit(hash: string): Promise<void> {
+  hideCard();
+  state.commitView = { hash };
+  render();
+  try {
+    const view = await commitView(hash);
+    if (state.commitView?.hash === hash) state.commitView.view = view;
+  } catch (err) {
+    if (state.commitView?.hash === hash) state.commitView.error = String(err);
+  }
+  render();
+}
+
+function closeCommit(): void {
+  state.commitView = null;
+  render();
+}
+
+/** How many lines of a commit are drawn before the rest is left to git. */
+const COMMIT_LINES = 4000;
+
+/** A cited commit's diff, read-only: it isn't the change under review,
+ *  so nothing in it can be commented on. */
+function renderCommitFiles(files: DiffFile[]): HTMLElement[] {
+  let budget = COMMIT_LINES;
+  const out: HTMLElement[] = [];
+  for (const f of files) {
+    const name = f.status === "renamed" && f.old_path && f.old_path !== f.new_path ? `${f.old_path} → ${f.new_path}` : pathOf(f);
+    const head = h(
+      "div",
+      { class: "commit-file-head" },
+      statusBadge(f.status),
+      h("span", { class: "commit-file-path", text: name }),
+      h("span", { class: "file-stat added", text: `+${f.additions}` }),
+      h("span", { class: "file-stat removed", text: `−${f.deletions}` }),
+    );
+    const hunks: HTMLElement[] = [];
+    if (f.binary) hunks.push(h("div", { class: "commit-note muted", text: "A binary file." }));
+    else if (budget <= 0) hunks.push(h("div", { class: "commit-note muted", text: "Not drawn: this commit is too long to show in full here." }));
+    else {
+      for (const hunk of f.hunks) {
+        const { rows } = hunkRows(hunk);
+        budget -= rows.length;
+        hunks.push(
+          h(
+            "div",
+            { class: "hunk" },
+            h("div", { class: "hunk-header", title: hunk.header }, h("span", { class: "hunk-lines", text: hunk.header })),
+            ...rows.map((r) =>
+              h(
+                "div",
+                { class: `diff-line diff-${r.kind}` },
+                h("span", { class: "diff-gutter" }, h("span", { class: "gutter-n", text: r.n === null ? "" : String(r.n) })),
+                h("span", { class: "diff-text", text: `${r.kind === "added" ? "+" : r.kind === "removed" ? "-" : " "}${r.content}` }),
+              ),
+            ),
+          ),
+        );
+      }
+    }
+    out.push(h("div", { class: "commit-file" }, head, ...hunks));
+  }
+  return out;
+}
+
+function renderCommitView(): HTMLElement | "" {
+  const cv = state.commitView;
+  if (!cv) return "";
+  const v = cv.view;
+  const facts = v ? `${v.diff.summary.files_changed} file${v.diff.summary.files_changed === 1 ? "" : "s"}, +${v.diff.summary.lines_added} −${v.diff.summary.lines_removed}` : "";
+  return h(
+    "div",
+    { class: "modal-backdrop commit-backdrop", onClick: (e) => { if (e.target === e.currentTarget) closeCommit(); } },
+    h(
+      "div",
+      { class: "modal commit-modal", role: "dialog", "aria-modal": "true", "aria-label": `Commit ${cv.hash}` },
+      h(
+        "div",
+        { class: "modal-head" },
+        h(
+          "div",
+          { class: "modal-anchor" },
+          h("div", { class: "modal-where", text: v ? v.title || "(no message)" : `Commit ${cv.hash}` }),
+          v ? h("div", { class: "commit-meta" }, h("code", { text: v.oid.slice(0, 10) }), ` · ${v.author} · ${citeDate(v.date)}${v.repo ? ` · in ${v.repo}` : ""} · ${facts}`) : "",
+        ),
+        h("button", { class: "btn ghost small commit-close", text: "Close", onClick: closeCommit }),
+      ),
+      h(
+        "div",
+        { class: "commit-body", "data-scroll": `commit:${cv.hash}` },
+        v?.body ? prose(v.body, "commit-message") : "",
+        cv.error
+          ? h("div", { class: "commit-note error-text", text: cv.error })
+          : !v
+            ? h("div", { class: "commit-note muted", text: "Loading…" })
+            : v.diff.files.length
+              ? h("div", { class: "commit-files" }, ...renderCommitFiles(v.diff.files))
+              : h("div", { class: "commit-note muted", text: "This commit changes no files." }),
+      ),
+      h("div", { class: "commit-foot muted", text: "Read only: this commit isn't part of the change under review. Esc closes." }),
+    ),
+  );
 }
 
 /** The note's own record of the code it was about, for a note whose code
@@ -4509,12 +4802,15 @@ function render(): void {
     // them and must be reachable whatever is on screen.
     h("div", { class: "workspace" }, state.showInbox ? renderInbox() : "", h("div", { class: "workspace-main" }, body)),
     renderToasts(),
+    renderCommitView(),
     renderLightbox(),
   );
+  if (cardFor && !cardFor.isConnected) hideCard();
   scroll.restore(regions());
   drafts.restore(fields());
   // A full-size image takes the keyboard, so Tab doesn't wander behind it.
   if (state.lightbox && !document.activeElement?.closest(".lightbox")) document.querySelector<HTMLElement>(".lightbox-close")?.focus();
+  else if (state.commitView && !document.activeElement?.closest(".commit-modal")) document.querySelector<HTMLElement>(".commit-close")?.focus();
   spy();
   persistUi();
   scheduleUnseen();
@@ -4747,10 +5043,15 @@ document.addEventListener(
  *  (src-tauri/src/links.rs), for whatever gets past this. */
 const opened = new OpenOnce();
 function onLinkEvent(e: MouseEvent): void {
-  const a = e.target instanceof Element ? e.target.closest("a[href]") : null;
+  const a = e.target instanceof Element ? e.target.closest<HTMLElement>("a[href]") : null;
   if (!a) return;
   e.preventDefault();
   if (!activates(e)) return;
+  // A cited commit opens here, over the review.
+  if (a.dataset.cite === "commit") {
+    void openCommit(a.dataset.hash ?? "");
+    return;
+  }
   const act = linkAction(a.getAttribute("href"));
   if (act.kind !== "open" || !opened.allow(act.url, performance.now())) return;
   void openExternal(act.url).catch((err) => { state.error = String(err); render(); });
@@ -4766,6 +5067,16 @@ window.addEventListener("keydown", (e) => {
   }
   // The full-size view's keys are lightboxKeys, which runs first.
   if (state.lightbox) return;
+  if (state.commitView) {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      closeCommit();
+    } else if (e.key === "Tab") {
+      const box = document.querySelector<HTMLElement>(".commit-modal");
+      if (box) trapTab(e, box);
+    }
+    return;
+  }
   // ⌘S finds in the review. The menu item has the same shortcut, which
   // the Mac app gets first; this is for wherever it doesn't.
   if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && !e.isComposing && e.key.toLowerCase() === "s") {

@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { CommitCite, GithubRepo, IssueCite } from "./cites";
 
 export type LineKind = "context" | "added" | "removed";
 export type FileStatus = "added" | "deleted" | "modified" | "renamed";
@@ -381,3 +382,17 @@ export const openExternal = (url: string) => invoke<void>("open_external", { url
  *  the last message of it on screen; refused if more has been said. */
 export const resolveThread = (thread: number, seen: number) => invoke<SessionEvent[]>("resolve_thread", { thread, seen });
 export const answerQuestion = (question: number, text: string, seen: number, attachments: Attachment[] = []) => invoke<SessionEvent[]>("answer_question", { question, text, seen, attachments });
+
+/** The commits each of `hashes` names in the open review's repos. A hash
+ *  left out of the answer isn't a commit there. */
+export const citeCommits = (hashes: string[]) => invoke<Record<string, CommitCite>>("cite_commits", { hashes });
+/** A cited commit: its message and its diff against its first parent. */
+export interface CommitView extends CommitCite {
+  body: string;
+  diff: DiffPayload;
+}
+export const commitView = (hash: string) => invoke<CommitView>("commit_view", { hash });
+/** The GitHub repo `#123` refers to in the open review, if there is one. */
+export const githubRemote = () => invoke<GithubRepo | null>("github_remote");
+/** A pull request or issue's title, author and date, from GitHub. */
+export const githubIssue = (number: number) => invoke<IssueCite>("github_issue", { number });
