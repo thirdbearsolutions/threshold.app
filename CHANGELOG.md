@@ -6,6 +6,8 @@ What changed in Threshold, newest first, for anyone deciding whether to update.
 
 ### Added
 
+- When your agent names a file or a class in the conversation, like `api/serializers/utils.py:172` or `DynamicFieldsModelSerializer`, you can now read that code in place. Hover for a few lines of it; click to go to that line in the diff, or, when the diff doesn't show that line, to open the file there.
+
 - When your agent cites a commit or a pull request in the conversation, like "0784f2b20 (#294) added that call", you can now check it in place. Hover over the hash for its title, author and date; click it to read that commit's diff. `#294` opens on GitHub, with its title and state on hover.
 
 ## 2026-12-13

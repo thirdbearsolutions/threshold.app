@@ -105,6 +105,12 @@ wrap lines or draw lists by hand.
   one git doesn't have locally, a hash inside a path or a URL, and a
   hash of letters only stay plain text. Write `#294` or `PR#294`, not
   `acme/shop#294`.
+- Point at code by its path from the repo's root, with a line where it
+  helps: `api/serializers/utils.py:172`. Put a class or function name
+  in backticks on its own (`DynamicFieldsModelSerializer`, not
+  `DynamicFieldsModelSerializer.only`). Threshold links a path that
+  names one file, and a name with exactly one definition, to the code,
+  with a preview on hover.
 - Each of the `implications` is one line: emphasis, code and links
   render in it, a list or a code block does not.
 - Raw HTML is shown as text, and a task list (`- [ ]`) as plain

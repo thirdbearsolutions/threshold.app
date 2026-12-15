@@ -94,3 +94,60 @@ export function citeDate(iso: string): string {
   if (Number.isNaN(d.getTime())) return iso;
   return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 }
+
+// --- Files and definitions ---------------------------------------------
+
+/** A file path, with the line it points at if one is given. */
+export interface PathRef {
+  start: number;
+  end: number;
+  path: string;
+  line: number | null;
+}
+
+/** Where a name is defined, as the Mac side found it. */
+export interface CodePlace {
+  file: string;
+  line: number;
+}
+
+// A path: segments of name characters joined by `/`, ending in a name
+// with an extension, then perhaps `:172` (or `:172-180`, `#L172`). Not
+// part of a URL, a longer path or a word.
+const PATH = /(?<![\p{L}\p{N}_./:@#~\\-])((?:\.?[\p{L}\p{N}_-][\p{L}\p{N}_.-]*\/|\.\/)*\.?[\p{L}\p{N}_-][\p{L}\p{N}_.-]*\.[A-Za-z]\w{0,9})(?:(?::|#L)(\d{1,7})(?:[-–]L?\d{1,7})?)?(?![\p{L}\p{N}_/]|\.\w)/gu;
+
+/** The file paths in running text. Without backticks a path must have a
+ *  folder or an extension of two letters or more, so `e.g.` is words. */
+export function findPaths(text: string): PathRef[] {
+  const out: PathRef[] = [];
+  for (const m of text.matchAll(PATH)) {
+    const path = m[1];
+    if (!path.includes("/") && !/\.[A-Za-z]\w+$/.test(path)) continue;
+    out.push({ start: m.index!, end: m.index! + m[0].length, path: path.replace(/^(\.\/)+/, ""), line: m[2] ? Number(m[2]) : null });
+  }
+  return out;
+}
+
+/** What inline code that is nothing else points at: a path (with its
+ *  line), or one identifier that may have a definition. A fragment of
+ *  code, `exclude = ("x",)` or `only=`, is neither. */
+export function codeRef(text: string): { kind: "path"; path: string; line: number | null } | { kind: "name"; name: string } | null {
+  const t = text.trim();
+  // A call, `render()`, names the same function as `render`.
+  const name = /^([A-Za-z_][A-Za-z0-9_]{1,79})(?:\(\))?$/.exec(t);
+  if (name) return { kind: "name", name: name[1] };
+  const m = /^(?:\.\/)?((?:\.?[\p{L}\p{N}_-][\p{L}\p{N}_.-]*\/)*\.?[\p{L}\p{N}_-][\p{L}\p{N}_.-]*\.[A-Za-z]\w{0,9})(?:(?::|#L)(\d{1,7})(?:[-–]L?\d{1,7}|:\d{1,4})?)?$/u.exec(t);
+  return m ? { kind: "path", path: m[1], line: m[2] ? Number(m[2]) : null } : null;
+}
+
+/** The lines a preview shows: a few around `line`, or the top of the
+ *  file without one. 1-based, inclusive. */
+export function excerptRange(total: number, line: number | null, def = false): [number, number] {
+  if (total <= 0) return [1, 0];
+  if (line === null) return [1, Math.min(total, 8)];
+  const at = Math.min(Math.max(1, line), total);
+  // A definition reads downward from its first line; a cited line is
+  // shown with what's around it.
+  const first = def ? at : Math.max(1, at - 3);
+  return [first, Math.min(total, first + 7)];
+}

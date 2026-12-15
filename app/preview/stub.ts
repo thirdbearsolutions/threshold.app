@@ -109,7 +109,13 @@ const handlers: Record<string, (a: any) => unknown> = {
     return events;
   },
   file_image: () => { throw "The preview has no images."; },
-  file_text: (a) => (a.file === DOC_PATH ? DOC.trimEnd().split("\n") : ""),
+  file_text: (a) => {
+    if (a.file === DOC_PATH) return DOC.trimEnd().split("\n");
+    // ?cites: a file outside the change, and the new side of one in it.
+    if (a.file === "stacks/storage.py") return STORAGE_PY;
+    if (a.file === "stacks/covers.py") return COVERS_PY;
+    return "";
+  },
   // Nothing leaves the preview: what would have opened is listed on
   // window.__opened, for whoever is driving it.
   open_external: (a) => {
@@ -200,6 +206,15 @@ const handlers: Record<string, (a: any) => unknown> = {
     const f = files.slice(0, 2);
     return { ...c, body: "Covers were read straight from disk in three places. This puts them behind one function, so the storage move is one change later.\n\nSee #294 for the discussion.", diff: { files: f, summary: { ...summary, files_changed: f.length, lines_added: f.reduce((n, x) => n + x.additions, 0), lines_removed: f.reduce((n, x) => n + x.deletions, 0) }, source: null, pin: null, digest: "c0", repos: [] } };
   },
+  cite_code: (a) => {
+    const files: Record<string, string> = { "stacks/covers.py": "stacks/covers.py", "covers.py": "stacks/covers.py", "stacks/storage.py": "stacks/storage.py", "storage.py": "stacks/storage.py" };
+    const defs: Record<string, any> = { cover_url: { file: "stacks/covers.py", line: 8 }, cover_key: { file: "stacks/covers.py", line: 4 }, Storage: { file: "stacks/storage.py", line: 4 } };
+    const paths: Record<string, string> = {};
+    const names: Record<string, any> = {};
+    for (const p of a.paths ?? []) if (files[p]) paths[p] = files[p];
+    for (const n of a.names ?? []) if (defs[n]) names[n] = defs[n];
+    return { paths, names };
+  },
   github_remote: () => (citesParam === "nogithub" ? null : { owner: "acme", name: "stacks" }),
   github_issue: async (a) => {
     await new Promise((r) => setTimeout(r, 300));
@@ -214,6 +229,9 @@ const handlers: Record<string, (a: any) => unknown> = {
     return reviews;
   },
 };
+
+const COVERS_PY = ["from stacks import storage", "", "", "def cover_key(book):", "    return f\"covers/{book.isbn}.jpg\"", "", "", "def cover_url(book):", "    return storage.url(cover_key(book))"];
+const STORAGE_PY = ["\"\"\"The storage service the covers live in.\"\"\"", "import boto3", "", "class Storage:", "    def __init__(self, bucket):", "        self.bucket = bucket", "", "    def url(self, key):", "        return f\"https://{self.bucket}.example.com/{key}\"", "", "    def exists(self, key):", "        return key in self._index", "", "", "storage = Storage(\"stacks-covers\")"];
 
 let nextId = 1;
 (window as any).__TAURI_INTERNALS__ = {
