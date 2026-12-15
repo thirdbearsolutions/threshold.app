@@ -1477,11 +1477,14 @@ async function askCommits(): Promise<void> {
   const review = state.activeReview ?? "";
   const hashes = [...citesAsked];
   citesAsked = new Set();
-  let found: Record<string, CommitCite> = {};
-  try {
-    found = await citeCommits(hashes);
-  } catch {
-    // No git, no repo: every hash stays plain text.
+  const found: Record<string, CommitCite> = {};
+  // At most 200 to an answer, which is as many as the Mac side looks up.
+  for (let i = 0; i < hashes.length; i += 200) {
+    try {
+      Object.assign(found, await citeCommits(hashes.slice(i, i + 200)));
+    } catch {
+      // No git, no repo: every hash stays plain text.
+    }
   }
   for (const hash of hashes) commitCites.set(`${review}|${hash}`, found[hash] ?? null);
   if (Object.keys(found).length && state.activeReview === review) render();
@@ -1558,6 +1561,9 @@ let cardTimer = 0;
 
 function hideCard(): void {
   clearTimeout(cardTimer);
+  // A preview that failed (offline, rate-limited, not signed in) is
+  // asked for again next time, not remembered.
+  for (const [k, v] of issueCites) if (typeof v === "object" && "error" in v) issueCites.delete(k);
   card?.remove();
   card = null;
   cardFor = null;
@@ -1670,6 +1676,12 @@ function renderCommitFiles(files: DiffFile[]): HTMLElement[] {
     else if (budget <= 0) hunks.push(h("div", { class: "commit-note muted", text: "Not drawn: this commit is too long to show in full here." }));
     else {
       for (const hunk of f.hunks) {
+        // Checked hunk by hunk, so one huge generated file can't hold
+        // the window up while it draws.
+        if (budget <= 0) {
+          hunks.push(h("div", { class: "commit-note muted", text: "The rest isn't drawn: this commit is too long to show in full here." }));
+          break;
+        }
         const { rows } = hunkRows(hunk);
         budget -= rows.length;
         hunks.push(

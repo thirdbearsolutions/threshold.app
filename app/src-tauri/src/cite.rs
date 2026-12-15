@@ -100,13 +100,22 @@ fn commit_in(repo: &str, hash: &str) -> Option<(CommitCite, String)> {
     if !looks_like_hash(hash) {
         return None;
     }
-    // `--verify` fails for an ambiguous prefix as well as an unknown one:
-    // a hash that could be two commits is not a citation of either.
-    let oid = git_quiet(repo, &["rev-parse", "--verify", "--quiet", &format!("{hash}^{{commit}}")])?;
-    let oid = oid.trim();
-    if !threshold_core::is_object_id(oid) {
-        return None;
-    }
+    // Every object whose id starts with the hash, and only objects: a
+    // branch or tag that happens to be named like a hash (or a version
+    // like `20230518`) is not what the text cites. Of those, it must be
+    // exactly one commit: a hash that could be two is a citation of
+    // neither.
+    let hash = hash.to_ascii_lowercase();
+    let listed = git_quiet(repo, &["rev-parse", &format!("--disambiguate={hash}")])?;
+    let commits: Vec<String> = listed
+        .lines()
+        .map(str::trim)
+        .filter(|o| threshold_core::is_object_id(o) && o.starts_with(&hash))
+        .filter(|o| git_quiet(repo, &["cat-file", "-t", o]).is_some_and(|t| t.trim() == "commit"))
+        .map(str::to_string)
+        .collect();
+    let [oid] = commits.as_slice() else { return None };
+    let oid = oid.as_str();
     let shown = git_quiet(repo, &["show", "-s", "--no-color", "--format=%s%x1f%an%x1f%aI%x1f%P%x1f%b", oid, "--"])?;
     let mut parts = shown.splitn(5, '\u{1f}');
     let title = parts.next()?.trim().to_string();
@@ -133,9 +142,14 @@ static COMMITS: LazyLock<Mutex<HashMap<(String, String), CommitCite>>> = LazyLoc
 
 /// Each of `hashes` that names a commit in the open review's repos. A
 /// hash left out names nothing there, or more than one thing.
+/// Off the main thread: each hash is a few git runs.
 #[tauri::command]
-pub fn cite_commits(app: AppHandle, hashes: Vec<String>) -> HashMap<String, CommitCite> {
+pub async fn cite_commits(app: AppHandle, hashes: Vec<String>) -> HashMap<String, CommitCite> {
     let repos = repos(&app);
+    tauri::async_runtime::spawn_blocking(move || commits_for(&repos, hashes)).await.unwrap_or_default()
+}
+
+fn commits_for(repos: &[(Option<String>, String)], hashes: Vec<String>) -> HashMap<String, CommitCite> {
     let key = repos.iter().map(|(_, p)| p.as_str()).collect::<Vec<_>>().join("\n");
     let mut out = HashMap::new();
     for hash in hashes.into_iter().take(200) {
@@ -143,7 +157,7 @@ pub fn cite_commits(app: AppHandle, hashes: Vec<String>) -> HashMap<String, Comm
         let cache_key = (key.clone(), hash.clone());
         let cached = COMMITS.lock().unwrap().get(&cache_key).cloned();
         let found = cached.or_else(|| {
-            let c = find_commit(&repos, &hash).map(|(c, _, _)| c)?;
+            let c = find_commit(repos, &hash).map(|(c, _, _)| c)?;
             COMMITS.lock().unwrap().insert(cache_key, c.clone());
             Some(c)
         });
@@ -159,8 +173,9 @@ const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
 /// A commit's message and diff, for a hash the conversation cites.
 #[tauri::command]
-pub fn commit_view(app: AppHandle, hash: String) -> Result<CommitView, String> {
-    commit_view_in(&repos(&app), &hash)
+pub async fn commit_view(app: AppHandle, hash: String) -> Result<CommitView, String> {
+    let repos = repos(&app);
+    tauri::async_runtime::spawn_blocking(move || commit_view_in(&repos, &hash)).await.map_err(|e| e.to_string())?
 }
 
 fn commit_view_in(repos: &[(Option<String>, String)], hash: &str) -> Result<CommitView, String> {
@@ -190,8 +205,9 @@ pub fn github_of(url: &str) -> Option<GithubRepo> {
         path
     } else {
         let after_scheme = url.split_once("://").map(|(_, r)| r)?;
-        let host_and_path = after_scheme.rsplit_once('@').map(|(_, r)| r).unwrap_or(after_scheme);
-        let (host, path) = host_and_path.split_once('/')?;
+        // The user is only ever before the host, never in the path.
+        let (authority, path) = after_scheme.split_once('/')?;
+        let host = authority.rsplit_once('@').map(|(_, h)| h).unwrap_or(authority);
         let host = host.split(':').next()?;
         if !is_github_host(host) {
             return None;
@@ -211,8 +227,9 @@ fn is_github_host(host: &str) -> bool {
     ["github.com", "www.github.com", "ssh.github.com"].iter().any(|h| host.eq_ignore_ascii_case(h))
 }
 
-/// The GitHub repo `repo` is a clone of: its `origin` if that is on
-/// GitHub, else its only remote that is.
+/// The GitHub repo `repo` is a clone of: its `upstream` if that is on
+/// GitHub (a fork's numbers are the original's), else its `origin`, else
+/// its only GitHub remote.
 fn github_remote_of(repo: &str) -> Option<GithubRepo> {
     let names = git_quiet(repo, &["remote"])?;
     let mut found: Vec<(String, GithubRepo)> = vec![];
@@ -223,8 +240,10 @@ fn github_remote_of(repo: &str) -> Option<GithubRepo> {
             }
         }
     }
-    if let Some((_, gh)) = found.iter().find(|(n, _)| n == "origin") {
-        return Some(gh.clone());
+    for preferred in ["upstream", "origin"] {
+        if let Some((_, gh)) = found.iter().find(|(n, _)| n == preferred) {
+            return Some(gh.clone());
+        }
     }
     let first = found.first()?.1.clone();
     found.iter().all(|(_, g)| *g == first).then_some(first)
@@ -234,8 +253,9 @@ fn github_remote_of(repo: &str) -> Option<GithubRepo> {
 /// is a clone of. In a review across repos, only when they all agree,
 /// since otherwise `#123` could be any of them.
 #[tauri::command]
-pub fn github_remote(app: AppHandle) -> Option<GithubRepo> {
-    remote_for(&repos(&app))
+pub async fn github_remote(app: AppHandle) -> Option<GithubRepo> {
+    let repos = repos(&app);
+    tauri::async_runtime::spawn_blocking(move || remote_for(&repos)).await.ok().flatten()
 }
 
 fn remote_for(repos: &[(Option<String>, String)]) -> Option<GithubRepo> {
@@ -257,18 +277,17 @@ static ISSUES: LazyLock<Mutex<HashMap<String, IssueCite>>> = LazyLock::new(|| Mu
 /// it is installed and signed in, so a private repo's pull requests can
 /// be previewed. It is sent only to api.github.com.
 fn gh_token() -> Option<String> {
-    static TOKEN: LazyLock<Option<String>> = LazyLock::new(|| {
-        // An app opened from the Finder doesn't get the shell's PATH.
-        for gh in ["gh", "/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh"] {
-            let Ok(out) = std::process::Command::new(gh).args(["auth", "token", "--hostname", "github.com"]).output() else { continue };
-            let t = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            if out.status.success() && !t.is_empty() && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-                return Some(t);
-            }
+    // Asked each time, not kept: signing in or out of `gh` takes effect
+    // without restarting Threshold. Only a preview not yet shown asks.
+    // An app opened from the Finder doesn't get the shell's PATH.
+    for gh in ["gh", "/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh"] {
+        let Ok(out) = std::process::Command::new(gh).args(["auth", "token", "--hostname", "github.com"]).output() else { continue };
+        let t = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if out.status.success() && !t.is_empty() && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            return Some(t);
         }
-        None
-    });
-    TOKEN.clone()
+    }
+    None
 }
 
 /// Read GitHub's answer for an issue or pull request.
@@ -288,7 +307,7 @@ pub fn issue_from_json(number: u64, json: &serde_json::Value) -> Option<IssueCit
 /// either way.
 #[tauri::command]
 pub async fn github_issue(app: AppHandle, number: u64) -> Result<IssueCite, String> {
-    let gh = github_remote(app).ok_or("This review's repository isn't on GitHub.")?;
+    let gh = github_remote(app).await.ok_or("This review's repository isn't on GitHub.")?;
     let key = format!("{}/{}#{number}", gh.owner, gh.name);
     if let Some(hit) = ISSUES.lock().unwrap().get(&key) {
         return Ok(hit.clone());
@@ -298,20 +317,28 @@ pub async fn github_issue(app: AppHandle, number: u64) -> Result<IssueCite, Stri
         .get(format!("https://api.github.com/repos/{}/{}/issues/{number}", gh.owner, gh.name))
         .header("User-Agent", "Threshold")
         .header("Accept", "application/vnd.github+json");
-    if let Some(t) = tokio::task::spawn_blocking(gh_token).await.ok().flatten() {
+    let token = tokio::task::spawn_blocking(gh_token).await.ok().flatten();
+    if let Some(t) = &token {
         req = req.header("Authorization", format!("Bearer {t}"));
     }
     let res = req.send().await.map_err(|_| "GitHub couldn't be reached.".to_string())?;
     let status = res.status().as_u16();
     if status == 404 {
-        return Err(if gh_token().is_some() {
+        return Err(if token.is_some() {
             "GitHub has no such pull request or issue that you can see.".to_string()
         } else {
             "GitHub didn't find it. If the repository is private, sign in with the gh command-line tool for a preview.".to_string()
         });
     }
-    if status == 403 || status == 429 {
+    if status == 401 {
+        return Err("GitHub didn't accept the gh tool's sign-in. Run gh auth login again for a preview.".to_string());
+    }
+    let limited = status == 429 || res.headers().get("x-ratelimit-remaining").is_some_and(|v| v.as_bytes() == b"0");
+    if limited {
         return Err("GitHub is limiting requests for now.".to_string());
+    }
+    if status == 403 {
+        return Err("GitHub refused access to it. An organisation that requires single sign-on needs the gh tool's sign-in authorised for it.".to_string());
     }
     if !(200..300).contains(&status) {
         return Err(format!("GitHub answered {status}."));
@@ -378,6 +405,12 @@ mod tests {
         let tree = run(dir.path(), &["rev-parse", "HEAD^{tree}"]);
         assert!(commit_in(&p, &tree).is_none());
         assert!(commit_in(&p, "HEAD").is_none());
+        // A branch named like a hash is not the commit the hash names.
+        let head = run(dir.path(), &["rev-parse", "HEAD"]);
+        run(dir.path(), &["branch", &head[..8], "HEAD~1"]);
+        assert_eq!(commit_in(&p, &head[..8]).unwrap().0.oid, head);
+        run(dir.path(), &["tag", "20230518", "HEAD~1"]);
+        assert!(commit_in(&p, "20230518").is_none());
     }
 
     #[test]
@@ -434,18 +467,22 @@ mod tests {
         ] {
             assert_eq!(github_of(url), want, "{url}");
         }
-        for url in ["https://gitlab.com/acme/shop", "/srv/git/shop.git", "https://github.com/acme", "https://github.com/acme/shop/tree/main", "git@github.com:../x", "git@gitlab.com:acme/shop.git", "C:/repos/shop"] {
+        for url in ["https://gitlab.com/acme/shop", "/srv/git/shop.git", "https://github.com/acme", "https://github.com/acme/shop/tree/main", "git@github.com:../x", "git@gitlab.com:acme/shop.git", "C:/repos/shop", "https://git.example.com/mirror/@github.com/acme/shop"] {
             assert_eq!(github_of(url), None, "{url}");
         }
     }
 
     #[test]
-    fn origin_wins_and_disagreeing_repos_give_no_remote() {
+    fn upstream_then_origin_wins_and_disagreeing_repos_give_no_remote() {
         let a = repo();
-        run(a.path(), &["remote", "add", "upstream", "git@github.com:acme/shop.git"]);
+        run(a.path(), &["remote", "add", "fork", "git@github.com:other/shop.git"]);
         run(a.path(), &["remote", "add", "origin", "git@github.com:me/shop.git"]);
         let pa = a.path().to_str().unwrap().to_string();
         assert_eq!(github_remote_of(&pa), Some(GithubRepo { owner: "me".into(), name: "shop".into() }));
+        let f = repo();
+        run(f.path(), &["remote", "add", "origin", "git@github.com:me/shop.git"]);
+        run(f.path(), &["remote", "add", "upstream", "git@github.com:acme/shop.git"]);
+        assert_eq!(github_remote_of(f.path().to_str().unwrap()).map(|g| g.owner), Some("acme".to_string()));
         let b = repo();
         run(b.path(), &["remote", "add", "origin", "https://github.com/acme/web"]);
         let pb = b.path().to_str().unwrap().to_string();

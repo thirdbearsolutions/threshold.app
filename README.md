@@ -123,7 +123,8 @@ diff:
   read-only, over the review on a click (a merge, against its first
   parent). `#294` or `PR#294` opens that pull request
   or issue on GitHub, in the repo the review's repo is a clone of
-  (`origin`, or its only GitHub remote), and on hover shows its title,
+  (its `upstream`, else `origin`, else its only GitHub remote; in a
+  review across repos, only when they all share one), and on hover shows its title,
   author, date and state. A private repo's preview needs the `gh`
   command-line tool signed in; Threshold uses its token only to ask
   api.github.com. A hash git doesn't know, or one that is ambiguous,
