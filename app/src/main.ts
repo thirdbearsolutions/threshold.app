@@ -1579,26 +1579,41 @@ function askCodeSoon(): void {
   if (!codeTimer) codeTimer = window.setTimeout(askCode, 0);
 }
 
+let codeAsking = false;
+
+/** A path or name's key: the review, and the diff on screen, since a
+ *  revision can move a file's lines or add a definition. */
+function codeKey(what: string): string {
+  return `${state.activeReview ?? ""}|${state.digest}|${what}`;
+}
+
 async function askCode(): Promise<void> {
   codeTimer = 0;
-  const review = state.activeReview ?? "";
+  // One question at a time; what arrives meanwhile waits for the next.
+  if (codeAsking) { askCodeSoon(); return; }
+  codeAsking = true;
+  const keyOf = codeKey;
+  const prefix = keyOf("");
   const paths = [...pathsAsked];
   const names = [...namesAsked];
   pathsAsked = new Set();
   namesAsked = new Set();
-  let found: { paths: Record<string, string>; names: Record<string, CodePlace> } = { paths: {}, names: {} };
   try {
-    found = await citeCode(paths, names);
+    const found = await citeCode(paths, names);
+    for (const p of paths) pathCites.set(prefix + p, found.paths[p] ?? null);
+    for (const n of names) nameCites.set(prefix + n, found.names[n] ?? null);
+    if ((Object.keys(found.paths).length || Object.keys(found.names).length) && keyOf("") === prefix) render();
   } catch {
-    // No git, no repo: every path and name stays as written.
+    // Not "nothing there": asked again on the next render.
+    for (const p of paths) pathCites.delete(prefix + p);
+    for (const n of names) nameCites.delete(prefix + n);
+  } finally {
+    codeAsking = false;
   }
-  for (const p of paths) pathCites.set(`${review}|${p}`, found.paths[p] ?? null);
-  for (const n of names) nameCites.set(`${review}|${n}`, found.names[n] ?? null);
-  if ((Object.keys(found.paths).length || Object.keys(found.names).length) && state.activeReview === review) render();
 }
 
 function knownPath(path: string): string | null {
-  const key = `${state.activeReview ?? ""}|${path}`;
+  const key = codeKey(path);
   const known = pathCites.get(key);
   if (known === undefined) {
     pathCites.set(key, "asked");
@@ -1610,7 +1625,7 @@ function knownPath(path: string): string | null {
 }
 
 function knownName(name: string): CodePlace | null {
-  const key = `${state.activeReview ?? ""}|${name}`;
+  const key = codeKey(name);
   const known = nameCites.get(key);
   if (known === undefined) {
     nameCites.set(key, "asked");
@@ -1661,15 +1676,28 @@ function lineInDiff(file: DiffFile, line: number): boolean {
 
 /** Where a click on a file or a name takes the reviewer: the line in
  *  the change when the change shows it, else the file opened to read. */
+/** The line of the diff a click on `file` (at `line`) goes to: that
+ *  line when a hunk shows it, the file's first line in the diff when no
+ *  line is given, else null (the file opens to read instead). */
+function jumpTarget(file: string, line: number | null): number | null {
+  const inDiff = diffFileOf(file);
+  if (!inDiff || inDiff.binary) return null;
+  if (line !== null) return lineInDiff(inDiff, line) ? line : null;
+  for (const hk of inDiff.hunks) {
+    const n = hunkRows(hk).rows.find((r) => r.n !== null)?.n;
+    if (n != null) return n;
+  }
+  return null;
+}
+
 function openCode(file: string, line: number | null, opener?: HTMLElement): void {
   hideCard();
-  const inDiff = diffFileOf(file);
-  const first = inDiff?.hunks.length && !inDiff.binary ? hunkRows(inDiff.hunks[0]).rows.find((r) => r.n !== null)?.n ?? null : null;
-  const target = inDiff && line !== null ? (lineInDiff(inDiff, line) ? line : null) : first;
-  if (inDiff && target !== null) {
+  // Whatever it was opened from, a commit included, gives way to it.
+  state.commitView = null;
+  const target = jumpTarget(file, line);
+  if (target !== null) {
     // The thread modal sits over the code it would jump to.
     state.openThread = null;
-    state.commitView = null;
     goToLine(file, target);
     return;
   }
@@ -1687,6 +1715,8 @@ function closeCode(): void {
   (opener?.isConnected ? opener : same)?.focus();
 }
 
+let codeBody: { key: string; el: HTMLElement } | null = null;
+
 /** How many lines of a file the reader draws. */
 const CODE_LINES = 20000;
 
@@ -1695,6 +1725,27 @@ function renderCodeView(): HTMLElement | "" {
   if (!cv) return "";
   const text = codeText(cv.file, render);
   const rows = Array.isArray(text) ? text.slice(0, CODE_LINES) : [];
+  // Built once per file and line, then moved into each render: a long
+  // file isn't redrawn every time anything else changes.
+  const bodyKey = `${contextKey(cv.file)}|${cv.line}`;
+  if (Array.isArray(text) && codeBody?.key !== bodyKey) {
+    codeBody = {
+      key: bodyKey,
+      el: h(
+        "div",
+        { class: "commit-file" },
+        ...rows.map((l, i) =>
+          h(
+            "div",
+            { class: `diff-line diff-context${i + 1 === cv.line ? " code-cited" : ""}` },
+            h("span", { class: "diff-gutter" }, h("span", { class: "gutter-n", text: String(i + 1) })),
+            h("span", { class: "diff-text", text: ` ${l}` }),
+          ),
+        ),
+        text.length > CODE_LINES ? h("div", { class: "commit-note muted", text: `The rest of this file (${text.length - CODE_LINES} lines) isn't drawn.` }) : "",
+      ),
+    };
+  }
   return h(
     "div",
     { class: "modal-backdrop commit-backdrop", onClick: (e) => { if (e.target === e.currentTarget) closeCode(); } },
@@ -1720,19 +1771,7 @@ function renderCodeView(): HTMLElement | "" {
           ? h("div", { class: "commit-note muted", text: "Loading…" })
           : !Array.isArray(text)
             ? h("div", { class: "commit-note error-text", text: text.error })
-            : h(
-                "div",
-                { class: "commit-file" },
-                ...rows.map((l, i) =>
-                  h(
-                    "div",
-                    { class: `diff-line diff-context${i + 1 === cv.line ? " code-cited" : ""}` },
-                    h("span", { class: "diff-gutter" }, h("span", { class: "gutter-n", text: String(i + 1) })),
-                    h("span", { class: "diff-text", text: ` ${l}` }),
-                  ),
-                ),
-                text.length > CODE_LINES ? h("div", { class: "commit-note muted", text: `The rest of this file (${text.length - CODE_LINES} lines) isn't drawn.` }) : "",
-              ),
+            : codeBody!.el,
       ),
       h("div", { class: "commit-foot muted", text: "Read only. Esc closes." }),
     ),
@@ -1760,7 +1799,7 @@ function excerptCard(a: HTMLElement): HTMLElement[] {
   const line = a.dataset.line ? Number(a.dataset.line) : null;
   const def = a.dataset.cite === "def";
   const inDiff = diffFileOf(file);
-  const jumps = !!inDiff && (line === null || lineInDiff(inDiff, line));
+  const jumps = jumpTarget(file, line) !== null;
   const head = def
     ? [h("div", { class: "cite-card-title code-title", text: a.dataset.name ?? "" }), h("div", { class: "cite-card-meta", text: `defined at ${file}:${line}${inDiff ? " · in this change" : ""}` })]
     : [h("div", { class: "cite-card-title code-title", text: `${file}${line ? `:${line}` : ""}` }), ...(inDiff ? [h("div", { class: "cite-card-meta", text: "in this change" })] : [])];

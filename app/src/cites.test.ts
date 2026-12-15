@@ -74,6 +74,13 @@ test("the paths in an agent's reply are found, with their lines", () => {
   assert.equal("(utils.py:172)".slice(r.start, r.end), "utils.py:172");
 });
 
+test("dot files and ./ paths are paths, and a column is allowed", () => {
+  assert.deepEqual(paths("see .github/workflows/ci.yml, .eslintrc.js and ./src/x.ts:4"), [".github/workflows/ci.yml", ".eslintrc.js", "src/x.ts:4"]);
+  assert.deepEqual(codeRef(".env.example"), { kind: "path", path: ".env.example", line: null });
+  assert.deepEqual(codeRef("foo.py:12:5"), { kind: "path", path: "foo.py", line: 12 });
+  assert.deepEqual(paths("e.g. and i.e. stay words"), []);
+});
+
 test("a path may have accented letters in it", () => {
   assert.deepEqual(paths("see docs/naïve-café.py:2 and résumé.py"), ["docs/naïve-café.py:2", "résumé.py"]);
 });

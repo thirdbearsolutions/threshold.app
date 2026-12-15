@@ -412,7 +412,12 @@ fn tree(repo: &str, head: &str) -> std::sync::Arc<Vec<String>> {
         return t.clone();
     }
     let files = split(git_quiet(repo, &["ls-tree", "-r", "-z", "--name-only", "--full-tree", head]).unwrap_or_default());
-    TREES.lock().unwrap().insert(key, files.clone());
+    let mut trees = TREES.lock().unwrap();
+    // A few revisions' worth, not every one ever opened.
+    if trees.len() >= 16 {
+        trees.clear();
+    }
+    trees.insert(key, files.clone());
     files
 }
 
@@ -420,40 +425,55 @@ fn tree(repo: &str, head: &str) -> std::sync::Arc<Vec<String>> {
 /// root, or the only file whose path ends with it. As the review shows
 /// it: under its repo's name in a review across repos.
 fn resolve_path(heads: &[(Option<String>, String, String)], path: &str) -> Option<String> {
+    resolve_path_with(heads, path, &mut HashMap::new())
+}
+
+/// [`resolve_path`], with the file lists of this batch kept across paths:
+/// a working tree is listed once per batch, not once per path.
+fn resolve_path_with(heads: &[(Option<String>, String, String)], path: &str, trees: &mut HashMap<(String, String), std::sync::Arc<Vec<String>>>) -> Option<String> {
     let path = path.trim().trim_start_matches("./").trim_start_matches('/');
     if path.is_empty() || path.len() > 400 || path.contains('\0') || path.split('/').any(|c| c == ".." || c.is_empty()) {
         return None;
     }
-    // In a review across repos, a path may start with the repo's name.
+    // In a review across repos, a path may start with the repo's name;
+    // if it names nothing there, it is tried as an ending everywhere.
     let named: Vec<_> = heads.iter().filter_map(|(n, r, h)| {
         let rest = path.strip_prefix(n.as_deref()?)?.strip_prefix('/')?;
         Some((n.clone(), r.clone(), h.clone(), rest))
     }).collect();
-    let tries: Vec<(Option<String>, String, String, &str)> =
-        if named.is_empty() { heads.iter().map(|(n, r, h)| (n.clone(), r.clone(), h.clone(), path)).collect() } else { named };
-    let mut found: Vec<String> = vec![];
-    for (name, repo, head, want) in tries {
-        let files = tree(&repo, &head);
-        let suffix = format!("/{want}");
-        let exact = files.iter().find(|f| f.as_str() == want);
-        let hits: Vec<&String> = match exact {
-            Some(f) => vec![f],
-            None => files.iter().filter(|f| f.ends_with(&suffix)).take(2).collect(),
-        };
-        for f in hits {
-            found.push(match &name { Some(n) => format!("{n}/{f}"), None => f.clone() });
-        }
-        if found.len() > 1 {
-            return None;
+    let everywhere: Vec<(Option<String>, String, String, &str)> = heads.iter().map(|(n, r, h)| (n.clone(), r.clone(), h.clone(), path)).collect();
+    if !named.is_empty() {
+        if let Some(f) = find_in(&named, trees) {
+            return Some(f);
         }
     }
-    (found.len() == 1).then(|| found.remove(0))
+    find_in(&everywhere, trees)
+}
+
+/// The one file the tries name: a whole path if exactly one repo has it,
+/// else the only file anywhere ending with it.
+fn find_in(tries: &[(Option<String>, String, String, &str)], trees: &mut HashMap<(String, String), std::sync::Arc<Vec<String>>>) -> Option<String> {
+    let shown = |name: &Option<String>, f: &str| match name { Some(n) => format!("{n}/{f}"), None => f.to_string() };
+    let mut exact = vec![];
+    let mut ending = vec![];
+    for (name, repo, head, want) in tries {
+        let files = trees.entry((repo.clone(), head.clone())).or_insert_with(|| tree(repo, head)).clone();
+        let suffix = format!("/{want}");
+        if files.iter().any(|f| f == want) {
+            exact.push(shown(name, want));
+        }
+        ending.extend(files.iter().filter(|f| f.ends_with(&suffix)).take(2).map(|f| shown(name, f)));
+    }
+    if exact.len() == 1 {
+        return exact.pop();
+    }
+    (exact.is_empty() && ending.len() == 1).then(|| ending.remove(0))
 }
 
 /// Words that start a definition, in the languages people mostly review.
-const DEFINES: &[&str] = &["class", "def", "function", "fn", "struct", "enum", "trait", "interface", "type", "module", "object"];
+const DEFINES: &[&str] = &["class", "def", "function", "fn", "func", "struct", "enum", "trait", "interface", "type", "module", "object"];
 /// Words that may come before one: `export default async function`.
-const MODIFIERS: &str = "export|pub|pub\\([a-z]+\\)|default|async|abstract|public|private|protected|internal|static|final|data|sealed|open|unsafe|declare";
+const MODIFIERS: &str = "export|pub|pub\\([a-z]+\\)|default|async|abstract|public|private|protected|internal|static|final|data|sealed|open|unsafe|declare|const|case|inline|value|annotation|enum";
 
 /// Whether `name` could be a defined name: one identifier, not a keyword.
 pub fn is_identifier(name: &str) -> bool {
@@ -469,7 +489,11 @@ fn defined_on(line: &str) -> Option<&str> {
     let mut words = line.split_whitespace();
     while let Some(w) = words.next() {
         if DEFINES.contains(&w) {
-            let next = words.next()?;
+            let mut next = words.next()?;
+            // `enum class Foo`: the name follows the last keyword.
+            while DEFINES.contains(&next) {
+                next = words.next()?;
+            }
             let end = next.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(next.len());
             return Some(&next[..end]);
         }
@@ -541,7 +565,8 @@ pub struct CodeCites {
 pub async fn cite_code(app: AppHandle, paths: Vec<String>, names: Vec<String>) -> CodeCites {
     let heads = heads(&app);
     tauri::async_runtime::spawn_blocking(move || {
-        let paths = paths.into_iter().take(200).filter_map(|p| resolve_path(&heads, &p).map(|f| (p, f))).collect();
+        let mut trees = HashMap::new();
+        let paths = paths.into_iter().take(200).filter_map(|p| resolve_path_with(&heads, &p, &mut trees).map(|f| (p, f))).collect();
         CodeCites { paths, names: resolve_names(&heads, &names) }
     })
     .await
@@ -581,7 +606,10 @@ mod tests {
         std::fs::write(p.join("api/serializers/utils.py"), "import x\n\nclass DynamicFieldsModelSerializer(ModelSerializer):\n    pass\n").unwrap();
         std::fs::write(p.join("api/serializers/product_variant.py"), "class ProductVariantSerializer(DynamicFieldsModelSerializer):\n    exclude = ('shopify_variants',)\n\ndef helper():\n    pass\n").unwrap();
         std::fs::write(p.join("web/api/serializers/utils.py"), "def helper():\n    pass\n").unwrap();
-        std::fs::write(p.join("web/app.ts"), "export default async function render(x) {}\nexport class Shelf {}\n").unwrap();
+        std::fs::write(p.join("web/app.ts"), "export default async function render(x) {}\nexport class Shelf {}\nexport const enum Mode { A }\n").unwrap();
+        std::fs::write(p.join("web/kinds.kt"), "enum class Colour { RED }\n").unwrap();
+        std::fs::write(p.join("web/lib.rs"), "pub const fn limit() -> u8 { 1 }\n").unwrap();
+        std::fs::write(p.join("web/main.go"), "func Serve() {}\n").unwrap();
         run(p, &["add", "."]);
         run(p, &["commit", "-q", "-m", "code"]);
         dir
@@ -616,6 +644,11 @@ mod tests {
         assert_eq!(found.get("ProductVariantSerializer"), Some(&Place { file: "api/serializers/product_variant.py".into(), line: 1 }));
         assert_eq!(found.get("render"), Some(&Place { file: "web/app.ts".into(), line: 1 }));
         assert_eq!(found.get("Shelf"), Some(&Place { file: "web/app.ts".into(), line: 2 }));
+        let more = resolve_names(&heads, &["Mode".into(), "Colour".into(), "limit".into(), "Serve".into()]);
+        assert_eq!(more.get("Mode").map(|p| p.line), Some(3));
+        assert_eq!(more.get("Colour").map(|p| p.file.as_str()), Some("web/kinds.kt"));
+        assert_eq!(more.get("limit").map(|p| p.file.as_str()), Some("web/lib.rs"));
+        assert_eq!(more.get("Serve").map(|p| p.file.as_str()), Some("web/main.go"));
         // An example in the docs is not a second definition.
         std::fs::write(dir.path().join("README.md"), "```py\nclass ProductVariantSerializer:\n```\n").unwrap();
         run(dir.path(), &["add", "."]);
@@ -641,6 +674,8 @@ mod tests {
         assert_eq!(resolve_path(&heads, "web/a.txt").as_deref(), Some("web/a.txt"));
         assert_eq!(resolve_path(&heads, "app.ts").as_deref(), Some("server/web/app.ts"));
         assert_eq!(resolve_path(&heads, "a.txt"), None);
+        // `web/` is a repo's name, but `web/app.ts` is only an ending in the other.
+        assert_eq!(resolve_path(&heads, "web/app.ts").as_deref(), Some("server/web/app.ts"));
         let found = resolve_names(&heads, &["Shelf".to_string()]);
         assert_eq!(found.get("Shelf").map(|p| p.file.as_str()), Some("server/web/app.ts"));
     }

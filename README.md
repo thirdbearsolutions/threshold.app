@@ -133,8 +133,10 @@ diff:
   writes, with or without a line (`api/serializers/utils.py:172`, or
   just `utils.py` when only one file ends that way), links to that file
   at the revision under review. So does a name in backticks with exactly
-  one definition there (`class`, `def`, `function`, `fn`, `struct` and
-  the like, found with `git grep`). Hovering shows a few lines around
+  one definition there (`class`, `def`, `function`, `fn`, `func`,
+  `struct`, `enum`, `trait`, `interface`, `type`, `module` or `object`,
+  after modifiers like `export` or `pub(crate)`, found with `git grep`;
+  prose files such as `.md` are left out). Hovering shows a few lines around
   the line, or the definition's first lines. A click goes to the line in
   the diff when the diff shows it, and otherwise opens the file,
   read-only, at that line. A name defined nowhere or more than once, and

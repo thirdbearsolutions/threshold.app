@@ -114,7 +114,7 @@ export interface CodePlace {
 // A path: segments of name characters joined by `/`, ending in a name
 // with an extension, then perhaps `:172` (or `:172-180`, `#L172`). Not
 // part of a URL, a longer path or a word.
-const PATH = /(?<![\p{L}\p{N}_./:@#~\\-])((?:[\p{L}\p{N}_-][\p{L}\p{N}_.-]*\/)*[\p{L}\p{N}_-][\p{L}\p{N}_.-]*\.[A-Za-z]\w{0,9})(?:(?::|#L)(\d{1,7})(?:[-–]L?\d{1,7})?)?(?![\p{L}\p{N}_/]|\.\w)/gu;
+const PATH = /(?<![\p{L}\p{N}_./:@#~\\-])((?:\.?[\p{L}\p{N}_-][\p{L}\p{N}_.-]*\/|\.\/)*\.?[\p{L}\p{N}_-][\p{L}\p{N}_.-]*\.[A-Za-z]\w{0,9})(?:(?::|#L)(\d{1,7})(?:[-–]L?\d{1,7})?)?(?![\p{L}\p{N}_/]|\.\w)/gu;
 
 /** The file paths in running text. Without backticks a path must have a
  *  folder or an extension of two letters or more, so `e.g.` is words. */
@@ -123,7 +123,7 @@ export function findPaths(text: string): PathRef[] {
   for (const m of text.matchAll(PATH)) {
     const path = m[1];
     if (!path.includes("/") && !/\.[A-Za-z]\w+$/.test(path)) continue;
-    out.push({ start: m.index!, end: m.index! + m[0].length, path, line: m[2] ? Number(m[2]) : null });
+    out.push({ start: m.index!, end: m.index! + m[0].length, path: path.replace(/^(\.\/)+/, ""), line: m[2] ? Number(m[2]) : null });
   }
   return out;
 }
@@ -136,7 +136,7 @@ export function codeRef(text: string): { kind: "path"; path: string; line: numbe
   // A call, `render()`, names the same function as `render`.
   const name = /^([A-Za-z_][A-Za-z0-9_]{1,79})(?:\(\))?$/.exec(t);
   if (name) return { kind: "name", name: name[1] };
-  const m = /^(?:\.\/)?((?:[\p{L}\p{N}_-][\p{L}\p{N}_.-]*\/)*[\p{L}\p{N}_-][\p{L}\p{N}_.-]*\.[A-Za-z]\w{0,9})(?:(?::|#L)(\d{1,7})(?:[-–]L?\d{1,7})?)?$/u.exec(t);
+  const m = /^(?:\.\/)?((?:\.?[\p{L}\p{N}_-][\p{L}\p{N}_.-]*\/)*\.?[\p{L}\p{N}_-][\p{L}\p{N}_.-]*\.[A-Za-z]\w{0,9})(?:(?::|#L)(\d{1,7})(?:[-–]L?\d{1,7}|:\d{1,4})?)?$/u.exec(t);
   return m ? { kind: "path", path: m[1], line: m[2] ? Number(m[2]) : null } : null;
 }
 
