@@ -74,6 +74,10 @@ test("the paths in an agent's reply are found, with their lines", () => {
   assert.equal("(utils.py:172)".slice(r.start, r.end), "utils.py:172");
 });
 
+test("a path may have accented letters in it", () => {
+  assert.deepEqual(paths("see docs/naïve-café.py:2 and résumé.py"), ["docs/naïve-café.py:2", "résumé.py"]);
+});
+
 test("words, versions, URLs and domains-in-URLs are not paths", () => {
   assert.deepEqual(paths("e.g. this, i.e. that, v1.2.3, 3.14 and https://example.com/a/b.py or ~/x/y.py"), []);
 });
@@ -86,6 +90,8 @@ test("inline code is a path, one identifier, or only code", () => {
   assert.equal(codeRef("only="), null);
   assert.equal(codeRef("x"), null);
   assert.equal(codeRef("Foo.bar()"), null);
+  assert.deepEqual(codeRef("render()"), { kind: "name", name: "render" });
+  assert.deepEqual(codeRef("docs/résumé.py:3"), { kind: "path", path: "docs/résumé.py", line: 3 });
 });
 
 test("a preview shows lines around the cited one, or the top of the file", () => {

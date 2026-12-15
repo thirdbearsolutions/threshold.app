@@ -1182,3 +1182,4 @@ button.link:hover { text-decoration: underline; }
 .code-modal .code-where { font-family: var(--mono); font-size: var(--fs-md); }
 .diff-line.code-cited { background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .diff-line.code-cited .diff-gutter { color: var(--accent); }
+.commit-meta.error-text { color: var(--danger); }

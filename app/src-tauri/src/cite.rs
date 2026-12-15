@@ -366,15 +366,17 @@ fn heads(app: &AppHandle) -> Vec<(Option<String>, String, String)> {
     heads_of(&log, revision.as_deref())
 }
 
-fn right_of(spec: &str) -> String {
+/// The commit a revision's right side names, or "" for the working tree,
+/// which is the right side of a one-commit spec (and of no spec at all).
+fn right_of(repo: &str, spec: Option<&str>) -> Option<String> {
+    let spec = spec.map(str::trim).filter(|r| !r.is_empty())?;
     match threshold_core::parse_range(spec) {
-        threshold_core::Range::MergeBase { right, .. } | threshold_core::Range::Endpoints { right, .. } => right,
-        threshold_core::Range::WorkingTree { .. } => "HEAD".to_string(),
+        threshold_core::Range::MergeBase { right, .. } | threshold_core::Range::Endpoints { right, .. } => crate::rev_parse_commit(repo, &right).ok(),
+        threshold_core::Range::WorkingTree { .. } => Some(String::new()),
     }
 }
 
 fn heads_of(log: &Path, revision: Option<&str>) -> Vec<(Option<String>, String, String)> {
-    let resolve = |repo: &str, rev: String| crate::rev_parse_commit(repo, &rev).ok();
     let parts = multi::parts_of(log);
     if !parts.is_empty() {
         let pins = multi::pins_of(log, &parts, revision);
@@ -382,26 +384,34 @@ fn heads_of(log: &Path, revision: Option<&str>) -> Vec<(Option<String>, String, 
             .iter()
             .filter_map(|p| {
                 let pinned = pins.as_ref().and_then(|ps| ps.iter().find(|x| x.name == p.name)).map(|x| x.pin().head);
-                let head = pinned.or_else(|| resolve(&p.repo, right_of(&p.revision)))?;
+                let head = pinned.or_else(|| right_of(&p.repo, Some(&p.revision)))?;
                 Some((Some(p.name.clone()), p.repo.clone(), head))
             })
             .collect();
     }
     let Some(repo) = repo_of(log) else { return vec![] };
     let pinned = threshold_core::current_pin(log, revision).map(|(p, _)| p.head);
-    let spec = revision.map(str::trim).filter(|r| !r.is_empty()).map(right_of).unwrap_or_else(|| "HEAD".to_string());
-    pinned.or_else(|| resolve(&repo, spec)).map(|h| vec![(None, repo, h)]).unwrap_or_default()
+    let head = pinned.or_else(|| match revision.map(str::trim).filter(|r| !r.is_empty()) {
+        Some(_) => right_of(&repo, revision),
+        None => Some(String::new()),
+    });
+    head.map(|h| vec![(None, repo, h)]).unwrap_or_default()
 }
 
 /// Every file at `head` in `repo`, kept: a commit's tree never changes.
+/// With no head, the working tree's files, tracked or not (not ignored),
+/// asked for each time.
 fn tree(repo: &str, head: &str) -> std::sync::Arc<Vec<String>> {
     static TREES: LazyLock<Mutex<HashMap<(String, String), std::sync::Arc<Vec<String>>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+    let split = |listed: String| std::sync::Arc::new(listed.split('\0').filter(|f| !f.is_empty()).map(str::to_string).collect::<Vec<_>>());
+    if head.is_empty() {
+        return split(git_quiet(repo, &["ls-files", "-z", "--cached", "--others", "--exclude-standard"]).unwrap_or_default());
+    }
     let key = (repo.to_string(), head.to_string());
     if let Some(t) = TREES.lock().unwrap().get(&key) {
         return t.clone();
     }
-    let listed = git_quiet(repo, &["ls-tree", "-r", "-z", "--name-only", "--full-tree", head]).unwrap_or_default();
-    let files = std::sync::Arc::new(listed.split('\0').filter(|f| !f.is_empty()).map(str::to_string).collect::<Vec<_>>());
+    let files = split(git_quiet(repo, &["ls-tree", "-r", "-z", "--name-only", "--full-tree", head]).unwrap_or_default());
     TREES.lock().unwrap().insert(key, files.clone());
     files
 }
@@ -491,11 +501,20 @@ fn resolve_names(heads: &[(Option<String>, String, String)], names: &[String]) -
     for (name, repo, head) in heads {
         // `-z`: the file name and line number end with NUL, whatever the
         // path holds.
-        let Some(out) = git_quiet(repo, &["grep", "-z", "-n", "-I", "-E", "--no-color", "-e", &pattern, head, "--"]) else { continue };
+        // Prose is left out: a README's example of a class is not a
+        // second definition of it.
+        let mut args = vec!["grep", "-z", "-n", "-I", "-E", "--no-color", "-e", &pattern];
+        if head.is_empty() {
+            args.push("--untracked");
+        } else {
+            args.push(head);
+        }
+        args.extend(["--", ".", ":(exclude)*.md", ":(exclude)*.markdown", ":(exclude)*.mdx", ":(exclude)*.rst", ":(exclude)*.txt", ":(exclude)*.adoc", ":(exclude)*.ipynb"]);
+        let Some(out) = git_quiet(repo, &args) else { continue };
         for line in out.lines() {
             let mut f = line.splitn(3, '\0');
             let (Some(file), Some(n), Some(text)) = (f.next(), f.next(), f.next()) else { continue };
-            let file = file.strip_prefix(&format!("{head}:")).unwrap_or(file);
+            let file = if head.is_empty() { file } else { file.strip_prefix(&format!("{head}:")).unwrap_or(file) };
             let (Ok(n), Some(def)) = (n.parse::<u64>(), defined_on(text)) else { continue };
             if !names.iter().any(|x| x.as_str() == def) {
                 continue;
@@ -597,6 +616,13 @@ mod tests {
         assert_eq!(found.get("ProductVariantSerializer"), Some(&Place { file: "api/serializers/product_variant.py".into(), line: 1 }));
         assert_eq!(found.get("render"), Some(&Place { file: "web/app.ts".into(), line: 1 }));
         assert_eq!(found.get("Shelf"), Some(&Place { file: "web/app.ts".into(), line: 2 }));
+        // An example in the docs is not a second definition.
+        std::fs::write(dir.path().join("README.md"), "```py\nclass ProductVariantSerializer:\n```\n").unwrap();
+        run(dir.path(), &["add", "."]);
+        run(dir.path(), &["commit", "-q", "-m", "docs"]);
+        let head2 = run(dir.path(), &["rev-parse", "HEAD"]);
+        let heads2 = vec![(None, dir.path().to_str().unwrap().to_string(), head2)];
+        assert!(resolve_names(&heads2, &["ProductVariantSerializer".to_string()]).contains_key("ProductVariantSerializer"));
         // Defined nowhere here, defined twice, or not a name at all.
         for n in ["ModelSerializer", "helper", "class", "only="] {
             assert!(!found.contains_key(n), "{n}");
@@ -627,7 +653,14 @@ mod tests {
         let head = run(dir.path(), &["rev-parse", "HEAD"]);
         std::fs::write(&log, format!("{{\"seq\":1,\"at_ms\":1,\"from\":\"agent\",\"revision\":\"HEAD~1...HEAD\",\"kind\":\"brief\",\"repo\":{p:?},\"title\":\"t\",\"summary\":\"s\",\"implications\":[]}}\n")).unwrap();
         let heads = heads_of(&log, Some("HEAD~1...HEAD"));
-        assert_eq!(heads, vec![(None, p, head)]);
+        assert_eq!(heads, vec![(None, p.clone(), head)]);
+        // A review of uncommitted work reads the working tree, where a
+        // new file and what it defines already are.
+        assert_eq!(heads_of(&log, Some("HEAD")), vec![(None, p.clone(), String::new())]);
+        std::fs::write(dir.path().join("fresh.py"), "class Fresh:\n    pass\n").unwrap();
+        let wt = heads_of(&log, None);
+        assert_eq!(resolve_path(&wt, "fresh.py").as_deref(), Some("fresh.py"));
+        assert_eq!(resolve_names(&wt, &["Fresh".to_string()]).get("Fresh"), Some(&Place { file: "fresh.py".into(), line: 1 }));
     }
 
     #[test]

@@ -1681,9 +1681,10 @@ function closeCode(): void {
   const opener = state.codeView?.opener;
   state.codeView = null;
   render();
-  const file = opener?.dataset.file;
-  const back = opener?.isConnected ? opener : file ? document.querySelector<HTMLElement>(`a[data-file="${CSS.escape(file)}"]`) : null;
-  back?.focus();
+  // The link drawn in its place: the same kind, file, line and name.
+  const d = opener?.dataset;
+  const same = d ? [...document.querySelectorAll<HTMLElement>("a[data-cite]")].find((a) => a.dataset.cite === d.cite && a.dataset.file === d.file && a.dataset.line === d.line && a.dataset.name === d.name) : null;
+  (opener?.isConnected ? opener : same)?.focus();
 }
 
 /** How many lines of a file the reader draws. */
@@ -1708,6 +1709,7 @@ function renderCodeView(): HTMLElement | "" {
           { class: "modal-anchor" },
           h("div", { class: "modal-where code-where", text: `${cv.file}${cv.line ? `:${cv.line}` : ""}` }),
           h("div", { class: "commit-meta", text: diffFileOf(cv.file) ? "In this change, but this line isn't in the diff: the file as it is at the revision under review." : "Not part of this change: the file as it is at the revision under review." }),
+          Array.isArray(text) && cv.line !== null && cv.line > text.length ? h("div", { class: "commit-meta error-text", text: `There's no line ${cv.line}: the file has ${text.length}.` }) : "",
         ),
         h("button", { class: "btn ghost small commit-close", text: "Close", onClick: closeCode }),
       ),
@@ -1767,6 +1769,9 @@ function excerptCard(a: HTMLElement): HTMLElement[] {
   if (text === "loading") body = h("div", { class: "cite-card-hint", text: "Loading…" });
   else if (!Array.isArray(text)) body = h("div", { class: "cite-card-hint", text: `No preview: ${text.error}` });
   else {
+    if (line !== null && line > text.length) {
+      return [...head, h("div", { class: "cite-card-hint", text: `There's no line ${line}: this file has ${text.length} line${text.length === 1 ? "" : "s"} at the revision under review.` })];
+    }
     const [first, last] = excerptRange(text.length, line, def);
     const rows = [];
     for (let n = first; n <= last; n++) {
