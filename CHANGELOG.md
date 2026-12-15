@@ -6,8 +6,8 @@ What changed in Threshold, newest first, for anyone deciding whether to update.
 
 ### Added
 
-- File paths and class or function names your agent mentions in the conversation, like `api/serializers/utils.py:172`, now link to that code as it stands in the change under review. Hover for a few lines; click to go to that line in the diff, or to the file inside Threshold when the diff doesn't show it. A path or name that doesn't exist stays plain text.
-- Commit hashes and pull request numbers your agent cites, like "0784f2b20 (#294)", now link. Hover a hash for its message, author and date; click to read its diff inside Threshold. `#294` shows its title and state, and opens on GitHub. A hash your local copy doesn't have stays plain text, so check one you haven't fetched before calling it invented.
+- File paths and class or function names your agent mentions, like `api/serializers/utils.py:172`, now link to that code in the change under review. Hover for a few lines; click to go to that line in the diff, or to the file inside Threshold when the diff doesn't show it. A path or name that doesn't exist stays plain text.
+- Commit hashes and pull request numbers your agent cites, like "0784f2b20 (#294)", now link. Hover a hash for its message, author and date; click for its diff. `#294` shows its title and state, and opens on GitHub. A hash your local copy doesn't have stays plain text, so check one you haven't fetched before calling it invented.
 
 ## 2026-12-13
 
