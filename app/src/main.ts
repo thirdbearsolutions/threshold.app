@@ -5,7 +5,7 @@
 import type { BundlePayload, Pairing, PhoneStatus, UiPlace, Update, Chapter, ChapterState, Decision, DiffFile, DiffSize, HunkRef, LineAnchor, Mark, NotificationTarget, Pin, Place, ReviewSummary, DiffFacts, SessionEvent, Verdict } from "./api";
 import { attachmentsLabel, brokenLabel, isVideo, stepIndex } from "./media";
 import { pinState, reposLabel, shortName, type RepoView } from "./repos";
-import { activeReview, chapterStates, decide, hasSession, loadPlace, savePlace, initialRepo, initialRevision, lineAnchors, listDecisions, listReviews, fileText, loadBundle, loadDiff, markChapter, nativeNotifications, notify, openReview, phonePairing, phoneRevoke, phoneStatus, pickRepoFolder, postNote, reviewRepo, reviewSizes, sessionEvents, setArchived, deleteReview, fileImage, updateReady, restartForUpdate, approveStack, noteToLayer, type About, skillStatus, installSkill, revealSkill, startSample, isSample, openExternal, resolveThread, answerQuestion, saveAttachment, attachmentImage, cutPreview, cutBranches, citeCommits, commitView, githubRemote, githubIssue, type CommitView, type Attachment, type CutBranch, type CutPreview, type SkillStatus } from "./api";
+import { activeReview, chapterStates, decide, hasSession, loadPlace, savePlace, initialRepo, initialRevision, lineAnchors, listDecisions, listReviews, fileText, loadBundle, loadDiff, markChapter, nativeNotifications, notify, openReview, phonePairing, phoneRevoke, phoneStatus, pickRepoFolder, postNote, reviewRepo, reviewSizes, sessionEvents, setArchived, deleteReview, fileImage, updateReady, restartForUpdate, approveStack, noteToLayer, type About, skillStatus, installSkill, revealSkill, startSample, isSample, openExternal, resolveThread, answerQuestion, saveAttachment, attachmentImage, cutPreview, cutBranches, citeCommits, citeCode, commitView, githubRemote, githubIssue, type CommitView, type Attachment, type CutBranch, type CutPreview, type SkillStatus } from "./api";
 import { branchList, cutOffer, madeNote, shellWord } from "./cut";
 import { listen } from "@tauri-apps/api/event";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
@@ -18,7 +18,7 @@ import { ScrollMemory } from "./scroll";
 import { changesOf, isMarkdown, proseText, renderMarkdown, renderProse, renderProseInline, resolveRepoPath } from "./markdown";
 import { foldUnchanged } from "./mdfold";
 import { activates, linkAction, linkTitle, OpenOnce } from "./links";
-import { citeDate, findCites, issueUrl, wholeCite, type Cite, type CommitCite, type GithubRepo, type IssueCite } from "./cites";
+import { citeDate, codeRef, excerptRange, findCites, findPaths, issueUrl, wholeCite, type Cite, type CommitCite, type GithubRepo, type IssueCite, type CodePlace } from "./cites";
 import { formatTime, h } from "./util";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { initTheme, isDark } from "./theme";
@@ -140,6 +140,9 @@ const state = {
   /** A commit cited in the conversation, opened to read: its hash as
    *  written, and once loaded, its message and diff. */
   commitView: null as { hash: string; view?: CommitView; error?: string; opener?: HTMLElement } | null,
+  /** A file named in the conversation, opened to read at the review's
+   *  revision because it isn't part of the change on screen. */
+  codeView: null as { file: string; line: number | null; opener?: HTMLElement; placed?: boolean } | null,
   // The thread open in the chat pane, or null for the channel. Belongs to
   // the chat pane, and nothing the review pane does moves it.
   chatThread: null as number | null,
@@ -979,6 +982,7 @@ async function selectReview(r: ReviewSummary): Promise<void> {
   state.wholeStack = null;
   state.activeReview = r.path;
   state.commitView = null;
+  state.codeView = null;
   // A hash that named nothing may since have been fetched.
   for (const [k, v] of commitCites) if (v === null) commitCites.delete(k);
   scroll.load(`${r.path}|`, state.place.scroll[r.path]);
@@ -1522,8 +1526,14 @@ function citeLink(c: Cite, text: string): HTMLElement | null {
 function dressCites(root: HTMLElement): void {
   for (const code of root.querySelectorAll("code")) {
     if (code.closest("pre, a")) continue;
-    const c = wholeCite(code.textContent ?? "");
-    const link = c && citeLink(c, "");
+    const text = code.textContent ?? "";
+    const c = wholeCite(text);
+    let link = c && citeLink(c, "");
+    if (!link) {
+      const ref = codeRef(text);
+      if (ref?.kind === "path") link = pathLink(ref.path, ref.line, "");
+      else if (ref?.kind === "name") link = nameLink(ref.name);
+    }
     if (!link) continue;
     code.replaceWith(link);
     link.append(code);
@@ -1534,14 +1544,17 @@ function dressCites(root: HTMLElement): void {
   const nodes: Text[] = [];
   while (walker.nextNode()) nodes.push(walker.currentNode as Text);
   for (const t of nodes) {
-    const cites = findCites(t.data);
-    if (!cites.length) continue;
+    const found: { start: number; end: number; link: () => HTMLElement | null }[] = [
+      ...findCites(t.data).map((c) => ({ start: c.start, end: c.end, link: () => citeLink(c, t.data.slice(c.start, c.end)) })),
+      ...findPaths(t.data).map((p) => ({ start: p.start, end: p.end, link: () => pathLink(p.path, p.line, t.data.slice(p.start, p.end)) })),
+    ].sort((a, b) => a.start - b.start);
+    if (!found.length) continue;
     const out: (string | HTMLElement)[] = [];
     let at = 0;
     let linked = false;
-    for (const c of cites) {
+    for (const c of found) {
       if (c.start < at) continue;
-      const link = citeLink(c, t.data.slice(c.start, c.end));
+      const link = c.link();
       if (!link) continue;
       out.push(t.data.slice(at, c.start), link);
       at = c.end;
@@ -1551,6 +1564,177 @@ function dressCites(root: HTMLElement): void {
     out.push(t.data.slice(at));
     t.replaceWith(...out.filter((p) => p !== ""));
   }
+}
+
+/** What a path or a name points at, by review: the file as the review
+ *  shows it (or where a name is defined), `null` for nothing, or "asked"
+ *  while git is being asked. */
+const pathCites = new Map<string, string | null | "asked">();
+const nameCites = new Map<string, CodePlace | null | "asked">();
+let pathsAsked = new Set<string>();
+let namesAsked = new Set<string>();
+let codeTimer = 0;
+
+function askCodeSoon(): void {
+  if (!codeTimer) codeTimer = window.setTimeout(askCode, 0);
+}
+
+async function askCode(): Promise<void> {
+  codeTimer = 0;
+  const review = state.activeReview ?? "";
+  const paths = [...pathsAsked];
+  const names = [...namesAsked];
+  pathsAsked = new Set();
+  namesAsked = new Set();
+  let found: { paths: Record<string, string>; names: Record<string, CodePlace> } = { paths: {}, names: {} };
+  try {
+    found = await citeCode(paths, names);
+  } catch {
+    // No git, no repo: every path and name stays as written.
+  }
+  for (const p of paths) pathCites.set(`${review}|${p}`, found.paths[p] ?? null);
+  for (const n of names) nameCites.set(`${review}|${n}`, found.names[n] ?? null);
+  if ((Object.keys(found.paths).length || Object.keys(found.names).length) && state.activeReview === review) render();
+}
+
+function knownPath(path: string): string | null {
+  const key = `${state.activeReview ?? ""}|${path}`;
+  const known = pathCites.get(key);
+  if (known === undefined) {
+    pathCites.set(key, "asked");
+    pathsAsked.add(path);
+    askCodeSoon();
+    return null;
+  }
+  return known === "asked" ? null : known;
+}
+
+function knownName(name: string): CodePlace | null {
+  const key = `${state.activeReview ?? ""}|${name}`;
+  const known = nameCites.get(key);
+  if (known === undefined) {
+    nameCites.set(key, "asked");
+    namesAsked.add(name);
+    askCodeSoon();
+    return null;
+  }
+  return known === "asked" ? null : known;
+}
+
+function pathLink(path: string, line: number | null, text: string): HTMLElement | null {
+  const file = knownPath(path);
+  if (!file) return null;
+  return h("a", { class: "cite cite-code", href: "#file", "data-cite": "file", "data-file": file, "data-line": line === null ? undefined : String(line), "aria-label": `${file}${line ? ` line ${line}` : ""}. Opens the file.` }, text);
+}
+
+function nameLink(name: string): HTMLElement | null {
+  const at = knownName(name);
+  if (!at) return null;
+  return h("a", { class: "cite cite-code", href: "#def", "data-cite": "def", "data-name": name, "data-file": at.file, "data-line": String(at.line), "aria-label": `${name}, defined at ${at.file} line ${at.line}. Opens it.` });
+}
+
+/** A file's text at the review's revision, for a preview: the same
+ *  copy the diff's context and Markdown use. Fetched without a render,
+ *  so a card open while it loads isn't torn down; `then` runs once it
+ *  is in. */
+function codeText(file: string, then: () => void): string[] | "loading" | { error: string } {
+  const key = contextKey(file);
+  const known = state.fileText.get(key);
+  if (known !== undefined) return known;
+  state.fileText.set(key, "loading");
+  fileText(state.repoPath ?? "", state.staged, state.revision.trim() || null, file).then(
+    (lines) => { state.fileText.set(key, lines); then(); },
+    (e) => { state.fileText.set(key, { error: String(e) }); then(); },
+  );
+  return "loading";
+}
+
+/** The file of the change on screen whose path is `file`, if any. */
+function diffFileOf(file: string): DiffFile | undefined {
+  return state.files.find((f) => fileKey(f) === file);
+}
+
+/** Whether `line` of `file` is a line the diff on screen shows. */
+function lineInDiff(file: DiffFile, line: number): boolean {
+  return file.hunks.some((hk) => hunkRows(hk).rows.some((r) => r.n === line));
+}
+
+/** Where a click on a file or a name takes the reviewer: the line in
+ *  the change when the change shows it, else the file opened to read. */
+function openCode(file: string, line: number | null, opener?: HTMLElement): void {
+  hideCard();
+  const inDiff = diffFileOf(file);
+  const first = inDiff?.hunks.length && !inDiff.binary ? hunkRows(inDiff.hunks[0]).rows.find((r) => r.n !== null)?.n ?? null : null;
+  const target = inDiff && line !== null ? (lineInDiff(inDiff, line) ? line : null) : first;
+  if (inDiff && target !== null) {
+    // The thread modal sits over the code it would jump to.
+    state.openThread = null;
+    state.commitView = null;
+    goToLine(file, target);
+    return;
+  }
+  state.codeView = { file, line, opener };
+  render();
+}
+
+function closeCode(): void {
+  const opener = state.codeView?.opener;
+  state.codeView = null;
+  render();
+  const file = opener?.dataset.file;
+  const back = opener?.isConnected ? opener : file ? document.querySelector<HTMLElement>(`a[data-file="${CSS.escape(file)}"]`) : null;
+  back?.focus();
+}
+
+/** How many lines of a file the reader draws. */
+const CODE_LINES = 20000;
+
+function renderCodeView(): HTMLElement | "" {
+  const cv = state.codeView;
+  if (!cv) return "";
+  const text = codeText(cv.file, render);
+  const rows = Array.isArray(text) ? text.slice(0, CODE_LINES) : [];
+  return h(
+    "div",
+    { class: "modal-backdrop commit-backdrop", onClick: (e) => { if (e.target === e.currentTarget) closeCode(); } },
+    h(
+      "div",
+      { class: "modal commit-modal code-modal", role: "dialog", "aria-modal": "true", "aria-label": cv.file },
+      h(
+        "div",
+        { class: "modal-head" },
+        h(
+          "div",
+          { class: "modal-anchor" },
+          h("div", { class: "modal-where code-where", text: `${cv.file}${cv.line ? `:${cv.line}` : ""}` }),
+          h("div", { class: "commit-meta", text: diffFileOf(cv.file) ? "In this change, but this line isn't in the diff: the file as it is at the revision under review." : "Not part of this change: the file as it is at the revision under review." }),
+        ),
+        h("button", { class: "btn ghost small commit-close", text: "Close", onClick: closeCode }),
+      ),
+      h(
+        "div",
+        { class: "commit-body", "data-scroll": `code:${cv.file}`, tabindex: "0", "aria-label": `${cv.file}, read only` },
+        text === "loading"
+          ? h("div", { class: "commit-note muted", text: "Loading…" })
+          : !Array.isArray(text)
+            ? h("div", { class: "commit-note error-text", text: text.error })
+            : h(
+                "div",
+                { class: "commit-file" },
+                ...rows.map((l, i) =>
+                  h(
+                    "div",
+                    { class: `diff-line diff-context${i + 1 === cv.line ? " code-cited" : ""}` },
+                    h("span", { class: "diff-gutter" }, h("span", { class: "gutter-n", text: String(i + 1) })),
+                    h("span", { class: "diff-text", text: ` ${l}` }),
+                  ),
+                ),
+                text.length > CODE_LINES ? h("div", { class: "commit-note muted", text: `The rest of this file (${text.length - CODE_LINES} lines) isn't drawn.` }) : "",
+              ),
+      ),
+      h("div", { class: "commit-foot muted", text: "Read only. Esc closes." }),
+    ),
+  );
 }
 
 // The card a citation shows while hovered or focused. It lives outside
@@ -1569,7 +1753,33 @@ function hideCard(): void {
   cardFor = null;
 }
 
+function excerptCard(a: HTMLElement): HTMLElement[] {
+  const file = a.dataset.file ?? "";
+  const line = a.dataset.line ? Number(a.dataset.line) : null;
+  const def = a.dataset.cite === "def";
+  const inDiff = diffFileOf(file);
+  const jumps = !!inDiff && (line === null || lineInDiff(inDiff, line));
+  const head = def
+    ? [h("div", { class: "cite-card-title code-title", text: a.dataset.name ?? "" }), h("div", { class: "cite-card-meta", text: `defined at ${file}:${line}${inDiff ? " · in this change" : ""}` })]
+    : [h("div", { class: "cite-card-title code-title", text: `${file}${line ? `:${line}` : ""}` }), ...(inDiff ? [h("div", { class: "cite-card-meta", text: "in this change" })] : [])];
+  const text = codeText(file, () => { if (cardFor === a) showCard(a); });
+  let body: HTMLElement;
+  if (text === "loading") body = h("div", { class: "cite-card-hint", text: "Loading…" });
+  else if (!Array.isArray(text)) body = h("div", { class: "cite-card-hint", text: `No preview: ${text.error}` });
+  else {
+    const [first, last] = excerptRange(text.length, line, def);
+    const rows = [];
+    for (let n = first; n <= last; n++) {
+      const l = text[n - 1] ?? "";
+      rows.push(h("div", { class: `cite-excerpt-line${n === line ? " cited" : ""}` }, h("span", { class: "cite-excerpt-n", text: String(n) }), h("span", { text: l.length > 120 ? `${l.slice(0, 119)}…` : l || " " })));
+    }
+    body = h("div", { class: "cite-excerpt" }, ...rows);
+  }
+  return [...head, body, h("div", { class: "cite-card-hint", text: jumps ? "Click to go to it in the change" : "Click to open the file" })];
+}
+
 function cardContent(a: HTMLElement): HTMLElement[] {
+  if (a.dataset.cite === "file" || a.dataset.cite === "def") return excerptCard(a);
   if (a.dataset.cite === "commit") {
     const c = knownCommit(a.dataset.hash ?? "");
     if (!c) return [];
@@ -4824,14 +5034,25 @@ function render(): void {
     h("div", { class: "workspace" }, state.showInbox ? renderInbox() : "", h("div", { class: "workspace-main" }, body)),
     renderToasts(),
     renderCommitView(),
+    renderCodeView(),
     renderLightbox(),
   );
+  // A file opened at a line opens with that line in view, once.
+  if (state.codeView && !state.codeView.placed) {
+    const cited = document.querySelector<HTMLElement>(".code-modal .code-cited");
+    if (cited || (state.codeView.line === null && Array.isArray(state.fileText.get(contextKey(state.codeView.file))))) {
+      state.codeView.placed = true;
+      cited?.scrollIntoView({ block: "center" });
+      const pane = cited?.closest<HTMLElement>("[data-scroll]");
+      if (pane) scroll.record(pane);
+    }
+  }
   if (cardFor && !cardFor.isConnected) hideCard();
   scroll.restore(regions());
   drafts.restore(fields());
   // A full-size image takes the keyboard, so Tab doesn't wander behind it.
   if (state.lightbox && !document.activeElement?.closest(".lightbox")) document.querySelector<HTMLElement>(".lightbox-close")?.focus();
-  else if (state.commitView && !document.activeElement?.closest(".commit-modal")) document.querySelector<HTMLElement>(".commit-close")?.focus();
+  else if ((state.commitView || state.codeView) && !document.activeElement?.closest(".commit-modal")) document.querySelector<HTMLElement>(".commit-close")?.focus();
   spy();
   persistUi();
   scheduleUnseen();
@@ -5073,6 +5294,11 @@ function onLinkEvent(e: MouseEvent): void {
     void openCommit(a.dataset.hash ?? "", a);
     return;
   }
+  // A file or a definition: its line in the change, or the file to read.
+  if (a.dataset.cite === "file" || a.dataset.cite === "def") {
+    openCode(a.dataset.file ?? "", a.dataset.line ? Number(a.dataset.line) : null, a);
+    return;
+  }
   const act = linkAction(a.getAttribute("href"));
   if (act.kind !== "open" || !opened.allow(act.url, performance.now())) return;
   void openExternal(act.url).catch((err) => { state.error = String(err); render(); });
@@ -5088,10 +5314,11 @@ window.addEventListener("keydown", (e) => {
   }
   // The full-size view's keys are lightboxKeys, which runs first.
   if (state.lightbox) return;
-  if (state.commitView) {
+  if (state.commitView || state.codeView) {
     if (e.key === "Escape") {
       e.preventDefault();
-      closeCommit();
+      if (state.codeView) closeCode();
+      else closeCommit();
     } else if (e.key === "Tab") {
       const box = document.querySelector<HTMLElement>(".commit-modal");
       if (box) trapTab(e, box);

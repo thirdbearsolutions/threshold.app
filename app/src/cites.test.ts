@@ -62,3 +62,36 @@ test("dates read the same wherever the reviewer is", () => {
   assert.equal(citeDate("2024-03-01T23:30:00-08:00"), "1 Mar 2024");
   assert.equal(citeDate("not a date"), "not a date");
 });
+
+import { codeRef, excerptRange, findPaths } from "./cites.ts";
+
+const paths = (text: string) => findPaths(text).map((p) => `${p.path}${p.line ? `:${p.line}` : ""}`);
+
+test("the paths in an agent's reply are found, with their lines", () => {
+  const reply = "It inherits from DynamicFieldsModelSerializer (api/serializers/utils.py:172), and api/serializers/product_variant.py sets it; see views.py#L12 and app.ts:3-9.";
+  assert.deepEqual(paths(reply), ["api/serializers/utils.py:172", "api/serializers/product_variant.py", "views.py:12", "app.ts:3"]);
+  const r = findPaths("(utils.py:172)")[0];
+  assert.equal("(utils.py:172)".slice(r.start, r.end), "utils.py:172");
+});
+
+test("words, versions, URLs and domains-in-URLs are not paths", () => {
+  assert.deepEqual(paths("e.g. this, i.e. that, v1.2.3, 3.14 and https://example.com/a/b.py or ~/x/y.py"), []);
+});
+
+test("inline code is a path, one identifier, or only code", () => {
+  assert.deepEqual(codeRef("ProductVariantSerializer"), { kind: "name", name: "ProductVariantSerializer" });
+  assert.deepEqual(codeRef("api/serializers/utils.py:172"), { kind: "path", path: "api/serializers/utils.py", line: 172 });
+  assert.deepEqual(codeRef("./src/x.ts"), { kind: "path", path: "src/x.ts", line: null });
+  assert.equal(codeRef('exclude = ("shopify_variants",)'), null);
+  assert.equal(codeRef("only="), null);
+  assert.equal(codeRef("x"), null);
+  assert.equal(codeRef("Foo.bar()"), null);
+});
+
+test("a preview shows lines around the cited one, or the top of the file", () => {
+  assert.deepEqual(excerptRange(300, 172), [169, 176]);
+  assert.deepEqual(excerptRange(300, 2), [1, 8]);
+  assert.deepEqual(excerptRange(300, 172, true), [172, 179]);
+  assert.deepEqual(excerptRange(5, null), [1, 5]);
+  assert.deepEqual(excerptRange(10, 99), [7, 10]);
+});

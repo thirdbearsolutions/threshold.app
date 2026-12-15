@@ -2127,6 +2127,7 @@ pub fn run() {
             cite::commit_view,
             cite::github_remote,
             cite::github_issue,
+            cite::cite_code,
             branches::cut_preview,
             branches::cut_branches
         ])

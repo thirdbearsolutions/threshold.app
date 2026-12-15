@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { CommitCite, GithubRepo, IssueCite } from "./cites";
+import type { CodePlace, CommitCite, GithubRepo, IssueCite } from "./cites";
 
 export type LineKind = "context" | "added" | "removed";
 export type FileStatus = "added" | "deleted" | "modified" | "renamed";
@@ -396,3 +396,6 @@ export const commitView = (hash: string) => invoke<CommitView>("commit_view", { 
 export const githubRemote = () => invoke<GithubRepo | null>("github_remote");
 /** A pull request or issue's title, author and date, from GitHub. */
 export const githubIssue = (number: number) => invoke<IssueCite>("github_issue", { number });
+/** The file each path names, and where each name is defined, in the
+ *  open review's repos at the revision under review. */
+export const citeCode = (paths: string[], names: string[]) => invoke<{ paths: Record<string, string>; names: Record<string, CodePlace> }>("cite_code", { paths, names });

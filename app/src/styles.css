@@ -1169,3 +1169,16 @@ button.link:hover { text-decoration: underline; }
 .commit-note.error-text { color: var(--danger); }
 .commit-foot { padding: 8px 16px; border-top: 1px solid var(--line); font-size: var(--fs-xs); }
 .commit-modal .modal-where { font-family: var(--sans); font-size: var(--fs-title); font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+
+/* Files and definitions named in the conversation. */
+.prose a.cite-code { text-decoration-style: dotted; text-underline-offset: 2px; }
+.prose a.cite-code code { color: var(--accent); }
+.cite-card .code-title { font-family: var(--mono); font-size: var(--fs-sm); }
+.cite-excerpt { margin-top: 6px; border: 1px solid var(--line); border-radius: 4px; background: var(--code); font-family: var(--mono); font-size: var(--fs-2xs); line-height: 16px; overflow: hidden; }
+.cite-excerpt-line { display: flex; white-space: pre; }
+.cite-excerpt-line.cited { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.cite-excerpt-n { flex: 0 0 34px; text-align: right; padding-right: 8px; color: var(--gutter-fg); user-select: none; }
+.cite-card:has(.cite-excerpt) { max-width: 560px; }
+.code-modal .code-where { font-family: var(--mono); font-size: var(--fs-md); }
+.diff-line.code-cited { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.diff-line.code-cited .diff-gutter { color: var(--accent); }

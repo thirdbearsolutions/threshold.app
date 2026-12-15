@@ -280,6 +280,7 @@ export const citesParam = typeof location !== "undefined" ? new URLSearchParams(
 if (citesParam !== null) {
   const n = () => events.length + 1;
   events.push({ seq: n(), at_ms: at(), from: "agent", revision: rev, kind: "reply", in_reply_to: 9, text: "Only three commits in history touch the upload path: 0784f2b20 (2023-05-18, 'Business layer first pass', #294) added it, 504e57fc5 (#320) moved it behind `storage`, and 051dde87d (#508) is the one I can't find locally. Your own `aebfb4f74` removed the retry. Not a hash: 20230518, defaced, img/a1b2c3d4e5.png, #c0ffee." });
+  events.push({ seq: n(), at_ms: at(), from: "agent", revision: rev, kind: "reply", in_reply_to: 9, text: "The lookup goes through `cover_url` (stacks/covers.py:9), which calls `cover_key`. Whether a cover exists is asked of `Storage` in stacks/storage.py:11, which this change doesn't touch. `ModelSerializer` isn't defined here, and `exclude = (\"covers\",)` and `only=` are just code; e.g. nothing else." });
 }
 
 export const reviews = [

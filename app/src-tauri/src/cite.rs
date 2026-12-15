@@ -350,6 +350,185 @@ pub async fn github_issue(app: AppHandle, number: u64) -> Result<IssueCite, Stri
     Ok(issue)
 }
 
+// --- Files and definitions the conversation names ----------------------
+//
+// "`DynamicFieldsModelSerializer` (api/serializers/utils.py:172)" points
+// at code. A path that names exactly one file of the review's repo at the
+// commit under review, and a name with exactly one `class`/`def`-style
+// definition there, become links; anything else stays plain.
+
+/// Each repo of the open review, with its name in a review across repos
+/// and the commit its files are read at: the pinned head, else what the
+/// revision's right side names now.
+fn heads(app: &AppHandle) -> Vec<(Option<String>, String, String)> {
+    let Some(log) = session_path_for(app) else { return vec![] };
+    let revision = tauri::Manager::state::<crate::SessionState>(app).revision.lock().unwrap().clone();
+    heads_of(&log, revision.as_deref())
+}
+
+fn right_of(spec: &str) -> String {
+    match threshold_core::parse_range(spec) {
+        threshold_core::Range::MergeBase { right, .. } | threshold_core::Range::Endpoints { right, .. } => right,
+        threshold_core::Range::WorkingTree { .. } => "HEAD".to_string(),
+    }
+}
+
+fn heads_of(log: &Path, revision: Option<&str>) -> Vec<(Option<String>, String, String)> {
+    let resolve = |repo: &str, rev: String| crate::rev_parse_commit(repo, &rev).ok();
+    let parts = multi::parts_of(log);
+    if !parts.is_empty() {
+        let pins = multi::pins_of(log, &parts, revision);
+        return parts
+            .iter()
+            .filter_map(|p| {
+                let pinned = pins.as_ref().and_then(|ps| ps.iter().find(|x| x.name == p.name)).map(|x| x.pin().head);
+                let head = pinned.or_else(|| resolve(&p.repo, right_of(&p.revision)))?;
+                Some((Some(p.name.clone()), p.repo.clone(), head))
+            })
+            .collect();
+    }
+    let Some(repo) = repo_of(log) else { return vec![] };
+    let pinned = threshold_core::current_pin(log, revision).map(|(p, _)| p.head);
+    let spec = revision.map(str::trim).filter(|r| !r.is_empty()).map(right_of).unwrap_or_else(|| "HEAD".to_string());
+    pinned.or_else(|| resolve(&repo, spec)).map(|h| vec![(None, repo, h)]).unwrap_or_default()
+}
+
+/// Every file at `head` in `repo`, kept: a commit's tree never changes.
+fn tree(repo: &str, head: &str) -> std::sync::Arc<Vec<String>> {
+    static TREES: LazyLock<Mutex<HashMap<(String, String), std::sync::Arc<Vec<String>>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+    let key = (repo.to_string(), head.to_string());
+    if let Some(t) = TREES.lock().unwrap().get(&key) {
+        return t.clone();
+    }
+    let listed = git_quiet(repo, &["ls-tree", "-r", "-z", "--name-only", "--full-tree", head]).unwrap_or_default();
+    let files = std::sync::Arc::new(listed.split('\0').filter(|f| !f.is_empty()).map(str::to_string).collect::<Vec<_>>());
+    TREES.lock().unwrap().insert(key, files.clone());
+    files
+}
+
+/// The one file `path` names among `heads`: the path itself from a repo's
+/// root, or the only file whose path ends with it. As the review shows
+/// it: under its repo's name in a review across repos.
+fn resolve_path(heads: &[(Option<String>, String, String)], path: &str) -> Option<String> {
+    let path = path.trim().trim_start_matches("./").trim_start_matches('/');
+    if path.is_empty() || path.len() > 400 || path.contains('\0') || path.split('/').any(|c| c == ".." || c.is_empty()) {
+        return None;
+    }
+    // In a review across repos, a path may start with the repo's name.
+    let named: Vec<_> = heads.iter().filter_map(|(n, r, h)| {
+        let rest = path.strip_prefix(n.as_deref()?)?.strip_prefix('/')?;
+        Some((n.clone(), r.clone(), h.clone(), rest))
+    }).collect();
+    let tries: Vec<(Option<String>, String, String, &str)> =
+        if named.is_empty() { heads.iter().map(|(n, r, h)| (n.clone(), r.clone(), h.clone(), path)).collect() } else { named };
+    let mut found: Vec<String> = vec![];
+    for (name, repo, head, want) in tries {
+        let files = tree(&repo, &head);
+        let suffix = format!("/{want}");
+        let exact = files.iter().find(|f| f.as_str() == want);
+        let hits: Vec<&String> = match exact {
+            Some(f) => vec![f],
+            None => files.iter().filter(|f| f.ends_with(&suffix)).take(2).collect(),
+        };
+        for f in hits {
+            found.push(match &name { Some(n) => format!("{n}/{f}"), None => f.clone() });
+        }
+        if found.len() > 1 {
+            return None;
+        }
+    }
+    (found.len() == 1).then(|| found.remove(0))
+}
+
+/// Words that start a definition, in the languages people mostly review.
+const DEFINES: &[&str] = &["class", "def", "function", "fn", "struct", "enum", "trait", "interface", "type", "module", "object"];
+/// Words that may come before one: `export default async function`.
+const MODIFIERS: &str = "export|pub|pub\\([a-z]+\\)|default|async|abstract|public|private|protected|internal|static|final|data|sealed|open|unsafe|declare";
+
+/// Whether `name` could be a defined name: one identifier, not a keyword.
+pub fn is_identifier(name: &str) -> bool {
+    let mut cs = name.chars();
+    (2..=80).contains(&name.len())
+        && cs.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && cs.all(|c| c.is_ascii_alphanumeric() || c == '_')
+        && !DEFINES.contains(&name)
+}
+
+/// The name a definition line defines: the word after `class`, `def` …
+fn defined_on(line: &str) -> Option<&str> {
+    let mut words = line.split_whitespace();
+    while let Some(w) = words.next() {
+        if DEFINES.contains(&w) {
+            let next = words.next()?;
+            let end = next.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(next.len());
+            return Some(&next[..end]);
+        }
+    }
+    None
+}
+
+/// Where a name is defined.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct Place {
+    pub file: String,
+    pub line: u64,
+}
+
+/// For each of `names`, its definition, when the review's repos have
+/// exactly one: a line that reads `class Name`, `def Name`, `function
+/// Name` and so on, as a grep for them would find.
+fn resolve_names(heads: &[(Option<String>, String, String)], names: &[String]) -> HashMap<String, Place> {
+    let names: Vec<&String> = names.iter().filter(|n| is_identifier(n)).take(100).collect();
+    let mut seen: HashMap<String, Vec<Place>> = HashMap::new();
+    if names.is_empty() {
+        return HashMap::new();
+    }
+    let alternation = names.iter().map(|n| n.as_str()).collect::<Vec<_>>().join("|");
+    let pattern = format!(
+        "^[[:space:]]*(({MODIFIERS})[[:space:]]+)*({})[[:space:]]+({alternation})([^A-Za-z0-9_]|$)",
+        DEFINES.join("|")
+    );
+    for (name, repo, head) in heads {
+        // `-z`: the file name and line number end with NUL, whatever the
+        // path holds.
+        let Some(out) = git_quiet(repo, &["grep", "-z", "-n", "-I", "-E", "--no-color", "-e", &pattern, head, "--"]) else { continue };
+        for line in out.lines() {
+            let mut f = line.splitn(3, '\0');
+            let (Some(file), Some(n), Some(text)) = (f.next(), f.next(), f.next()) else { continue };
+            let file = file.strip_prefix(&format!("{head}:")).unwrap_or(file);
+            let (Ok(n), Some(def)) = (n.parse::<u64>(), defined_on(text)) else { continue };
+            if !names.iter().any(|x| x.as_str() == def) {
+                continue;
+            }
+            let shown = match name { Some(r) => format!("{r}/{file}"), None => file.to_string() };
+            seen.entry(def.to_string()).or_default().push(Place { file: shown, line: n });
+        }
+    }
+    seen.into_iter().filter_map(|(k, mut v)| (v.len() == 1).then(|| (k, v.remove(0)))).collect()
+}
+
+/// What the conversation's paths and names point at.
+#[derive(Serialize, Default)]
+pub struct CodeCites {
+    /// Each path that names one file, with that file as the review shows it.
+    pub paths: HashMap<String, String>,
+    /// Each name with one definition, and where it is.
+    pub names: HashMap<String, Place>,
+}
+
+/// Look up the paths and names a message cites in the open review's
+/// repos, at the commit under review.
+#[tauri::command]
+pub async fn cite_code(app: AppHandle, paths: Vec<String>, names: Vec<String>) -> CodeCites {
+    let heads = heads(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths.into_iter().take(200).filter_map(|p| resolve_path(&heads, &p).map(|f| (p, f))).collect();
+        CodeCites { paths, names: resolve_names(&heads, &names) }
+    })
+    .await
+    .unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -373,6 +552,82 @@ mod tests {
         std::fs::write(p.join("a.txt"), "one\ntwo\n").unwrap();
         run(p, &["commit", "-q", "-am", "Add two"]);
         dir
+    }
+
+    fn code_repo() -> tempfile::TempDir {
+        let dir = repo();
+        let p = dir.path();
+        std::fs::create_dir_all(p.join("api/serializers")).unwrap();
+        std::fs::create_dir_all(p.join("web/api/serializers")).unwrap();
+        std::fs::write(p.join("api/serializers/utils.py"), "import x\n\nclass DynamicFieldsModelSerializer(ModelSerializer):\n    pass\n").unwrap();
+        std::fs::write(p.join("api/serializers/product_variant.py"), "class ProductVariantSerializer(DynamicFieldsModelSerializer):\n    exclude = ('shopify_variants',)\n\ndef helper():\n    pass\n").unwrap();
+        std::fs::write(p.join("web/api/serializers/utils.py"), "def helper():\n    pass\n").unwrap();
+        std::fs::write(p.join("web/app.ts"), "export default async function render(x) {}\nexport class Shelf {}\n").unwrap();
+        run(p, &["add", "."]);
+        run(p, &["commit", "-q", "-m", "code"]);
+        dir
+    }
+
+    #[test]
+    fn a_path_names_a_file_by_its_whole_path_or_a_unique_ending() {
+        let dir = code_repo();
+        let p = dir.path().to_str().unwrap().to_string();
+        let head = run(dir.path(), &["rev-parse", "HEAD"]);
+        let heads = vec![(None, p, head)];
+        assert_eq!(resolve_path(&heads, "api/serializers/product_variant.py").as_deref(), Some("api/serializers/product_variant.py"));
+        assert_eq!(resolve_path(&heads, "serializers/product_variant.py").as_deref(), Some("api/serializers/product_variant.py"));
+        assert_eq!(resolve_path(&heads, "product_variant.py").as_deref(), Some("api/serializers/product_variant.py"));
+        // Two files end with it; the whole path wins over an ending.
+        assert_eq!(resolve_path(&heads, "serializers/utils.py"), None);
+        assert_eq!(resolve_path(&heads, "api/serializers/utils.py").as_deref(), Some("api/serializers/utils.py"));
+        assert_eq!(resolve_path(&heads, "nope.py"), None);
+        assert_eq!(resolve_path(&heads, "../etc/passwd"), None);
+        assert_eq!(resolve_path(&heads, "tils.py"), None);
+    }
+
+    #[test]
+    fn a_name_links_only_when_it_has_one_definition() {
+        let dir = code_repo();
+        let p = dir.path().to_str().unwrap().to_string();
+        let head = run(dir.path(), &["rev-parse", "HEAD"]);
+        let heads = vec![(None, p, head)];
+        let names: Vec<String> = ["DynamicFieldsModelSerializer", "ProductVariantSerializer", "ModelSerializer", "helper", "render", "Shelf", "class", "only="].iter().map(|s| s.to_string()).collect();
+        let found = resolve_names(&heads, &names);
+        assert_eq!(found.get("DynamicFieldsModelSerializer"), Some(&Place { file: "api/serializers/utils.py".into(), line: 3 }));
+        assert_eq!(found.get("ProductVariantSerializer"), Some(&Place { file: "api/serializers/product_variant.py".into(), line: 1 }));
+        assert_eq!(found.get("render"), Some(&Place { file: "web/app.ts".into(), line: 1 }));
+        assert_eq!(found.get("Shelf"), Some(&Place { file: "web/app.ts".into(), line: 2 }));
+        // Defined nowhere here, defined twice, or not a name at all.
+        for n in ["ModelSerializer", "helper", "class", "only="] {
+            assert!(!found.contains_key(n), "{n}");
+        }
+    }
+
+    #[test]
+    fn in_a_review_across_repos_a_path_can_start_with_the_repos_name() {
+        let a = code_repo();
+        let b = repo();
+        let heads = vec![
+            (Some("server".to_string()), a.path().to_str().unwrap().to_string(), run(a.path(), &["rev-parse", "HEAD"])),
+            (Some("web".to_string()), b.path().to_str().unwrap().to_string(), run(b.path(), &["rev-parse", "HEAD"])),
+        ];
+        assert_eq!(resolve_path(&heads, "server/web/app.ts").as_deref(), Some("server/web/app.ts"));
+        assert_eq!(resolve_path(&heads, "web/a.txt").as_deref(), Some("web/a.txt"));
+        assert_eq!(resolve_path(&heads, "app.ts").as_deref(), Some("server/web/app.ts"));
+        assert_eq!(resolve_path(&heads, "a.txt"), None);
+        let found = resolve_names(&heads, &["Shelf".to_string()]);
+        assert_eq!(found.get("Shelf").map(|p| p.file.as_str()), Some("server/web/app.ts"));
+    }
+
+    #[test]
+    fn a_pinned_review_reads_its_files_at_the_pinned_head() {
+        let dir = code_repo();
+        let p = dir.path().to_str().unwrap().to_string();
+        let log = dir.path().join("review.jsonl");
+        let head = run(dir.path(), &["rev-parse", "HEAD"]);
+        std::fs::write(&log, format!("{{\"seq\":1,\"at_ms\":1,\"from\":\"agent\",\"revision\":\"HEAD~1...HEAD\",\"kind\":\"brief\",\"repo\":{p:?},\"title\":\"t\",\"summary\":\"s\",\"implications\":[]}}\n")).unwrap();
+        let heads = heads_of(&log, Some("HEAD~1...HEAD"));
+        assert_eq!(heads, vec![(None, p, head)]);
     }
 
     #[test]

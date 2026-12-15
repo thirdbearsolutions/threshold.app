@@ -129,6 +129,16 @@ diff:
   command-line tool signed in; Threshold uses its token only to ask
   api.github.com. A hash git doesn't know, or one that is ambiguous,
   stays plain text, and so does `#294` in a repo that isn't on GitHub.
+- **Files and definitions in the conversation.** A file path the agent
+  writes, with or without a line (`api/serializers/utils.py:172`, or
+  just `utils.py` when only one file ends that way), links to that file
+  at the revision under review. So does a name in backticks with exactly
+  one definition there (`class`, `def`, `function`, `fn`, `struct` and
+  the like, found with `git grep`). Hovering shows a few lines around
+  the line, or the definition's first lines. A click goes to the line in
+  the diff when the diff shows it, and otherwise opens the file,
+  read-only, at that line. A name defined nowhere or more than once, and
+  a fragment like `only=`, stays plain inline code.
 - **Images in the conversation.** Drop or paste a screenshot (PNG,
   JPEG, GIF or WebP) into any comment box and it goes with the message:
   saved beside the review's log in `<log>.assets/`, named by its hash,
