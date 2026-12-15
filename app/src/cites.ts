@@ -22,6 +22,8 @@ export interface CommitCite {
   author: string;
   date: string;
   repo: string | null;
+  /** 2 or more for a merge, which is shown against its first parent. */
+  parents: number;
 }
 
 /** A pull request or issue on GitHub. */
@@ -42,16 +44,17 @@ export interface GithubRepo {
 
 // 7 to 40 hex digits standing alone: not inside a longer word, a path or
 // a URL, so `a1b2c3d4e5.png`, `v1.2.3` and `/blob/0784f2b/` are left be.
-const HASH = /(?<![\w./:#@-])[0-9a-fA-F]{7,40}(?![\w/@-]|\.\w)/g;
-// `#294` standing alone. Not `&#294;`, not a URL's `#fragment`, not
-// `PR#294`'s cousin `abc#294`, and not a colour like `#c0ffee`.
-const ISSUE = /(?<![\w&/#])#(\d{1,7})(?![\w-])/g;
+// Both ends of a range (`25c28d1..fa2fcc9`) count.
+const HASH = /(?<![\w/:#@-]|(?<!\.)\.)[0-9a-fA-F]{7,40}(?![\w/@-]|\.\w)/g;
+// `#294` standing alone, or as `PR#294`. Not `&#294;`, not a URL's
+// `#fragment`, not `abc#294`, not a colour like `#c0ffee`, and not `#0`.
+const ISSUE = /(?:(?<![\w&/#])|(?<=(?<!\w)PR))#([1-9]\d{0,6})(?![\w-])/g;
 
-/** Whether `s` is only hex digits that could be a commit id. A run of
- *  digits alone is a number, not a hash (`2023051`), and a word of hex
- *  letters alone is a word (`defaced`, `acceded`). */
+/** Whether `s` is only hex digits that could be a commit id. A word
+ *  of hex letters alone is a word (`defaced`, `acceded`), not a hash. A
+ *  run of digits can be either, so git decides. */
 export function hashLike(s: string): boolean {
-  return /^[0-9a-f]{7,40}$/i.test(s) && /[a-f]/i.test(s) && /\d/.test(s);
+  return /^[0-9a-f]{7,40}$/i.test(s) && /\d/.test(s);
 }
 
 /** The candidate citations in `text`, in order. */
@@ -72,7 +75,7 @@ export function findCites(text: string): Cite[] {
 export function wholeCite(text: string): Cite | null {
   const t = text.trim();
   if (hashLike(t)) return { kind: "commit", start: 0, end: text.length, value: t.toLowerCase() };
-  const m = /^#(\d{1,7})$/.exec(t);
+  const m = /^(?:PR)?#([1-9]\d{0,6})$/.exec(t);
   return m ? { kind: "issue", start: 0, end: text.length, value: m[1] } : null;
 }
 
@@ -82,9 +85,12 @@ export function issueUrl(repo: GithubRepo, number: string | number): string {
   return `https://github.com/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/issues/${number}`;
 }
 
-/** A date from git or GitHub as the card shows it: `18 May 2023`. */
+/** A date from git or GitHub as the card shows it: `18 May 2023`. The
+ *  day is the one written in the date itself, as `git log` shows it,
+ *  not the day it was in another time zone. */
 export function citeDate(iso: string): string {
-  const d = new Date(iso);
+  const day = /^(\d{4}-\d{2}-\d{2})/.exec(iso);
+  const d = new Date(day ? `${day[1]}T12:00:00Z` : iso);
   if (Number.isNaN(d.getTime())) return iso;
   return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 }

@@ -29,6 +29,9 @@ pub struct CommitCite {
     pub date: String,
     /// In a review across repos, the name of the repo it was found in.
     pub repo: Option<String>,
+    /// How many parents it has: 2 or more is a merge, shown against its
+    /// first parent.
+    pub parents: usize,
 }
 
 /// A commit opened from the conversation: its message and its diff.
@@ -104,13 +107,14 @@ fn commit_in(repo: &str, hash: &str) -> Option<(CommitCite, String)> {
     if !threshold_core::is_object_id(oid) {
         return None;
     }
-    let shown = git_quiet(repo, &["show", "-s", "--no-color", "--format=%s%x1f%an%x1f%aI%x1f%b", oid, "--"])?;
-    let mut parts = shown.splitn(4, '\u{1f}');
+    let shown = git_quiet(repo, &["show", "-s", "--no-color", "--format=%s%x1f%an%x1f%aI%x1f%P%x1f%b", oid, "--"])?;
+    let mut parts = shown.splitn(5, '\u{1f}');
     let title = parts.next()?.trim().to_string();
     let author = parts.next()?.trim().to_string();
     let date = parts.next()?.trim().to_string();
+    let parents = parts.next()?.split_whitespace().count();
     let body = parts.next().unwrap_or("").trim().to_string();
-    Some((CommitCite { oid: oid.to_string(), title, author, date, repo: None }, body))
+    Some((CommitCite { oid: oid.to_string(), title, author, date, repo: None, parents }, body))
 }
 
 /// The first repo of `repos` in which `hash` names a commit.
@@ -123,9 +127,9 @@ fn find_commit(repos: &[(Option<String>, String)], hash: &str) -> Option<(Commit
     })
 }
 
-/// Looked-up hashes by `(repo path, hash)`. A commit never changes, and a
-/// hash that names nothing is asked again only after a restart.
-static COMMITS: LazyLock<Mutex<HashMap<(String, String), Option<CommitCite>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+/// Commits found, by `(repo paths, hash)`. A commit never changes. A hash
+/// that names nothing isn't kept: a fetch can bring it in.
+static COMMITS: LazyLock<Mutex<HashMap<(String, String), CommitCite>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// Each of `hashes` that names a commit in the open review's repos. A
 /// hash left out names nothing there, or more than one thing.
@@ -138,14 +142,11 @@ pub fn cite_commits(app: AppHandle, hashes: Vec<String>) -> HashMap<String, Comm
         let hash = hash.to_ascii_lowercase();
         let cache_key = (key.clone(), hash.clone());
         let cached = COMMITS.lock().unwrap().get(&cache_key).cloned();
-        let found = match cached {
-            Some(c) => c,
-            None => {
-                let c = find_commit(&repos, &hash).map(|(c, _, _)| c);
-                COMMITS.lock().unwrap().insert(cache_key, c.clone());
-                c
-            }
-        };
+        let found = cached.or_else(|| {
+            let c = find_commit(&repos, &hash).map(|(c, _, _)| c)?;
+            COMMITS.lock().unwrap().insert(cache_key, c.clone());
+            Some(c)
+        });
         if let Some(c) = found {
             out.insert(hash, c);
         }
@@ -174,18 +175,25 @@ fn commit_view_in(repos: &[(Option<String>, String)], hash: &str) -> Result<Comm
 }
 
 /// The GitHub repo a remote URL points at, for the shapes git accepts:
-/// `git@github.com:owner/name.git`, `https://github.com/owner/name`,
-/// `ssh://git@github.com/owner/name.git`.
+/// `git@github.com:owner/name.git` (any user before the `@`),
+/// `https://github.com/owner/name`, `ssh://git@github.com/owner/name.git`
+/// and GitHub's SSH-over-443 host, `ssh.github.com`. A host alias from
+/// an SSH config isn't something git can tell apart from another host.
 pub fn github_of(url: &str) -> Option<GithubRepo> {
     let url = url.trim();
-    let rest = if let Some(r) = url.strip_prefix("git@github.com:") {
-        r
+    let scp = (!url.contains("://")).then(|| url.split_once(':')).flatten().filter(|(host, _)| !host.contains('/'));
+    let rest = if let Some((host, path)) = scp {
+        let host = host.rsplit_once('@').map(|(_, h)| h).unwrap_or(host);
+        if !is_github_host(host) {
+            return None;
+        }
+        path
     } else {
         let after_scheme = url.split_once("://").map(|(_, r)| r)?;
         let host_and_path = after_scheme.rsplit_once('@').map(|(_, r)| r).unwrap_or(after_scheme);
         let (host, path) = host_and_path.split_once('/')?;
         let host = host.split(':').next()?;
-        if !host.eq_ignore_ascii_case("github.com") && !host.eq_ignore_ascii_case("www.github.com") {
+        if !is_github_host(host) {
             return None;
         }
         path
@@ -197,6 +205,10 @@ pub fn github_of(url: &str) -> Option<GithubRepo> {
     let name = it.next()?;
     let ok = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)) && s != "." && s != "..";
     (it.next().is_none() && ok(owner) && ok(name)).then(|| GithubRepo { owner: owner.to_string(), name: name.to_string() })
+}
+
+fn is_github_host(host: &str) -> bool {
+    ["github.com", "www.github.com", "ssh.github.com"].iter().any(|h| host.eq_ignore_ascii_case(h))
 }
 
 /// The GitHub repo `repo` is a clone of: its `origin` if that is on
@@ -378,10 +390,12 @@ mod tests {
         assert_eq!(v.diff.files.len(), 1);
         assert_eq!(v.diff.summary.lines_added, 1);
         assert_eq!(v.diff.summary.lines_removed, 0);
+        assert_eq!(v.cite.parents, 1);
         // The first commit has no parent, and shows as everything added.
         let root = run(dir.path(), &["rev-parse", "HEAD~1"]);
         let v = commit_view_in(&repos, &root).unwrap();
         assert_eq!(v.cite.title, "First pass");
+        assert_eq!(v.cite.parents, 0);
         assert_eq!(v.body, "Why it exists.");
         assert_eq!(v.diff.summary.lines_added, 1);
         assert!(commit_view_in(&repos, "deadbeef00").is_err());
@@ -415,10 +429,12 @@ mod tests {
             "https://token@github.com/acme/shop.git",
             "ssh://git@github.com/acme/shop.git",
             "ssh://git@github.com:22/acme/shop.git",
+            "ssh://git@ssh.github.com:443/acme/shop.git",
+            "org-123@github.com:acme/shop.git",
         ] {
             assert_eq!(github_of(url), want, "{url}");
         }
-        for url in ["https://gitlab.com/acme/shop", "/srv/git/shop.git", "https://github.com/acme", "https://github.com/acme/shop/tree/main", "git@github.com:../x"] {
+        for url in ["https://gitlab.com/acme/shop", "/srv/git/shop.git", "https://github.com/acme", "https://github.com/acme/shop/tree/main", "git@github.com:../x", "git@gitlab.com:acme/shop.git", "C:/repos/shop"] {
             assert_eq!(github_of(url), None, "{url}");
         }
     }

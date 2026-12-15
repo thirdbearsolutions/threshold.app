@@ -139,7 +139,7 @@ const state = {
   lightbox: null as { items: Attachment[]; index: number; opener?: string } | null,
   /** A commit cited in the conversation, opened to read: its hash as
    *  written, and once loaded, its message and diff. */
-  commitView: null as { hash: string; view?: CommitView; error?: string } | null,
+  commitView: null as { hash: string; view?: CommitView; error?: string; opener?: HTMLElement } | null,
   // The thread open in the chat pane, or null for the channel. Belongs to
   // the chat pane, and nothing the review pane does moves it.
   chatThread: null as number | null,
@@ -979,6 +979,8 @@ async function selectReview(r: ReviewSummary): Promise<void> {
   state.wholeStack = null;
   state.activeReview = r.path;
   state.commitView = null;
+  // A hash that named nothing may since have been fetched.
+  for (const [k, v] of commitCites) if (v === null) commitCites.delete(k);
   scroll.load(`${r.path}|`, state.place.scroll[r.path]);
   // Both panes' positions belong to the review they were in.
   state.chatThread = null;
@@ -1622,9 +1624,9 @@ document.addEventListener("mouseover", citeHover);
 document.addEventListener("focusin", citeHover);
 document.addEventListener("scroll", hideCard, true);
 
-async function openCommit(hash: string): Promise<void> {
+async function openCommit(hash: string, opener?: HTMLElement): Promise<void> {
   hideCard();
-  state.commitView = { hash };
+  state.commitView = { hash, opener };
   render();
   try {
     const view = await commitView(hash);
@@ -1636,8 +1638,13 @@ async function openCommit(hash: string): Promise<void> {
 }
 
 function closeCommit(): void {
+  const opener = state.commitView?.opener;
   state.commitView = null;
   render();
+  // Back to the link that opened it, or the one drawn in its place.
+  const hash = opener?.dataset.hash;
+  const back = opener?.isConnected ? opener : hash ? document.querySelector<HTMLElement>(`a[data-cite="commit"][data-hash="${CSS.escape(hash)}"]`) : null;
+  back?.focus();
 }
 
 /** How many lines of a commit are drawn before the rest is left to git. */
@@ -1706,12 +1713,14 @@ function renderCommitView(): HTMLElement | "" {
           { class: "modal-anchor" },
           h("div", { class: "modal-where", text: v ? v.title || "(no message)" : `Commit ${cv.hash}` }),
           v ? h("div", { class: "commit-meta" }, h("code", { text: v.oid.slice(0, 10) }), ` · ${v.author} · ${citeDate(v.date)}${v.repo ? ` · in ${v.repo}` : ""} · ${facts}`) : "",
+          v && v.parents > 1 ? h("div", { class: "commit-meta", text: "A merge: shown against its first parent, so this is what it brought in." }) : "",
         ),
         h("button", { class: "btn ghost small commit-close", text: "Close", onClick: closeCommit }),
       ),
       h(
         "div",
-        { class: "commit-body", "data-scroll": `commit:${cv.hash}` },
+        // Focusable, so the arrows and Page Down read it from the keyboard.
+        { class: "commit-body", "data-scroll": `commit:${cv.hash}`, tabindex: "0", "aria-label": "The commit's message and diff" },
         v?.body ? prose(v.body, "commit-message") : "",
         cv.error
           ? h("div", { class: "commit-note error-text", text: cv.error })
@@ -5049,7 +5058,7 @@ function onLinkEvent(e: MouseEvent): void {
   if (!activates(e)) return;
   // A cited commit opens here, over the review.
   if (a.dataset.cite === "commit") {
-    void openCommit(a.dataset.hash ?? "");
+    void openCommit(a.dataset.hash ?? "", a);
     return;
   }
   const act = linkAction(a.getAttribute("href"));

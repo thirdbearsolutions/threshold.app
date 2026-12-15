@@ -101,7 +101,10 @@ wrap lines or draw lists by hand.
   backticks. Threshold links a hash git finds in the review's repo to
   that commit's diff, and `#294` to the repo's GitHub page, each with a
   preview on hover, so the reviewer can check your evidence in place.
-  A hash inside a path or a URL is left as it is.
+  Write 9 or more characters of a hash: a prefix git finds ambiguous,
+  one git doesn't have locally, a hash inside a path or a URL, and a
+  hash of letters only stay plain text. Write `#294` or `PR#294`, not
+  `acme/shop#294`.
 - Each of the `implications` is one line: emphasis, code and links
   render in it, a list or a code block does not.
 - Raw HTML is shown as text, and a task list (`- [ ]`) as plain

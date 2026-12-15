@@ -120,7 +120,8 @@ diff:
   backs a claim with a commit hash or a `#294`, it becomes a link. A
   hash git finds in the review's repo (any of them, across repos) shows
   the commit's title, author and date on hover, and opens its diff,
-  read-only, over the review on a click. `#294` opens that pull request
+  read-only, over the review on a click (a merge, against its first
+  parent). `#294` or `PR#294` opens that pull request
   or issue on GitHub, in the repo the review's repo is a clone of
   (`origin`, or its only GitHub remote), and on hover shows its title,
   author, date and state. A private repo's preview needs the `gh`

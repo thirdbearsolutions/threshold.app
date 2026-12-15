@@ -185,9 +185,9 @@ const handlers: Record<string, (a: any) => unknown> = {
   // ?cites: the commits and pull requests Claude cites.
   cite_commits: (a) => {
     const known: Record<string, any> = {
-      "0784f2b20": { oid: "0784f2b20e1d4c6a9b8f7e6d5c4b3a2918273645", title: "Business layer first pass", author: "Ada Lovelace", date: "2023-05-18T14:02:00+01:00", repo: null },
-      "504e57fc5": { oid: "504e57fc5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d", title: "Move cover reads behind storage", author: "Grace Hopper", date: "2024-02-03T09:30:00Z", repo: null },
-      "aebfb4f74": { oid: "aebfb4f74c3d2e1f0a9b8c7d6e5f4a3b2c1d0e9f", title: "Drop the upload retry; storage retries itself", author: "You", date: "2025-11-20T16:45:00Z", repo: null },
+      "0784f2b20": { oid: "0784f2b20e1d4c6a9b8f7e6d5c4b3a2918273645", title: "Business layer first pass", author: "Ada Lovelace", date: "2023-05-18T14:02:00+01:00", repo: null, parents: 1 },
+      "504e57fc5": { oid: "504e57fc5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d", title: "Move cover reads behind storage", author: "Grace Hopper", date: "2024-02-03T09:30:00Z", repo: null, parents: 2 },
+      "aebfb4f74": { oid: "aebfb4f74c3d2e1f0a9b8c7d6e5f4a3b2c1d0e9f", title: "Drop the upload retry; storage retries itself", author: "You", date: "2025-11-20T16:45:00Z", repo: null, parents: 1 },
     };
     const out: Record<string, any> = {};
     for (const h of a.hashes ?? []) if (known[h]) out[h] = known[h];
