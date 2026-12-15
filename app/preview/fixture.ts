@@ -272,6 +272,16 @@ if (typeof location !== "undefined" && new URLSearchParams(location.search).has(
   ] });
 }
 
+// ?cites: Claude backs a claim with commits and pull requests. Two of
+// the hashes are in the repo, one isn't; #294 is a merged pull request,
+// #320 an open issue, and #508 has no preview. ?cites=nogithub: the repo
+// isn't on GitHub, so no number links.
+export const citesParam = typeof location !== "undefined" ? new URLSearchParams(location.search).get("cites") : null;
+if (citesParam !== null) {
+  const n = () => events.length + 1;
+  events.push({ seq: n(), at_ms: at(), from: "agent", revision: rev, kind: "reply", in_reply_to: 9, text: "Only three commits in history touch the upload path: 0784f2b20 (2023-05-18, 'Business layer first pass', #294) added it, 504e57fc5 (#320) moved it behind `storage`, and 051dde87d (#508) is the one I can't find locally. Your own `aebfb4f74` removed the retry. Not a hash: 20230518, defaced, img/a1b2c3d4e5.png, #c0ffee." });
+}
+
 export const reviews = [
   { path: REVIEW, title: "Move book covers into storage", repo: REPO, revision: rev, decided: false, last_at_ms: t, events: 9, spoken: 8, archived: false },
   { path: "2026-10-28-091200-stacks.jsonl", title: "Rename Member.email_address to email", repo: REPO, revision: rev, decided: false, last_at_ms: t - 3_600_000, events: 4, spoken: 3, archived: false },

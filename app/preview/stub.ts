@@ -2,7 +2,7 @@
 // browser (npm run dev:preview), against preview/fixture.ts. For design work:
 // nothing is written anywhere, and every command answers from the fixture.
 
-import { chapters, DOC, DOC_PATH, events, files, PREVIEW_IMAGES, REPO, REPOS, REVIEW, reviews, reposParam, splitParam } from "./fixture";
+import { chapters, citesParam, DOC, DOC_PATH, events, files, PREVIEW_IMAGES, REPO, REPOS, REVIEW, reviews, reposParam, splitParam } from "./fixture";
 import { restartedAt, splitAtRestart } from "../src/threads";
 
 const path = (f: { new_path: string | null; old_path: string | null }) => f.new_path ?? f.old_path ?? "";
@@ -181,6 +181,31 @@ const handlers: Record<string, (a: any) => unknown> = {
     ((window as any).__toLayer ??= []).push({ to: a.to, text: a.text, about: a.about });
     to.spoken++;
     return reviews;
+  },
+  // ?cites: the commits and pull requests Claude cites.
+  cite_commits: (a) => {
+    const known: Record<string, any> = {
+      "0784f2b20": { oid: "0784f2b20e1d4c6a9b8f7e6d5c4b3a2918273645", title: "Business layer first pass", author: "Ada Lovelace", date: "2023-05-18T14:02:00+01:00", repo: null, parents: 1 },
+      "504e57fc5": { oid: "504e57fc5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d", title: "Move cover reads behind storage", author: "Grace Hopper", date: "2024-02-03T09:30:00Z", repo: null, parents: 2 },
+      "aebfb4f74": { oid: "aebfb4f74c3d2e1f0a9b8c7d6e5f4a3b2c1d0e9f", title: "Drop the upload retry; storage retries itself", author: "You", date: "2025-11-20T16:45:00Z", repo: null, parents: 1 },
+    };
+    const out: Record<string, any> = {};
+    for (const h of a.hashes ?? []) if (known[h]) out[h] = known[h];
+    return out;
+  },
+  commit_view: async (a) => {
+    await new Promise((r) => setTimeout(r, 200));
+    const c = (handlers.cite_commits({ hashes: [a.hash] }) as Record<string, any>)[a.hash];
+    if (!c) throw `${a.hash} isn't a commit in this review's repository.`;
+    const f = files.slice(0, 2);
+    return { ...c, body: "Covers were read straight from disk in three places. This puts them behind one function, so the storage move is one change later.\n\nSee #294 for the discussion.", diff: { files: f, summary: { ...summary, files_changed: f.length, lines_added: f.reduce((n, x) => n + x.additions, 0), lines_removed: f.reduce((n, x) => n + x.deletions, 0) }, source: null, pin: null, digest: "c0", repos: [] } };
+  },
+  github_remote: () => (citesParam === "nogithub" ? null : { owner: "acme", name: "stacks" }),
+  github_issue: async (a) => {
+    await new Promise((r) => setTimeout(r, 300));
+    if (a.number === 294) return { number: 294, title: "Business layer first pass", author: "ada", date: "2023-05-18T10:00:00Z", kind: "pull", state: "merged", url: "https://github.com/acme/stacks/pull/294" };
+    if (a.number === 320) return { number: 320, title: "Covers load slowly on the shelf page", author: "grace", date: "2024-01-29T08:00:00Z", kind: "issue", state: "open", url: "https://github.com/acme/stacks/issues/320" };
+    throw "GitHub didn't find it. If the repository is private, sign in with the gh command-line tool for a preview.";
   },
   delete_review: (a) => {
     const i = reviews.findIndex((x) => x.path === a.path);

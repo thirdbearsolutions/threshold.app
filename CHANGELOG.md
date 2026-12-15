@@ -2,6 +2,12 @@
 
 What changed in Threshold, newest first, for anyone deciding whether to update.
 
+## 2026-12-15
+
+### Added
+
+- When your agent cites a commit or a pull request in the conversation, like "0784f2b20 (#294) added that call", you can now check it in place. Hover over the hash for its title, author and date; click it to read that commit's diff. `#294` opens on GitHub, with its title and state on hover.
+
 ## 2026-12-13
 
 ### Changed
