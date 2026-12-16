@@ -63,7 +63,7 @@ test("dates read the same wherever the reviewer is", () => {
   assert.equal(citeDate("not a date"), "not a date");
 });
 
-import { codeRef, excerptRange, findPaths } from "./cites.ts";
+import { codeRef, codeRefs, excerptRange, findPaths } from "./cites.ts";
 
 const paths = (text: string) => findPaths(text).map((p) => `${p.path}${p.line ? `:${p.line}` : ""}`);
 
@@ -96,9 +96,29 @@ test("inline code is a path, one identifier, or only code", () => {
   assert.equal(codeRef('exclude = ("shopify_variants",)'), null);
   assert.equal(codeRef("only="), null);
   assert.equal(codeRef("x"), null);
-  assert.equal(codeRef("Foo.bar()"), null);
+  assert.deepEqual(codeRef("Foo.bar()"), { kind: "name", name: "Foo.bar" });
   assert.deepEqual(codeRef("render()"), { kind: "name", name: "render" });
   assert.deepEqual(codeRef("docs/résumé.py:3"), { kind: "path", path: "docs/résumé.py", line: 3 });
+});
+
+test("qualified names, calls with arguments, and what could be a file or a name", () => {
+  assert.deepEqual(codeRefs("app.services.handle_changes"), [{ kind: "name", name: "app.services.handle_changes" }]);
+  assert.deepEqual(codeRefs("Store::save"), [{ kind: "name", name: "Store::save" }]);
+  assert.deepEqual(codeRefs("_gate_expect(project, project_in)"), [{ kind: "name", name: "_gate_expect" }]);
+  assert.deepEqual(codeRefs("ProjectService.update(id)"), [{ kind: "name", name: "ProjectService.update" }]);
+  // A dotted word may be a file: the path is tried first.
+  assert.deepEqual(codeRefs("ProjectService.update"), [
+    { kind: "path", path: "ProjectService.update", line: null },
+    { kind: "name", name: "ProjectService.update" },
+  ]);
+  assert.deepEqual(codeRefs("utils.py:3")[0], { kind: "path", path: "utils.py", line: 3 });
+  assert.deepEqual(codeRefs("export.csv"), [{ kind: "path", path: "export.csv", line: null }]);
+  for (const t of ["Response.json", "logger.log", "mutex.lock"]) assert.equal(codeRefs(t).at(-1)?.kind, "name", t);
+  assert.deepEqual(codeRefs("getProject"), [{ kind: "name", name: "getProject" }]);
+  // Code, not a reference.
+  for (const t of ['print("hi")', "f(g(x))", "a.b = c", "foo(x) + bar(y)", "only=", "frontend/src"]) {
+    assert.deepEqual(codeRefs(t), [], t);
+  }
 });
 
 test("a preview shows lines around the cited one, or the top of the file", () => {

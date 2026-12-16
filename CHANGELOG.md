@@ -2,6 +2,16 @@
 
 What changed in Threshold, newest first, for anyone deciding whether to update.
 
+## 2026-12-16
+
+### Added
+
+- More names your agent writes in backticks now link to where they are defined in the code under review: methods, top-level constants, and calls like `render(x)`. When two classes both have an `update`, a bare `update` stays plain, and `ProjectService.update` links to that class's. Hover for the code; click to open it.
+
+### Fixed
+
+- Hovering a pull request number whose preview can't load no longer blames single sign-on when your network, such as a company proxy, blocked the request. The card now says the network answered instead of GitHub, and mentions single sign-on only when GitHub says it's required.
+
 ## 2026-12-15
 
 ### Added

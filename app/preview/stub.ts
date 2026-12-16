@@ -208,7 +208,7 @@ const handlers: Record<string, (a: any) => unknown> = {
   },
   cite_code: (a) => {
     const files: Record<string, string> = { "stacks/covers.py": "stacks/covers.py", "covers.py": "stacks/covers.py", "stacks/storage.py": "stacks/storage.py", "storage.py": "stacks/storage.py" };
-    const defs: Record<string, any> = { cover_url: { file: "stacks/covers.py", line: 8 }, cover_key: { file: "stacks/covers.py", line: 4 }, Storage: { file: "stacks/storage.py", line: 4 } };
+    const defs: Record<string, any> = { cover_url: { file: "stacks/covers.py", line: 8 }, cover_key: { file: "stacks/covers.py", line: 4 }, Storage: { file: "stacks/storage.py", line: 4 }, "Storage.exists": { file: "stacks/storage.py", line: 11 }, "storage.Storage.url": { file: "stacks/storage.py", line: 8 }, "covers.cover_key": { file: "stacks/covers.py", line: 4 } };
     const paths: Record<string, string> = {};
     const names: Record<string, any> = {};
     for (const p of a.paths ?? []) if (files[p]) paths[p] = files[p];
@@ -220,7 +220,7 @@ const handlers: Record<string, (a: any) => unknown> = {
     await new Promise((r) => setTimeout(r, 300));
     if (a.number === 294) return { number: 294, title: "Business layer first pass", author: "ada", date: "2023-05-18T10:00:00Z", kind: "pull", state: "merged", url: "https://github.com/acme/stacks/pull/294" };
     if (a.number === 320) return { number: 320, title: "Covers load slowly on the shelf page", author: "grace", date: "2024-01-29T08:00:00Z", kind: "issue", state: "open", url: "https://github.com/acme/stacks/issues/320" };
-    throw "GitHub didn't find it. If the repository is private, sign in with the gh command-line tool for a preview.";
+    throw "The network answered 403 before GitHub did, perhaps a proxy or firewall.";
   },
   delete_review: (a) => {
     const i = reviews.findIndex((x) => x.path === a.path);

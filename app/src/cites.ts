@@ -128,16 +128,42 @@ export function findPaths(text: string): PathRef[] {
   return out;
 }
 
-/** What inline code that is nothing else points at: a path (with its
- *  line), or one identifier that may have a definition. A fragment of
- *  code, `exclude = ("x",)` or `only=`, is neither. */
-export function codeRef(text: string): { kind: "path"; path: string; line: number | null } | { kind: "name"; name: string } | null {
+export type CodeRef = { kind: "path"; path: string; line: number | null } | { kind: "name"; name: string };
+
+// A name, perhaps qualified by a module or a type: `handle_changes`,
+// `app.services.handle_changes`, `ProjectService.update`, `Store::save`.
+// Then perhaps a call: `render()`, `_gate_expect(project, project_in)`,
+// with nothing nested or quoted in it.
+const NAME = /^((?:[A-Za-z_][A-Za-z0-9_]{0,79}(?:\.|::)){0,5}[A-Za-z_][A-Za-z0-9_]{1,79})(?:\([^()"'`]*\))?$/;
+const CODE_PATH = /^(?:\.\/)?((?:\.?[\p{L}\p{N}_-][\p{L}\p{N}_.-]*\/)*\.?[\p{L}\p{N}_-][\p{L}\p{N}_.-]*\.[A-Za-z]\w{0,9})(?:(?::|#L)(\d{1,7})(?:[-–]L?\d{1,7}|:\d{1,4})?)?$/u;
+
+// Extensions that end a file's name and almost never a method's: not
+// `json`, `log`, `lock` or `js`.
+const FILE_EXTENSIONS = new Set("py mjs cjs ts tsx jsx rs go java kt rb php cpp hpp swift md yaml yml toml csv tsv txt html scss sql xml png jpg jpeg gif svg webp ini cfg pdf vue lua dart exs tf proto gz".split(" "));
+
+/** Everything inline code that is nothing else may point at, most
+ *  likely first: a path (with its line), or a name that may have a
+ *  definition. `utils.py` could be either, so both are tried; a path
+ *  wins. A fragment of code, `exclude = ("x",)` or `only=`, is neither. */
+export function codeRefs(text: string): CodeRef[] {
   const t = text.trim();
-  // A call, `render()`, names the same function as `render`.
-  const name = /^([A-Za-z_][A-Za-z0-9_]{1,79})(?:\(\))?$/.exec(t);
-  if (name) return { kind: "name", name: name[1] };
-  const m = /^(?:\.\/)?((?:\.?[\p{L}\p{N}_-][\p{L}\p{N}_.-]*\/)*\.?[\p{L}\p{N}_-][\p{L}\p{N}_.-]*\.[A-Za-z]\w{0,9})(?:(?::|#L)(\d{1,7})(?:[-–]L?\d{1,7}|:\d{1,4})?)?$/u.exec(t);
-  return m ? { kind: "path", path: m[1], line: m[2] ? Number(m[2]) : null } : null;
+  const out: CodeRef[] = [];
+  const m = CODE_PATH.exec(t);
+  const name = NAME.exec(t);
+  // A plain name, `render`, is a name; with a dot it may be a file.
+  if (m && !(name && !/[.]/.test(name[1]))) out.push({ kind: "path", path: m[1], line: m[2] ? Number(m[2]) : null });
+  // `export.csv` is a file, even one that isn't there, not a `csv` in a
+  // module `export`.
+  // `Response.json` and `logger.log` are methods; a lower-case stem with
+  // an extension that is rarely a method's name is a file.
+  const ext = /^[a-z_][^.]*\.([a-z0-9]+)$/.exec(t)?.[1];
+  if (name && !(ext && FILE_EXTENSIONS.has(ext))) out.push({ kind: "name", name: name[1] });
+  return out;
+}
+
+/** The likeliest thing inline code points at; see [`codeRefs`]. */
+export function codeRef(text: string): CodeRef | null {
+  return codeRefs(text)[0] ?? null;
 }
 
 /** The lines a preview shows: a few around `line`, or the top of the
