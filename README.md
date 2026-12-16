@@ -125,22 +125,38 @@ diff:
   or issue on GitHub, in the repo the review's repo is a clone of
   (its `upstream`, else `origin`, else its only GitHub remote; in a
   review across repos, only when they all share one), and on hover shows its title,
-  author, date and state. A private repo's preview needs the `gh`
-  command-line tool signed in; Threshold uses its token only to ask
-  api.github.com. A hash git doesn't know, or one that is ambiguous,
+  author, date and state. `#294` links whenever the repo is on GitHub;
+  whether it exists is only asked on hover. A private repo's preview
+  needs the `gh` command-line tool signed in; Threshold uses its token
+  only to ask api.github.com. When there's no preview, the card says
+  why only as far as the answer shows it: single sign-on only when
+  GitHub says so, and an answer from something between Threshold and
+  GitHub, such as a proxy, as that. A hash git doesn't know, or one that is ambiguous,
   stays plain text, and so does `#294` in a repo that isn't on GitHub.
 - **Files and definitions in the conversation.** A file path the agent
   writes, with or without a line (`api/serializers/utils.py:172`, or
   just `utils.py` when only one file ends that way), links to that file
   at the revision under review. So does a name in backticks with exactly
-  one definition there (`class`, `def`, `function`, `fn`, `func`,
-  `struct`, `enum`, `trait`, `interface`, `type`, `module` or `object`,
-  after modifiers like `export` or `pub(crate)`, found with `git grep`;
-  prose files such as `.md` are left out). Hovering shows a few lines around
+  one definition there, found with `git grep` (prose files such as
+  `.md` are left out). A definition is a line that reads `class`, `def`,
+  `function`, `fn`, `func`, `fun`, `struct`, `enum`, `trait`,
+  `interface`, `type`, `module` or `object` and the name, after
+  modifiers like `export` or `pub(crate)`; a Go method
+  (`func (s *Store) Save`); a top-level `const`, `let`, `var` or `val`
+  binding (`export const getProject = …`); or, in JavaScript,
+  TypeScript, Java, C#, C, C++, Objective-C, Dart and Groovy, a method
+  written `getProject(id) {`. A name may be qualified by its module or
+  its type, `app.services.handle_changes`, `ProjectService.update` or
+  `Store::save`: it links when exactly one definition sits in that
+  module's file (`app/services.py`, `app/services/__init__.py`,
+  `index.ts`, `mod.rs`) or in that type's body. A call names its
+  function, `render()` and `_gate_expect(project, project_in)` alike.
+  Hovering shows a few lines around
   the line, or the definition's first lines. A click goes to the line in
   the diff when the diff shows it, and otherwise opens the file,
-  read-only, at that line. A name defined nowhere or more than once, and
-  a fragment like `only=`, stays plain inline code.
+  read-only, at that line. A name defined nowhere or more than once, a
+  folder such as `frontend/src`, and a fragment like `only=` or
+  `print("hi")` stay plain inline code.
 - **Images in the conversation.** Drop or paste a screenshot (PNG,
   JPEG, GIF or WebP) into any comment box and it goes with the message:
   saved beside the review's log in `<log>.assets/`, named by its hash,

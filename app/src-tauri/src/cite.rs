@@ -302,6 +302,37 @@ pub fn issue_from_json(number: u64, json: &serde_json::Value) -> Option<IssueCit
     Some(IssueCite { number, title, author, date, kind: if pull.is_some() { "pull" } else { "issue" }.to_string(), state, url })
 }
 
+/// What came back when GitHub didn't send the pull request or issue.
+#[derive(Debug, Default)]
+pub struct Answer {
+    /// GitHub itself answered: it names every answer with a request id.
+    /// Without one, something in between did, such as a proxy.
+    pub from_github: bool,
+    /// GitHub says the organisation requires single sign-on.
+    pub sso: bool,
+    /// GitHub says no requests are left for now.
+    pub limited: bool,
+    /// The request carried the gh tool's sign-in.
+    pub token: bool,
+}
+
+/// Why there is no preview, as the hover card says it. A cause is named
+/// only when the answer shows it; otherwise the card says who answered
+/// and with what.
+pub fn why_no_preview(status: u16, a: &Answer) -> String {
+    if !a.from_github {
+        return format!("The preview couldn't be fetched: the network answered {status} before GitHub did, perhaps a proxy or firewall.");
+    }
+    match status {
+        404 if a.token => "GitHub has no such pull request or issue that you can see.".to_string(),
+        404 => "GitHub didn't find it. If the repository is private, sign in with the gh command-line tool for a preview.".to_string(),
+        401 => "GitHub didn't accept the gh tool's sign-in. Run gh auth login again for a preview.".to_string(),
+        _ if status == 429 || a.limited => "GitHub is limiting requests for now.".to_string(),
+        403 if a.sso => "GitHub refused access to it: the organisation requires single sign-on, so the gh tool's sign-in needs authorising for it.".to_string(),
+        _ => format!("GitHub answered {status}, so there's no preview."),
+    }
+}
+
 /// The pull request or issue `#number` in the open review's GitHub repo,
 /// from GitHub. An error says why there is no preview; the link works
 /// either way.
@@ -323,25 +354,14 @@ pub async fn github_issue(app: AppHandle, number: u64) -> Result<IssueCite, Stri
     }
     let res = req.send().await.map_err(|_| "GitHub couldn't be reached.".to_string())?;
     let status = res.status().as_u16();
-    if status == 404 {
-        return Err(if token.is_some() {
-            "GitHub has no such pull request or issue that you can see.".to_string()
-        } else {
-            "GitHub didn't find it. If the repository is private, sign in with the gh command-line tool for a preview.".to_string()
-        });
-    }
-    if status == 401 {
-        return Err("GitHub didn't accept the gh tool's sign-in. Run gh auth login again for a preview.".to_string());
-    }
-    let limited = status == 429 || res.headers().get("x-ratelimit-remaining").is_some_and(|v| v.as_bytes() == b"0");
-    if limited {
-        return Err("GitHub is limiting requests for now.".to_string());
-    }
-    if status == 403 {
-        return Err("GitHub refused access to it. An organisation that requires single sign-on needs the gh tool's sign-in authorised for it.".to_string());
-    }
     if !(200..300).contains(&status) {
-        return Err(format!("GitHub answered {status}."));
+        let header = |h: &str| res.headers().get(h).map(|v| String::from_utf8_lossy(v.as_bytes()).into_owned());
+        return Err(why_no_preview(status, &Answer {
+            from_github: header("x-github-request-id").is_some(),
+            sso: header("x-github-sso").is_some_and(|v| v.starts_with("required")),
+            limited: header("x-ratelimit-remaining").as_deref() == Some("0"),
+            token: token.is_some(),
+        }));
     }
     let text = res.text().await.map_err(|e| e.to_string())?;
     let json: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
@@ -471,9 +491,23 @@ fn find_in(tries: &[(Option<String>, String, String, &str)], trees: &mut HashMap
 }
 
 /// Words that start a definition, in the languages people mostly review.
-const DEFINES: &[&str] = &["class", "def", "function", "fn", "func", "struct", "enum", "trait", "interface", "type", "module", "object"];
+const DEFINES: &[&str] = &["class", "def", "function", "fn", "func", "fun", "struct", "enum", "trait", "interface", "type", "module", "object"];
 /// Words that may come before one: `export default async function`.
 const MODIFIERS: &str = "export|pub|pub\\([a-z]+\\)|default|async|abstract|public|private|protected|internal|static|final|data|sealed|open|unsafe|declare|const|case|inline|value|annotation|enum";
+/// Words that bind a name at the top of a file: `export const getProject = …`.
+const BINDS: &[&str] = &["const", "let", "var", "val"];
+/// Words that make `word(…) {` a statement rather than a method's
+/// definition: `if (x) {`, `for x in items(y) {`, `new Foo(x) {`.
+const STATEMENTS: &[&str] = &[
+    "if", "else", "for", "while", "switch", "match", "catch", "return", "new", "await", "throw", "yield", "case", "in", "do", "with",
+    "synchronized", "using", "lock", "foreach", "when", "try", "loop", "elif", "unless", "until",
+];
+/// Files whose methods are written `name(args) {`, with no keyword. In
+/// other languages that shape is a call (Kotlin's `repeat(3) {`).
+const SHORTHAND: &[&str] = &["js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts", "vue", "svelte", "java", "cs", "c", "h", "cc", "cpp", "cxx", "hpp", "hh", "m", "mm", "dart", "groovy"];
+/// Words that open a type whose body holds methods: the `ProjectService`
+/// of `ProjectService.update`. Rust's `impl` counts.
+const TYPES: &[&str] = &["class", "struct", "interface", "trait", "enum", "object", "impl", "module", "namespace", "record"];
 
 /// Whether `name` could be a defined name: one identifier, not a keyword.
 pub fn is_identifier(name: &str) -> bool {
@@ -484,21 +518,145 @@ pub fn is_identifier(name: &str) -> bool {
         && !DEFINES.contains(&name)
 }
 
-/// The name a definition line defines: the word after `class`, `def` …
-fn defined_on(line: &str) -> Option<&str> {
+/// The identifier `s` starts with.
+fn ident_prefix(s: &str) -> &str {
+    let end = s.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(s.len());
+    &s[..end]
+}
+
+fn is_modifier(w: &str) -> bool {
+    MODIFIERS.split('|').any(|m| m == w) || (w.starts_with("pub(") && w.ends_with(')'))
+}
+
+/// What a definition line defines: the name, and for a Go method the type
+/// it belongs to (`func (s *Store) Save()` is `Store`'s `Save`).
+#[derive(Debug, PartialEq, Eq)]
+struct Def<'a> {
+    name: &'a str,
+    owner: Option<&'a str>,
+}
+
+/// The name `line` of `file` defines, in any of the shapes the grep in
+/// [`resolve_names`] looks for.
+fn defined_on<'a>(line: &'a str, file: &str) -> Option<Def<'a>> {
+    keyword_def(line).or_else(|| binding_def(line)).or_else(|| method_def(line, file))
+}
+
+/// `class Name`, `def Name`, `func (r *Type) Name` …
+fn keyword_def(line: &str) -> Option<Def<'_>> {
     let mut words = line.split_whitespace();
     while let Some(w) = words.next() {
-        if DEFINES.contains(&w) {
-            let mut next = words.next()?;
-            // `enum class Foo`: the name follows the last keyword.
-            while DEFINES.contains(&next) {
-                next = words.next()?;
+        if !DEFINES.contains(&w) {
+            continue;
+        }
+        if w == "func" {
+            // Where the word ends in the line, to read a Go receiver.
+            let at = w.as_ptr() as usize - line.as_ptr() as usize + w.len();
+            let rest = line[at..].trim_start();
+            if let Some(inner) = rest.strip_prefix('(') {
+                let close = inner.find(')')?;
+                let owner = inner[..close].split_whitespace().last().map(|t| ident_prefix(t.trim_start_matches(['*', '&'])));
+                let name = ident_prefix(inner[close + 1..].trim_start());
+                return (!name.is_empty()).then_some(Def { name, owner: owner.filter(|o| !o.is_empty()) });
             }
-            let end = next.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(next.len());
-            return Some(&next[..end]);
+        }
+        let mut next = words.next()?;
+        // `enum class Foo`: the name follows the last keyword.
+        while DEFINES.contains(&next) {
+            next = words.next()?;
+        }
+        let name = ident_prefix(next);
+        return (!name.is_empty()).then_some(Def { name, owner: None });
+    }
+    None
+}
+
+/// `export const getProject = …` or `val limit: Int = 3`, at the top of
+/// a file only: a local variable isn't what a reviewer is pointed at.
+fn binding_def(line: &str) -> Option<Def<'_>> {
+    if line.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let mut words = line.split_whitespace();
+    while let Some(w) = words.next() {
+        if BINDS.contains(&w) {
+            let next = words.next()?;
+            let name = ident_prefix(next);
+            if name.is_empty() || DEFINES.contains(&name) || BINDS.contains(&name) {
+                return None;
+            }
+            let after = next[name.len()..].trim_start();
+            let after = if after.is_empty() { words.next().unwrap_or("") } else { after };
+            let binds = (after.starts_with(':') && !after.starts_with("::")) || (after.starts_with('=') && !after.starts_with("=="));
+            return binds.then_some(Def { name, owner: None });
+        }
+        if !is_modifier(w) {
+            return None;
         }
     }
     None
+}
+
+/// `async getProject(id) {` or `public Project getProject(String id) {`:
+/// a method written without a keyword, in a language that has them.
+fn method_def<'a>(line: &'a str, file: &str) -> Option<Def<'a>> {
+    let ext = file.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase())?;
+    if !SHORTHAND.contains(&ext.as_str()) {
+        return None;
+    }
+    let body = line.trim().strip_suffix('{')?.trim_end();
+    let open = body.find('(')?;
+    let close = body.rfind(')')?;
+    if body.matches('(').count() != 1 || body.matches(')').count() != 1 || close < open {
+        return None;
+    }
+    if body[open..close].contains(['"', '\'', '`']) || body[close + 1..].contains(['=', ';', '{', '}']) {
+        return None;
+    }
+    let mut words: Vec<&str> = body[..open].split_whitespace().collect();
+    let last = words.pop()?;
+    // `get<T>`: the name before its type parameters; `*make`: C's pointer.
+    let last = last.split('<').next().unwrap_or(last).trim_start_matches(['*', '&']);
+    let name = ident_prefix(last);
+    let word = |w: &&str| w.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') && w.chars().all(|c| c.is_ascii_alphanumeric() || "_<>,.?*&:[]".contains(c));
+    let fine = name.len() == last.len()
+        && is_identifier(name)
+        && !STATEMENTS.contains(&name)
+        && words.iter().all(|w| word(w) && !STATEMENTS.contains(w) && !DEFINES.contains(w));
+    fine.then_some(Def { name, owner: None })
+}
+
+/// The type a line opens, if it opens one: `class Shelf`, `impl Shelf`,
+/// `impl Display for Shelf`.
+fn type_on(line: &str) -> Option<&str> {
+    let mut words = line.split_whitespace();
+    while let Some(w) = words.next() {
+        if !TYPES.contains(&w) {
+            if is_modifier(w) {
+                continue;
+            }
+            return None;
+        }
+        let mut next = words.next()?;
+        while TYPES.contains(&next) {
+            next = words.next()?;
+        }
+        if w == "impl" {
+            // `impl<T> Trait for Type`: the type after `for`, else the first.
+            let rest: Vec<&str> = std::iter::once(next).chain(words).collect();
+            let rest: Vec<&str> = rest.into_iter().skip_while(|x| x.starts_with('<')).collect();
+            let at = rest.iter().position(|x| *x == "for").map_or(0, |i| i + 1);
+            let name = ident_prefix(rest.get(at)?);
+            return (!name.is_empty()).then_some(name);
+        }
+        let name = ident_prefix(next);
+        return (!name.is_empty()).then_some(name);
+    }
+    None
+}
+
+fn indent_of(line: &str) -> usize {
+    line.len() - line.trim_start().len()
 }
 
 /// Where a name is defined.
@@ -508,26 +666,85 @@ pub struct Place {
     pub line: u64,
 }
 
+/// A name as the conversation cites it: `handle_changes`, or qualified,
+/// `app.services.handle_changes`, `ProjectService.update`, `Store::save`.
+fn split_qualified(asked: &str) -> Option<(Vec<&str>, &str)> {
+    let parts: Vec<&str> = asked.split("::").flat_map(|p| p.split('.')).collect();
+    let (name, qual) = parts.split_last()?;
+    let segment = |s: &&str| !s.is_empty() && s.len() <= 80 && ident_prefix(s).len() == s.len() && !s.starts_with(|c: char| c.is_ascii_digit());
+    (parts.len() <= 6 && is_identifier(name) && qual.iter().all(segment)).then(|| (qual.to_vec(), *name))
+}
+
+/// Whether `file` is the module `qual` names: `app/services.py`,
+/// `app/services/__init__.py` or `app/services/index.ts` for `app.services`.
+fn module_is(file: &str, qual: &[&str]) -> bool {
+    if qual.is_empty() {
+        return false;
+    }
+    let stem = match file.rsplit_once('/') {
+        Some((dir, base)) => format!("{dir}/{}", base.split('.').next().unwrap_or(base)),
+        None => file.split('.').next().unwrap_or(file).to_string(),
+    };
+    let mut parts: Vec<&str> = stem.split('/').collect();
+    if parts.len() > 1 && matches!(parts.last(), Some(&"__init__" | &"index" | &"mod")) {
+        parts.pop();
+    }
+    parts.ends_with(qual)
+}
+
+/// A definition found by the grep, before it is known to be the one.
+struct Found {
+    place: Place,
+    repo: String,
+    head: String,
+    file: String,
+    owner: Option<String>,
+}
+
+/// The text of `file` at `head` in `repo` (the working tree for no head).
+fn text_at(repo: &str, head: &str, file: &str) -> Option<String> {
+    if head.is_empty() {
+        let path = Path::new(repo).join(file);
+        return std::fs::read_to_string(path).ok();
+    }
+    git_quiet(repo, &["show", &format!("{head}:{file}")])
+}
+
+/// The type whose body holds line `line` of `text`: the nearest type
+/// opened above it, less indented than it.
+fn enclosing_type(text: &str, line: u64) -> Option<String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let at = usize::try_from(line).ok()?.checked_sub(1)?;
+    let own = indent_of(lines.get(at)?);
+    lines[..at].iter().rev().filter(|l| !l.trim().is_empty() && indent_of(l) < own).find_map(|l| type_on(l)).map(str::to_string)
+}
+
 /// For each of `names`, its definition, when the review's repos have
 /// exactly one: a line that reads `class Name`, `def Name`, `function
-/// Name` and so on, as a grep for them would find.
+/// Name`, a top-level `const Name =`, a method `Name(…) {` and so on, as
+/// a grep for them would find. A qualified name, `module.Name` or
+/// `Type.Name`, is the one definition in that module, or in that type's
+/// body.
 fn resolve_names(heads: &[(Option<String>, String, String)], names: &[String]) -> HashMap<String, Place> {
-    let names: Vec<&String> = names.iter().filter(|n| is_identifier(n)).take(100).collect();
-    let mut seen: HashMap<String, Vec<Place>> = HashMap::new();
-    if names.is_empty() {
+    let asked: Vec<(&String, Vec<&str>, &str)> = names.iter().filter_map(|n| split_qualified(n).map(|(q, last)| (n, q, last))).take(100).collect();
+    if asked.is_empty() {
         return HashMap::new();
     }
-    let alternation = names.iter().map(|n| n.as_str()).collect::<Vec<_>>().join("|");
-    let pattern = format!(
-        "^[[:space:]]*(({MODIFIERS})[[:space:]]+)*({})[[:space:]]+({alternation})([^A-Za-z0-9_]|$)",
-        DEFINES.join("|")
-    );
+    let mut wanted: Vec<&str> = asked.iter().map(|(_, _, last)| *last).collect();
+    wanted.sort_unstable();
+    wanted.dedup();
+    let alternation = wanted.join("|");
+    let keyword = format!("^[[:space:]]*(({MODIFIERS})[[:space:]]+)*({})[[:space:]]+({alternation})([^A-Za-z0-9_]|$)", DEFINES.join("|"));
+    let receiver = format!("^[[:space:]]*func[[:space:]]*\\([^)]*\\)[[:space:]]*({alternation})([^A-Za-z0-9_]|$)");
+    let binding = format!("^(({MODIFIERS})[[:space:]]+)*({})[[:space:]]+({alternation})[[:space:]]*[:=]", BINDS.join("|"));
+    let method = format!("^[[:space:]]*([A-Za-z_][]A-Za-z0-9_<>,.?*&:[]*[[:space:]]+)*[*&]*({alternation})[[:space:]]*(<[^>]*>)?[[:space:]]*\\([^()]*\\)[^{{}};=()]*\\{{[[:space:]]*$");
+    let mut seen: HashMap<&str, Vec<Found>> = HashMap::new();
     for (name, repo, head) in heads {
         // `-z`: the file name and line number end with NUL, whatever the
         // path holds.
         // Prose is left out: a README's example of a class is not a
         // second definition of it.
-        let mut args = vec!["grep", "-z", "-n", "-I", "-E", "--no-color", "-e", &pattern];
+        let mut args = vec!["grep", "-z", "-n", "-I", "-E", "--no-color", "-e", &keyword, "-e", &receiver, "-e", &binding, "-e", &method];
         if head.is_empty() {
             args.push("--untracked");
         } else {
@@ -539,15 +756,49 @@ fn resolve_names(heads: &[(Option<String>, String, String)], names: &[String]) -
             let mut f = line.splitn(3, '\0');
             let (Some(file), Some(n), Some(text)) = (f.next(), f.next(), f.next()) else { continue };
             let file = if head.is_empty() { file } else { file.strip_prefix(&format!("{head}:")).unwrap_or(file) };
-            let (Ok(n), Some(def)) = (n.parse::<u64>(), defined_on(text)) else { continue };
-            if !names.iter().any(|x| x.as_str() == def) {
-                continue;
-            }
+            let (Ok(n), Some(def)) = (n.parse::<u64>(), defined_on(text, file)) else { continue };
+            let Some(key) = wanted.iter().find(|w| **w == def.name) else { continue };
             let shown = match name { Some(r) => format!("{r}/{file}"), None => file.to_string() };
-            seen.entry(def.to_string()).or_default().push(Place { file: shown, line: n });
+            seen.entry(key).or_default().push(Found {
+                place: Place { file: shown, line: n },
+                repo: repo.clone(),
+                head: head.clone(),
+                file: file.to_string(),
+                owner: def.owner.map(str::to_string),
+            });
         }
     }
-    seen.into_iter().filter_map(|(k, mut v)| (v.len() == 1).then(|| (k, v.remove(0)))).collect()
+    // Each file read once, for the types around its methods.
+    let mut texts: HashMap<(String, String, String), Option<String>> = HashMap::new();
+    let mut out = HashMap::new();
+    for (asked, qual, last) in asked {
+        let Some(found) = seen.get(last) else { continue };
+        let hits: Vec<&Found> = if qual.is_empty() {
+            found.iter().collect()
+        } else {
+            let (ty, module) = qual.split_last().expect("qualified");
+            found
+                .iter()
+                .filter(|f| {
+                    if module_is(&f.file, &qual) {
+                        return true;
+                    }
+                    if !(module.is_empty() || module_is(&f.file, module)) {
+                        return false;
+                    }
+                    if f.owner.as_deref() == Some(*ty) {
+                        return true;
+                    }
+                    let text = texts.entry((f.repo.clone(), f.head.clone(), f.file.clone())).or_insert_with(|| text_at(&f.repo, &f.head, &f.file));
+                    text.as_deref().and_then(|t| enclosing_type(t, f.place.line)).as_deref() == Some(*ty)
+                })
+                .collect()
+        };
+        if let [one] = hits.as_slice() {
+            out.insert(asked.clone(), one.place.clone());
+        }
+    }
+    out
 }
 
 /// What the conversation's paths and names point at.
@@ -660,6 +911,91 @@ mod tests {
         for n in ["ModelSerializer", "helper", "class", "only="] {
             assert!(!found.contains_key(n), "{n}");
         }
+    }
+
+    #[test]
+    fn methods_bindings_and_go_receivers_are_definitions() {
+        let d = |line: &str, file: &str| defined_on(line, file).map(|d| (d.name.to_string(), d.owner.map(str::to_string)));
+        let named = |n: &str| Some((n.to_string(), None));
+        assert_eq!(d("export const getProject = async (id) => {", "api.ts"), named("getProject"));
+        assert_eq!(d("const LIMIT: u8 = 3;", "lib.rs"), named("LIMIT"));
+        assert_eq!(d("val limit: Int = 3", "a.kt"), named("limit"));
+        assert_eq!(d("  async getProject(id: string): Promise<Project> {", "api.ts"), named("getProject"));
+        assert_eq!(d("    public Project getProject(String id) throws IOException {", "P.java"), named("getProject"));
+        assert_eq!(d("func (s *ProjectService) Update(ctx context.Context) error {", "svc.go"), Some(("Update".into(), Some("ProjectService".into()))));
+        assert_eq!(d("fun update(x: Int): Int {", "a.kt"), named("update"));
+        // Statements, calls and locals are not definitions.
+        for (line, file) in [
+            ("    const local = 1;", "a.ts"),
+            ("const { a, b } = x;", "a.ts"),
+            ("if (ready) {", "a.ts"),
+            ("  } catch (e) {", "a.ts"),
+            ("  for x in items(y) {", "a.rs"),
+            ("  match parse(x) {", "a.rs"),
+            ("  useEffect(() => {", "a.tsx"),
+            ("  describe(\"x\", function () {", "a.test.ts"),
+            ("  new Thread(r) {", "A.java"),
+            ("  repeat(3) {", "a.kt"),
+            ("  render(x) {", "a.py"),
+            ("const same == 1", "a.ts"),
+        ] {
+            assert_eq!(defined_on(line, file), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_qualified_name_is_the_definition_in_that_module_or_type() {
+        let dir = repo();
+        let p = dir.path();
+        std::fs::create_dir_all(p.join("app/services")).unwrap();
+        std::fs::create_dir_all(p.join("app/models")).unwrap();
+        std::fs::create_dir_all(p.join("frontend/src")).unwrap();
+        std::fs::write(p.join("app/services/__init__.py"), "def handle_changes(x):\n    pass\n").unwrap();
+        std::fs::write(p.join("app/models/project.py"), "def handle_changes(x):\n    pass\n\nclass Other:\n    def update(self):\n        pass\n\nclass ProjectService:\n    def update(self):\n        pass\n\ndef update():\n    pass\n").unwrap();
+        std::fs::write(p.join("frontend/src/api.ts"), "export class Client {\n  async getProject(id: string): Promise<P> {\n    return x;\n  }\n}\n").unwrap();
+        std::fs::write(p.join("frontend/src/store.go"), "package src\n\nfunc (s *Store) Save() error {\n\treturn nil\n}\n\nfunc (q Queue) Save() error {\n\treturn nil\n}\n").unwrap();
+        std::fs::write(p.join("frontend/src/shelf.rs"), "pub struct Shelf;\n\nimpl Display for Shelf {\n    fn fmt(&self) {}\n}\n\nimpl Other {\n    fn fmt(&self) {}\n}\n").unwrap();
+        run(p, &["add", "."]);
+        run(p, &["commit", "-q", "-m", "services"]);
+        let heads = vec![(None, p.to_str().unwrap().to_string(), run(p, &["rev-parse", "HEAD"]))];
+        let ask: Vec<String> = ["app.services.handle_changes", "services.handle_changes", "handle_changes", "ProjectService.update", "project.ProjectService.update", "Other.update", "update", "Missing.update", "getProject", "Client.getProject", "Store.Save", "Queue::Save", "Save", "Shelf::fmt", "fmt", "1x.update"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let found = resolve_names(&heads, &ask);
+        let at = |n: &str| found.get(n).map(|p| (p.file.as_str(), p.line));
+        assert_eq!(at("app.services.handle_changes"), Some(("app/services/__init__.py", 1)));
+        assert_eq!(at("services.handle_changes"), Some(("app/services/__init__.py", 1)));
+        assert_eq!(at("ProjectService.update"), Some(("app/models/project.py", 9)));
+        assert_eq!(at("project.ProjectService.update"), Some(("app/models/project.py", 9)));
+        assert_eq!(at("Other.update"), Some(("app/models/project.py", 5)));
+        assert_eq!(at("getProject"), Some(("frontend/src/api.ts", 2)));
+        assert_eq!(at("Client.getProject"), Some(("frontend/src/api.ts", 2)));
+        assert_eq!(at("Store.Save"), Some(("frontend/src/store.go", 3)));
+        assert_eq!(at("Queue::Save"), Some(("frontend/src/store.go", 7)));
+        assert_eq!(at("Shelf::fmt"), Some(("frontend/src/shelf.rs", 4)));
+        // Defined more than once, in no such type, or not a name.
+        for n in ["handle_changes", "update", "Missing.update", "Save", "fmt", "1x.update"] {
+            assert_eq!(at(n), None, "{n}");
+        }
+    }
+
+    #[test]
+    fn a_missing_preview_names_its_cause_only_when_the_answer_shows_it() {
+        let github = |sso, limited, token| Answer { from_github: true, sso, limited, token };
+        // A proxy's 403 is not GitHub's, and not single sign-on.
+        let proxy = why_no_preview(403, &Answer::default());
+        assert!(proxy.contains("network answered 403") && !proxy.contains("sign-on"), "{proxy}");
+        assert!(why_no_preview(404, &Answer::default()).contains("network answered 404"));
+        assert!(why_no_preview(403, &github(true, false, true)).contains("single sign-on"));
+        let plain = why_no_preview(403, &github(false, false, true));
+        assert!(plain.contains("GitHub answered 403") && !plain.contains("sign-on"), "{plain}");
+        assert!(why_no_preview(403, &github(false, true, false)).contains("limiting"));
+        assert!(why_no_preview(429, &github(false, false, false)).contains("limiting"));
+        assert!(why_no_preview(404, &github(false, false, false)).contains("private"));
+        assert!(why_no_preview(404, &github(false, false, true)).contains("that you can see"));
+        assert!(why_no_preview(401, &github(false, false, true)).contains("gh auth login"));
+        assert!(why_no_preview(502, &github(false, false, false)).contains("502"));
     }
 
     #[test]

@@ -18,7 +18,7 @@ import { ScrollMemory } from "./scroll";
 import { changesOf, isMarkdown, proseText, renderMarkdown, renderProse, renderProseInline, resolveRepoPath } from "./markdown";
 import { foldUnchanged } from "./mdfold";
 import { activates, linkAction, linkTitle, OpenOnce } from "./links";
-import { citeDate, codeRef, excerptRange, findCites, findPaths, issueUrl, wholeCite, type Cite, type CommitCite, type GithubRepo, type IssueCite, type CodePlace } from "./cites";
+import { citeDate, codeRefs, excerptRange, findCites, findPaths, issueUrl, wholeCite, type Cite, type CommitCite, type GithubRepo, type IssueCite, type CodePlace } from "./cites";
 import { formatTime, h } from "./util";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { initTheme, isDark } from "./theme";
@@ -1530,9 +1530,11 @@ function dressCites(root: HTMLElement): void {
     const c = wholeCite(text);
     let link = c && citeLink(c, "");
     if (!link) {
-      const ref = codeRef(text);
-      if (ref?.kind === "path") link = pathLink(ref.path, ref.line, "");
-      else if (ref?.kind === "name") link = nameLink(ref.name);
+      // Each reading is asked about; the first that names something wins.
+      for (const ref of codeRefs(text)) {
+        link = ref.kind === "path" ? pathLink(ref.path, ref.line, "") : nameLink(ref.name);
+        if (link) break;
+      }
     }
     if (!link) continue;
     code.replaceWith(link);
