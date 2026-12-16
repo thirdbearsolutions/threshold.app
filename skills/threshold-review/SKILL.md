@@ -110,11 +110,16 @@ wrap lines or draw lists by hand.
   method name in backticks on its own (`DynamicFieldsModelSerializer`),
   and qualify one defined in several places by its module or type
   (`app.services.handle_changes`, `ProjectService.update`). A call,
-  `render()`, counts as its name. Threshold links a path that names one
-  file, and a name with exactly one definition, to the code, with a
-  preview on hover. A folder, an attribute such as
-  `DynamicFieldsModelSerializer.only`, and any other piece of code stay
-  plain.
+  `render()` or `_gate_expect(project, project_in)`, counts as its
+  function's name. Threshold links a path that names one file, and a
+  name with exactly one definition, to the code, with a preview on
+  hover. `module.name` means a function at the top of that module;
+  `Type.name` a method in that type's body. If a qualified name could
+  still be two definitions, give its path and line as well
+  (`app/services/__init__.py:12`), which always links. A folder, a
+  field or keyword argument such as `DynamicFieldsModelSerializer.only`
+  (unless `only` is a method defined there), and any other piece of
+  code stay plain.
 - Each of the `implications` is one line: emphasis, code and links
   render in it, a list or a code block does not.
 - Raw HTML is shown as text, and a task list (`- [ ]`) as plain

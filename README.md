@@ -145,11 +145,15 @@ diff:
   (`func (s *Store) Save`); a top-level `const`, `let`, `var` or `val`
   binding (`export const getProject = …`); or, in JavaScript,
   TypeScript, Java, C#, C, C++, Objective-C, Dart and Groovy, a method
-  written `getProject(id) {`. A name may be qualified by its module or
-  its type, `app.services.handle_changes`, `ProjectService.update` or
-  `Store::save`: it links when exactly one definition sits in that
-  module's file (`app/services.py`, `app/services/__init__.py`,
-  `index.ts`, `mod.rs`) or in that type's body. A call names its
+  written `getProject(id) {` with the `{` on the same line (in the C
+  family and Java, after a return type or modifier; C++'s
+  `void Shelf::reindex(int from) {` counts as `Shelf`'s). A name may be
+  qualified by its module or its type, `app.services.handle_changes`,
+  `ProjectService.update` or `Store::save`: it links when exactly one
+  definition sits at the top level of that module's file
+  (`app/services.py`, `app/services/__init__.py`, `index.ts`, `mod.rs`,
+  or any file of a Go package's folder) or directly in that type's
+  body. A call names its
   function, `render()` and `_gate_expect(project, project_in)` alike.
   Hovering shows a few lines around
   the line, or the definition's first lines. A click goes to the line in

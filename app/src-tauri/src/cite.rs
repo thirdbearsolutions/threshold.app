@@ -321,7 +321,7 @@ pub struct Answer {
 /// and with what.
 pub fn why_no_preview(status: u16, a: &Answer) -> String {
     if !a.from_github {
-        return format!("The preview couldn't be fetched: the network answered {status} before GitHub did, perhaps a proxy or firewall.");
+        return format!("The network answered {status} before GitHub did, perhaps a proxy or firewall.");
     }
     match status {
         404 if a.token => "GitHub has no such pull request or issue that you can see.".to_string(),
@@ -493,7 +493,7 @@ fn find_in(tries: &[(Option<String>, String, String, &str)], trees: &mut HashMap
 /// Words that start a definition, in the languages people mostly review.
 const DEFINES: &[&str] = &["class", "def", "function", "fn", "func", "fun", "struct", "enum", "trait", "interface", "type", "module", "object"];
 /// Words that may come before one: `export default async function`.
-const MODIFIERS: &str = "export|pub|pub\\([a-z]+\\)|default|async|abstract|public|private|protected|internal|static|final|data|sealed|open|unsafe|declare|const|case|inline|value|annotation|enum";
+const MODIFIERS: &str = "export|pub|pub\\([a-z]+\\)|default|async|abstract|public|private|protected|internal|static|final|data|sealed|open|unsafe|declare|const|case|inline|value|annotation|enum|override|suspend|operator|infix|tailrec|readonly|extern|virtual";
 /// Words that bind a name at the top of a file: `export const getProject = …`.
 const BINDS: &[&str] = &["const", "let", "var", "val"];
 /// Words that make `word(…) {` a statement rather than a method's
@@ -547,7 +547,12 @@ fn keyword_def(line: &str) -> Option<Def<'_>> {
     let mut words = line.split_whitespace();
     while let Some(w) = words.next() {
         if !DEFINES.contains(&w) {
-            continue;
+            // Only modifiers come first: `static int f(struct shelf *s)`
+            // defines `f`, not `shelf`.
+            if is_modifier(w) {
+                continue;
+            }
+            return None;
         }
         if w == "func" {
             // Where the word ends in the line, to read a Go receiver.
@@ -613,17 +618,29 @@ fn method_def<'a>(line: &'a str, file: &str) -> Option<Def<'a>> {
     if body[open..close].contains(['"', '\'', '`']) || body[close + 1..].contains(['=', ';', '{', '}']) {
         return None;
     }
-    let mut words: Vec<&str> = body[..open].split_whitespace().collect();
+    // Annotations on the same line: `@Override public String toString() {`.
+    let mut words: Vec<&str> = body[..open].split_whitespace().skip_while(|w| w.starts_with('@')).collect();
     let last = words.pop()?;
     // `get<T>`: the name before its type parameters; `*make`: C's pointer.
     let last = last.split('<').next().unwrap_or(last).trim_start_matches(['*', '&']);
+    // `Shelf::reindex`: C++'s method defined outside its class.
+    let (owner, last) = match last.rsplit_once("::") {
+        Some((ty, n)) => (Some(ty.rsplit("::").next().unwrap_or(ty)), n),
+        None => (None, last),
+    };
     let name = ident_prefix(last);
     let word = |w: &&str| w.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') && w.chars().all(|c| c.is_ascii_alphanumeric() || "_<>,.?*&:[]".contains(c));
+    // In C, C++, Objective-C, Java and C# a method has a return type or a
+    // modifier before it; `FOR_EACH_BOOK(b, s) {` and `TEST(a, b) {` are
+    // macros being used.
+    let typed = matches!(ext.as_str(), "c" | "h" | "cc" | "cpp" | "cxx" | "hpp" | "hh" | "m" | "mm" | "java" | "cs");
     let fine = name.len() == last.len()
         && is_identifier(name)
         && !STATEMENTS.contains(&name)
+        && (!typed || !words.is_empty())
+        && owner.is_none_or(|o| !o.is_empty() && ident_prefix(o).len() == o.len())
         && words.iter().all(|w| word(w) && !STATEMENTS.contains(w) && !DEFINES.contains(w));
-    fine.then_some(Def { name, owner: None })
+    fine.then_some(Def { name, owner })
 }
 
 /// The type a line opens, if it opens one: `class Shelf`, `impl Shelf`,
@@ -686,6 +703,10 @@ fn module_is(file: &str, qual: &[&str]) -> bool {
         None => file.split('.').next().unwrap_or(file).to_string(),
     };
     let mut parts: Vec<&str> = stem.split('/').collect();
+    // A Go package is its folder, whatever its files are called.
+    if file.ends_with(".go") && parts.len() > 1 && parts[..parts.len() - 1].ends_with(qual) {
+        return true;
+    }
     if parts.len() > 1 && matches!(parts.last(), Some(&"__init__" | &"index" | &"mod")) {
         parts.pop();
     }
@@ -699,6 +720,8 @@ struct Found {
     head: String,
     file: String,
     owner: Option<String>,
+    /// Not indented: a module's own, not a method of something in it.
+    top: bool,
 }
 
 /// The text of `file` at `head` in `repo` (the working tree for no head).
@@ -716,7 +739,15 @@ fn enclosing_type(text: &str, line: u64) -> Option<String> {
     let lines: Vec<&str> = text.lines().collect();
     let at = usize::try_from(line).ok()?.checked_sub(1)?;
     let own = indent_of(lines.get(at)?);
-    lines[..at].iter().rev().filter(|l| !l.trim().is_empty() && indent_of(l) < own).find_map(|l| type_on(l)).map(str::to_string)
+    // The block it sits in is the nearest line above that is less
+    // indented, skipping blank lines, comments and a brace on its own
+    // line. If that isn't a type (a function, an `if`), it isn't a method.
+    let code = |l: &&&str| {
+        let t = l.trim();
+        !(t.is_empty() || t == "{" || t.starts_with("//") || t.starts_with('#') || t.starts_with("/*") || t.starts_with('*'))
+    };
+    let block = lines[..at].iter().rev().filter(code).find(|l| indent_of(l) < own)?;
+    type_on(block).map(str::to_string)
 }
 
 /// For each of `names`, its definition, when the review's repos have
@@ -737,7 +768,7 @@ fn resolve_names(heads: &[(Option<String>, String, String)], names: &[String]) -
     let keyword = format!("^[[:space:]]*(({MODIFIERS})[[:space:]]+)*({})[[:space:]]+({alternation})([^A-Za-z0-9_]|$)", DEFINES.join("|"));
     let receiver = format!("^[[:space:]]*func[[:space:]]*\\([^)]*\\)[[:space:]]*({alternation})([^A-Za-z0-9_]|$)");
     let binding = format!("^(({MODIFIERS})[[:space:]]+)*({})[[:space:]]+({alternation})[[:space:]]*[:=]", BINDS.join("|"));
-    let method = format!("^[[:space:]]*([A-Za-z_][]A-Za-z0-9_<>,.?*&:[]*[[:space:]]+)*[*&]*({alternation})[[:space:]]*(<[^>]*>)?[[:space:]]*\\([^()]*\\)[^{{}};=()]*\\{{[[:space:]]*$");
+    let method = format!("^[[:space:]]*([@A-Za-z_][]A-Za-z0-9_<>,.?*&:[]*[[:space:]]+)*[*&]*([A-Za-z_][A-Za-z0-9_]*::)*({alternation})[[:space:]]*(<[^>]*>)?[[:space:]]*\\([^()]*\\)[^{{}};=()]*\\{{[[:space:]]*$");
     let mut seen: HashMap<&str, Vec<Found>> = HashMap::new();
     for (name, repo, head) in heads {
         // `-z`: the file name and line number end with NUL, whatever the
@@ -765,6 +796,7 @@ fn resolve_names(heads: &[(Option<String>, String, String)], names: &[String]) -
                 head: head.clone(),
                 file: file.to_string(),
                 owner: def.owner.map(str::to_string),
+                top: !text.starts_with(char::is_whitespace),
             });
         }
     }
@@ -780,7 +812,7 @@ fn resolve_names(heads: &[(Option<String>, String, String)], names: &[String]) -
             found
                 .iter()
                 .filter(|f| {
-                    if module_is(&f.file, &qual) {
+                    if f.top && module_is(&f.file, &qual) {
                         return true;
                     }
                     if !(module.is_empty() || module_is(&f.file, module)) {
@@ -924,6 +956,9 @@ mod tests {
         assert_eq!(d("    public Project getProject(String id) throws IOException {", "P.java"), named("getProject"));
         assert_eq!(d("func (s *ProjectService) Update(ctx context.Context) error {", "svc.go"), Some(("Update".into(), Some("ProjectService".into()))));
         assert_eq!(d("fun update(x: Int): Int {", "a.kt"), named("update"));
+        assert_eq!(d("static int count_books(const char *name, struct shelf *s) {", "shelf.c"), named("count_books"));
+        assert_eq!(d("void Shelf::reindex(int from) {", "shelf.cpp"), Some(("reindex".into(), Some("Shelf".into()))));
+        assert_eq!(d("    @Override public String toString() {", "A.java"), named("toString"));
         // Statements, calls and locals are not definitions.
         for (line, file) in [
             ("    const local = 1;", "a.ts"),
@@ -938,6 +973,8 @@ mod tests {
             ("  repeat(3) {", "a.kt"),
             ("  render(x) {", "a.py"),
             ("const same == 1", "a.ts"),
+            ("  FOR_EACH_BOOK(book, *this) {", "shelf.cpp"),
+            ("TEST(Shelf, Sorts) {", "shelf_test.cc"),
         ] {
             assert_eq!(defined_on(line, file), None, "{line}");
         }
@@ -954,11 +991,14 @@ mod tests {
         std::fs::write(p.join("app/models/project.py"), "def handle_changes(x):\n    pass\n\nclass Other:\n    def update(self):\n        pass\n\nclass ProjectService:\n    def update(self):\n        pass\n\ndef update():\n    pass\n").unwrap();
         std::fs::write(p.join("frontend/src/api.ts"), "export class Client {\n  async getProject(id: string): Promise<P> {\n    return x;\n  }\n}\n").unwrap();
         std::fs::write(p.join("frontend/src/store.go"), "package src\n\nfunc (s *Store) Save() error {\n\treturn nil\n}\n\nfunc (q Queue) Save() error {\n\treturn nil\n}\n").unwrap();
-        std::fs::write(p.join("frontend/src/shelf.rs"), "pub struct Shelf;\n\nimpl Display for Shelf {\n    fn fmt(&self) {}\n}\n\nimpl Other {\n    fn fmt(&self) {}\n}\n").unwrap();
+        std::fs::write(p.join("frontend/src/shelf.rs"), "pub struct Shelf;\n\nimpl Display for Shelf {\n    fn fmt(&self) {}\n}\n\nimpl Other {\n    fn fmt(&self) {}\n}\n\nimpl Shelf {\n    fn save(&self) {}\n}\n\nfn outer() {\n    fn helper() {}\n}\n").unwrap();
+        std::fs::create_dir_all(p.join("internal/store")).unwrap();
+        std::fs::write(p.join("internal/store/api.go"), "package store\n\nfunc Open() error {\n\treturn nil\n}\n").unwrap();
+        std::fs::write(p.join("app/storage.py"), "class Storage:\n    def url(self):\n        pass\n\n    def gate(self):\n        pass\n\ndef gate():\n    pass\n\nif __name__ == '__main__':\n    def url():\n        pass\n").unwrap();
         run(p, &["add", "."]);
         run(p, &["commit", "-q", "-m", "services"]);
         let heads = vec![(None, p.to_str().unwrap().to_string(), run(p, &["rev-parse", "HEAD"]))];
-        let ask: Vec<String> = ["app.services.handle_changes", "services.handle_changes", "handle_changes", "ProjectService.update", "project.ProjectService.update", "Other.update", "update", "Missing.update", "getProject", "Client.getProject", "Store.Save", "Queue::Save", "Save", "Shelf::fmt", "fmt", "1x.update"]
+        let ask: Vec<String> = ["app.services.handle_changes", "services.handle_changes", "handle_changes", "ProjectService.update", "project.ProjectService.update", "Other.update", "update", "Missing.update", "getProject", "Client.getProject", "Store.Save", "Queue::Save", "Save", "Shelf::fmt", "fmt", "1x.update", "Shelf::helper", "store.Open", "Storage.url", "storage.gate", "Storage.gate"]
             .iter()
             .map(|s| s.to_string())
             .collect();
@@ -974,8 +1014,14 @@ mod tests {
         assert_eq!(at("Store.Save"), Some(("frontend/src/store.go", 3)));
         assert_eq!(at("Queue::Save"), Some(("frontend/src/store.go", 7)));
         assert_eq!(at("Shelf::fmt"), Some(("frontend/src/shelf.rs", 4)));
+        assert_eq!(at("store.Open"), Some(("internal/store/api.go", 3)));
+        // Under `if __name__`, not inside the class.
+        assert_eq!(at("Storage.url"), Some(("app/storage.py", 2)));
+        // The module's own function, not the method of the same name.
+        assert_eq!(at("storage.gate"), Some(("app/storage.py", 8)));
+        assert_eq!(at("Storage.gate"), Some(("app/storage.py", 5)));
         // Defined more than once, in no such type, or not a name.
-        for n in ["handle_changes", "update", "Missing.update", "Save", "fmt", "1x.update"] {
+        for n in ["handle_changes", "update", "Missing.update", "Save", "fmt", "1x.update", "Shelf::helper"] {
             assert_eq!(at(n), None, "{n}");
         }
     }

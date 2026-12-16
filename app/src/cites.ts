@@ -137,6 +137,9 @@ export type CodeRef = { kind: "path"; path: string; line: number | null } | { ki
 const NAME = /^((?:[A-Za-z_][A-Za-z0-9_]{0,79}(?:\.|::)){0,5}[A-Za-z_][A-Za-z0-9_]{1,79})(?:\([^()"'`]*\))?$/;
 const CODE_PATH = /^(?:\.\/)?((?:\.?[\p{L}\p{N}_-][\p{L}\p{N}_.-]*\/)*\.?[\p{L}\p{N}_-][\p{L}\p{N}_.-]*\.[A-Za-z]\w{0,9})(?:(?::|#L)(\d{1,7})(?:[-–]L?\d{1,7}|:\d{1,4})?)?$/u;
 
+// What ends a file's name more often than a method's.
+const FILE_EXTENSIONS = new Set("py js mjs cjs ts tsx jsx rs go java kt rb php cs c h cc cpp hpp swift m md json yaml yml toml csv tsv txt html css scss sh sql xml lock png jpg jpeg gif svg webp ini cfg env log pdf vue lua dart ex exs tf proto zip gz".split(" "));
+
 /** Everything inline code that is nothing else may point at, most
  *  likely first: a path (with its line), or a name that may have a
  *  definition. `utils.py` could be either, so both are tried; a path
@@ -148,7 +151,10 @@ export function codeRefs(text: string): CodeRef[] {
   const name = NAME.exec(t);
   // A plain name, `render`, is a name; with a dot it may be a file.
   if (m && !(name && !/[.]/.test(name[1]))) out.push({ kind: "path", path: m[1], line: m[2] ? Number(m[2]) : null });
-  if (name) out.push({ kind: "name", name: name[1] });
+  // `export.csv` is a file, even one that isn't there, not a `csv` in a
+  // module `export`.
+  const ext = /^[^.]+\.([a-z0-9]+)$/.exec(t)?.[1];
+  if (name && !(ext && FILE_EXTENSIONS.has(ext))) out.push({ kind: "name", name: name[1] });
   return out;
 }
 

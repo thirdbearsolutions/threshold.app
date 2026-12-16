@@ -220,7 +220,7 @@ const handlers: Record<string, (a: any) => unknown> = {
     await new Promise((r) => setTimeout(r, 300));
     if (a.number === 294) return { number: 294, title: "Business layer first pass", author: "ada", date: "2023-05-18T10:00:00Z", kind: "pull", state: "merged", url: "https://github.com/acme/stacks/pull/294" };
     if (a.number === 320) return { number: 320, title: "Covers load slowly on the shelf page", author: "grace", date: "2024-01-29T08:00:00Z", kind: "issue", state: "open", url: "https://github.com/acme/stacks/issues/320" };
-    throw "The preview couldn't be fetched: the network answered 403 before GitHub did, perhaps a proxy or firewall.";
+    throw "The network answered 403 before GitHub did, perhaps a proxy or firewall.";
   },
   delete_review: (a) => {
     const i = reviews.findIndex((x) => x.path === a.path);
