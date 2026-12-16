@@ -153,7 +153,8 @@ diff:
   definition sits at the top level of that module's file
   (`app/services.py`, `app/services/__init__.py`, `index.ts`, `mod.rs`,
   or any file of a Go package's folder) or directly in that type's
-  body. A call names its
+  body, or in an object bound at the top of a file
+  (`export const http = { get() { … } }` gives `http.get`). A call names its
   function, `render()` and `_gate_expect(project, project_in)` alike.
   Hovering shows a few lines around
   the line, or the definition's first lines. A click goes to the line in

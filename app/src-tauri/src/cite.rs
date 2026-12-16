@@ -646,6 +646,12 @@ fn method_def<'a>(line: &'a str, file: &str) -> Option<Def<'a>> {
 /// The type a line opens, if it opens one: `class Shelf`, `impl Shelf`,
 /// `impl Display for Shelf`.
 fn type_on(line: &str) -> Option<&str> {
+    // `export const http = {`: an object whose methods are `http.get`.
+    if line.trim_end().ends_with('{') {
+        if let Some(d) = binding_def(line) {
+            return Some(d.name);
+        }
+    }
     let mut words = line.split_whitespace();
     while let Some(w) = words.next() {
         if !TYPES.contains(&w) {
@@ -989,7 +995,7 @@ mod tests {
         std::fs::create_dir_all(p.join("frontend/src")).unwrap();
         std::fs::write(p.join("app/services/__init__.py"), "def handle_changes(x):\n    pass\n").unwrap();
         std::fs::write(p.join("app/models/project.py"), "def handle_changes(x):\n    pass\n\nclass Other:\n    def update(self):\n        pass\n\nclass ProjectService:\n    def update(self):\n        pass\n\ndef update():\n    pass\n").unwrap();
-        std::fs::write(p.join("frontend/src/api.ts"), "export class Client {\n  async getProject(id: string): Promise<P> {\n    return x;\n  }\n}\n").unwrap();
+        std::fs::write(p.join("frontend/src/api.ts"), "export class Client {\n  async getProject(id: string): Promise<P> {\n    return x;\n  }\n}\n\nexport const http = {\n  fetchAll(url) {\n    return x;\n  },\n};\n").unwrap();
         std::fs::write(p.join("frontend/src/store.go"), "package src\n\nfunc (s *Store) Save() error {\n\treturn nil\n}\n\nfunc (q Queue) Save() error {\n\treturn nil\n}\n").unwrap();
         std::fs::write(p.join("frontend/src/shelf.rs"), "pub struct Shelf;\n\nimpl Display for Shelf {\n    fn fmt(&self) {}\n}\n\nimpl Other {\n    fn fmt(&self) {}\n}\n\nimpl Shelf {\n    fn save(&self) {}\n}\n\nfn outer() {\n    fn helper() {}\n}\n").unwrap();
         std::fs::create_dir_all(p.join("internal/store")).unwrap();
@@ -998,7 +1004,7 @@ mod tests {
         run(p, &["add", "."]);
         run(p, &["commit", "-q", "-m", "services"]);
         let heads = vec![(None, p.to_str().unwrap().to_string(), run(p, &["rev-parse", "HEAD"]))];
-        let ask: Vec<String> = ["app.services.handle_changes", "services.handle_changes", "handle_changes", "ProjectService.update", "project.ProjectService.update", "Other.update", "update", "Missing.update", "getProject", "Client.getProject", "Store.Save", "Queue::Save", "Save", "Shelf::fmt", "fmt", "1x.update", "Shelf::helper", "store.Open", "Storage.url", "storage.gate", "Storage.gate"]
+        let ask: Vec<String> = ["app.services.handle_changes", "services.handle_changes", "handle_changes", "ProjectService.update", "project.ProjectService.update", "Other.update", "update", "Missing.update", "getProject", "Client.getProject", "Store.Save", "Queue::Save", "Save", "Shelf::fmt", "fmt", "1x.update", "Shelf::helper", "store.Open", "Storage.url", "storage.gate", "Storage.gate", "http.fetchAll"]
             .iter()
             .map(|s| s.to_string())
             .collect();
@@ -1011,6 +1017,7 @@ mod tests {
         assert_eq!(at("Other.update"), Some(("app/models/project.py", 5)));
         assert_eq!(at("getProject"), Some(("frontend/src/api.ts", 2)));
         assert_eq!(at("Client.getProject"), Some(("frontend/src/api.ts", 2)));
+        assert_eq!(at("http.fetchAll"), Some(("frontend/src/api.ts", 8)));
         assert_eq!(at("Store.Save"), Some(("frontend/src/store.go", 3)));
         assert_eq!(at("Queue::Save"), Some(("frontend/src/store.go", 7)));
         assert_eq!(at("Shelf::fmt"), Some(("frontend/src/shelf.rs", 4)));
