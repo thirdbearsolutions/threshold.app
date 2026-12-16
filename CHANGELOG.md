@@ -6,11 +6,11 @@ What changed in Threshold, newest first, for anyone deciding whether to update.
 
 ### Added
 
-- More of the code your agent mentions now links: a method, a top-level constant like `export const getProject`, a name qualified by its module or class like `ProjectService.update`, and a call like `render(x)`. A name still links only when exactly one definition matches.
+- More names your agent writes in backticks now link to where they are defined in the code under review: methods, top-level constants, and calls like `render(x)`. When two classes both have an `update`, a bare `update` stays plain, and `ProjectService.update` links to that class's. Hover for the code; click to open it.
 
 ### Fixed
 
-- When a pull request's preview can't be fetched, the hover no longer blames single sign-on for a refusal that came from your network, such as a proxy. It names a cause only when GitHub's answer shows one.
+- Hovering a pull request number whose preview can't load no longer blames single sign-on when your network, such as a company proxy, blocked the request. The card now says the network answered instead of GitHub, and mentions single sign-on only when GitHub says it's required.
 
 ## 2026-12-15
 
