@@ -142,7 +142,8 @@ diff:
   `function`, `fn`, `func`, `fun`, `struct`, `enum`, `trait`,
   `interface`, `type`, `module` or `object` and the name, after
   modifiers like `export` or `pub(crate)`; a Go method
-  (`func (s *Store) Save`); a top-level `const`, `let`, `var` or `val`
+  (`func (s *Store) Save`); a Kotlin extension (`fun Shelf.reindex`,
+  which is `Shelf`'s `reindex`); a top-level `const`, `let`, `var` or `val`
   binding (`export const getProject = …`); or, in JavaScript,
   TypeScript, Java, C#, C, C++, Objective-C, Dart and Groovy, a method
   written `getProject(id) {` with the `{` on the same line (in the C

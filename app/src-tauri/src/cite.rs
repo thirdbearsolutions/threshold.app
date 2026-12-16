@@ -566,11 +566,21 @@ fn keyword_def(line: &str) -> Option<Def<'_>> {
             }
         }
         let mut next = words.next()?;
-        // `enum class Foo`: the name follows the last keyword.
-        while DEFINES.contains(&next) {
+        // `enum class Foo`: the name follows the last keyword; `fun <T>
+        // List<T>.first()`: type parameters come first.
+        while DEFINES.contains(&next) || next.starts_with('<') {
             next = words.next()?;
         }
         let name = ident_prefix(next);
+        // `fun Shelf.reindex()`: Kotlin's extension defines `reindex`, for
+        // `Shelf`, not `Shelf` itself.
+        if w == "fun" {
+            let after = next[name.len()..].trim_start_matches(|c| c != '.' && c != '(');
+            if let Some(ext) = after.strip_prefix('.') {
+                let method = ident_prefix(ext);
+                return (!method.is_empty() && !name.is_empty()).then_some(Def { name: method, owner: Some(name) });
+            }
+        }
         return (!name.is_empty()).then_some(Def { name, owner: None });
     }
     None
@@ -634,7 +644,12 @@ fn method_def<'a>(line: &'a str, file: &str) -> Option<Def<'a>> {
     // modifier before it; `FOR_EACH_BOOK(b, s) {` and `TEST(a, b) {` are
     // macros being used.
     let typed = matches!(ext.as_str(), "c" | "h" | "cc" | "cpp" | "cxx" | "hpp" | "hh" | "m" | "mm" | "java" | "cs");
+    // A constructor (`public Foo(int x) {`, Dart's `Thing(this.x) {`,
+    // C++'s `Shelf::Shelf() {`) is its class, not a second definition of
+    // it: a capitalised name with nothing but modifiers before it.
+    let constructor = owner == Some(name) || (name.starts_with(|c: char| c.is_ascii_uppercase()) && words.iter().all(|w| is_modifier(w)));
     let fine = name.len() == last.len()
+        && !constructor
         && is_identifier(name)
         && !STATEMENTS.contains(&name)
         && (!typed || !words.is_empty())
@@ -645,13 +660,26 @@ fn method_def<'a>(line: &'a str, file: &str) -> Option<Def<'a>> {
 
 /// The type a line opens, if it opens one: `class Shelf`, `impl Shelf`,
 /// `impl Display for Shelf`.
-fn type_on(line: &str) -> Option<&str> {
+fn type_on(line: &str) -> Option<String> {
     // `export const http = {`: an object whose methods are `http.get`.
     if line.trim_end().ends_with('{') {
         if let Some(d) = binding_def(line) {
-            return Some(d.name);
+            return Some(d.name.to_string());
         }
     }
+    // Type parameters say nothing of which type it is: `impl<K, V> Map<K, V>`
+    // reads as `impl Map`.
+    let mut plain = String::with_capacity(line.len());
+    let mut depth = 0usize;
+    for c in line.chars() {
+        match c {
+            '<' => depth += 1,
+            '>' if depth > 0 => depth -= 1,
+            _ if depth == 0 => plain.push(c),
+            _ => {}
+        }
+    }
+    let line = plain.as_str();
     let mut words = line.split_whitespace();
     while let Some(w) = words.next() {
         if !TYPES.contains(&w) {
@@ -667,13 +695,12 @@ fn type_on(line: &str) -> Option<&str> {
         if w == "impl" {
             // `impl<T> Trait for Type`: the type after `for`, else the first.
             let rest: Vec<&str> = std::iter::once(next).chain(words).collect();
-            let rest: Vec<&str> = rest.into_iter().skip_while(|x| x.starts_with('<')).collect();
             let at = rest.iter().position(|x| *x == "for").map_or(0, |i| i + 1);
             let name = ident_prefix(rest.get(at)?);
-            return (!name.is_empty()).then_some(name);
+            return (!name.is_empty()).then(|| name.to_string());
         }
         let name = ident_prefix(next);
-        return (!name.is_empty()).then_some(name);
+        return (!name.is_empty()).then(|| name.to_string());
     }
     None
 }
@@ -739,6 +766,25 @@ fn text_at(repo: &str, head: &str, file: &str) -> Option<String> {
     git_quiet(repo, &["show", &format!("{head}:{file}")])
 }
 
+/// The files at `head` (the working tree for no head) that hold the word
+/// `word`.
+fn files_naming(repo: &str, head: &str, word: &str) -> std::collections::HashSet<String> {
+    let mut args = vec!["grep", "-z", "-l", "-I", "-w", "-F", "--no-color", "-e", word];
+    if head.is_empty() {
+        args.push("--untracked");
+    } else {
+        args.push(head);
+    }
+    args.push("--");
+    let prefix = format!("{head}:");
+    git_quiet(repo, &args)
+        .unwrap_or_default()
+        .split('\0')
+        .filter(|f| !f.is_empty())
+        .map(|f| if head.is_empty() { f.to_string() } else { f.strip_prefix(&prefix).unwrap_or(f).to_string() })
+        .collect()
+}
+
 /// The type whose body holds line `line` of `text`: the nearest type
 /// opened above it, less indented than it.
 fn enclosing_type(text: &str, line: u64) -> Option<String> {
@@ -753,7 +799,7 @@ fn enclosing_type(text: &str, line: u64) -> Option<String> {
         !(t.is_empty() || t == "{" || t.starts_with("//") || t.starts_with('#') || t.starts_with("/*") || t.starts_with('*'))
     };
     let block = lines[..at].iter().rev().filter(code).find(|l| indent_of(l) < own)?;
-    type_on(block).map(str::to_string)
+    type_on(block)
 }
 
 /// For each of `names`, its definition, when the review's repos have
@@ -771,7 +817,7 @@ fn resolve_names(heads: &[(Option<String>, String, String)], names: &[String]) -
     wanted.sort_unstable();
     wanted.dedup();
     let alternation = wanted.join("|");
-    let keyword = format!("^[[:space:]]*(({MODIFIERS})[[:space:]]+)*({})[[:space:]]+({alternation})([^A-Za-z0-9_]|$)", DEFINES.join("|"));
+    let keyword = format!("^[[:space:]]*(({MODIFIERS})[[:space:]]+)*({})[[:space:]]+(<[^>]*>[[:space:]]*)?([A-Za-z_][A-Za-z0-9_<>,]*\\.)?({alternation})([^A-Za-z0-9_]|$)", DEFINES.join("|"));
     let receiver = format!("^[[:space:]]*func[[:space:]]*\\([^)]*\\)[[:space:]]*({alternation})([^A-Za-z0-9_]|$)");
     let binding = format!("^(({MODIFIERS})[[:space:]]+)*({})[[:space:]]+({alternation})[[:space:]]*[:=]", BINDS.join("|"));
     let method = format!("^[[:space:]]*([@A-Za-z_][]A-Za-z0-9_<>,.?*&:[]*[[:space:]]+)*[*&]*([A-Za-z_][A-Za-z0-9_]*::)*({alternation})[[:space:]]*(<[^>]*>)?[[:space:]]*\\([^()]*\\)[^{{}};=()]*\\{{[[:space:]]*$");
@@ -806,8 +852,11 @@ fn resolve_names(heads: &[(Option<String>, String, String)], names: &[String]) -
             });
         }
     }
-    // Each file read once, for the types around its methods.
+    // Each file read once, for the types around its methods, and only a
+    // file that names the type at all: one grep per type, not one read
+    // per candidate.
     let mut texts: HashMap<(String, String, String), Option<String>> = HashMap::new();
+    let mut naming: HashMap<(String, String, String), std::collections::HashSet<String>> = HashMap::new();
     let mut out = HashMap::new();
     for (asked, qual, last) in asked {
         let Some(found) = seen.get(last) else { continue };
@@ -826,6 +875,10 @@ fn resolve_names(heads: &[(Option<String>, String, String)], names: &[String]) -
                     }
                     if f.owner.as_deref() == Some(*ty) {
                         return true;
+                    }
+                    let mentions = naming.entry((f.repo.clone(), f.head.clone(), ty.to_string())).or_insert_with(|| files_naming(&f.repo, &f.head, ty));
+                    if !mentions.contains(&f.file) {
+                        return false;
                     }
                     let text = texts.entry((f.repo.clone(), f.head.clone(), f.file.clone())).or_insert_with(|| text_at(&f.repo, &f.head, &f.file));
                     text.as_deref().and_then(|t| enclosing_type(t, f.place.line)).as_deref() == Some(*ty)
@@ -962,6 +1015,9 @@ mod tests {
         assert_eq!(d("    public Project getProject(String id) throws IOException {", "P.java"), named("getProject"));
         assert_eq!(d("func (s *ProjectService) Update(ctx context.Context) error {", "svc.go"), Some(("Update".into(), Some("ProjectService".into()))));
         assert_eq!(d("fun update(x: Int): Int {", "a.kt"), named("update"));
+        assert_eq!(d("fun Shelf.reindex(from: Int) {", "a.kt"), Some(("reindex".into(), Some("Shelf".into()))));
+        assert_eq!(d("fun <T> List<T>.second(): T {", "a.kt"), Some(("second".into(), Some("List".into()))));
+        assert_eq!(d("class Book(val t: String) {", "a.kt"), named("Book"));
         assert_eq!(d("static int count_books(const char *name, struct shelf *s) {", "shelf.c"), named("count_books"));
         assert_eq!(d("void Shelf::reindex(int from) {", "shelf.cpp"), Some(("reindex".into(), Some("Shelf".into()))));
         assert_eq!(d("    @Override public String toString() {", "A.java"), named("toString"));
@@ -981,6 +1037,10 @@ mod tests {
             ("const same == 1", "a.ts"),
             ("  FOR_EACH_BOOK(book, *this) {", "shelf.cpp"),
             ("TEST(Shelf, Sorts) {", "shelf_test.cc"),
+            ("    public Foo(int x) {", "Foo.java"),
+            ("    public Bar() {", "Bar.cs"),
+            ("  Thing(this.x) {", "thing.dart"),
+            ("Shelf::Shelf(int n) {", "shelf.cpp"),
         ] {
             assert_eq!(defined_on(line, file), None, "{line}");
         }
@@ -997,14 +1057,15 @@ mod tests {
         std::fs::write(p.join("app/models/project.py"), "def handle_changes(x):\n    pass\n\nclass Other:\n    def update(self):\n        pass\n\nclass ProjectService:\n    def update(self):\n        pass\n\ndef update():\n    pass\n").unwrap();
         std::fs::write(p.join("frontend/src/api.ts"), "export class Client {\n  async getProject(id: string): Promise<P> {\n    return x;\n  }\n}\n\nexport const http = {\n  fetchAll(url) {\n    return x;\n  },\n};\n").unwrap();
         std::fs::write(p.join("frontend/src/store.go"), "package src\n\nfunc (s *Store) Save() error {\n\treturn nil\n}\n\nfunc (q Queue) Save() error {\n\treturn nil\n}\n").unwrap();
-        std::fs::write(p.join("frontend/src/shelf.rs"), "pub struct Shelf;\n\nimpl Display for Shelf {\n    fn fmt(&self) {}\n}\n\nimpl Other {\n    fn fmt(&self) {}\n}\n\nimpl Shelf {\n    fn save(&self) {}\n}\n\nfn outer() {\n    fn helper() {}\n}\n").unwrap();
+        std::fs::write(p.join("frontend/src/shelf.rs"), "pub struct Shelf;\n\nimpl<K, V> Map<K, V> {\n    fn put(&self) {}\n}\n\nimpl Display for Shelf {\n    fn fmt(&self) {}\n}\n\nimpl Other {\n    fn fmt(&self) {}\n}\n\nimpl Shelf {\n    fn save(&self) {}\n}\n\nfn outer() {\n    fn helper() {}\n}\n").unwrap();
+        std::fs::write(p.join("frontend/src/book.kt"), "class Book(val t: String) {\n}\n\nfun Book.title(): String {\n    return t\n}\n").unwrap();
         std::fs::create_dir_all(p.join("internal/store")).unwrap();
         std::fs::write(p.join("internal/store/api.go"), "package store\n\nfunc Open() error {\n\treturn nil\n}\n").unwrap();
         std::fs::write(p.join("app/storage.py"), "class Storage:\n    def url(self):\n        pass\n\n    def gate(self):\n        pass\n\ndef gate():\n    pass\n\nif __name__ == '__main__':\n    def url():\n        pass\n").unwrap();
         run(p, &["add", "."]);
         run(p, &["commit", "-q", "-m", "services"]);
         let heads = vec![(None, p.to_str().unwrap().to_string(), run(p, &["rev-parse", "HEAD"]))];
-        let ask: Vec<String> = ["app.services.handle_changes", "services.handle_changes", "handle_changes", "ProjectService.update", "project.ProjectService.update", "Other.update", "update", "Missing.update", "getProject", "Client.getProject", "Store.Save", "Queue::Save", "Save", "Shelf::fmt", "fmt", "1x.update", "Shelf::helper", "store.Open", "Storage.url", "storage.gate", "Storage.gate", "http.fetchAll"]
+        let ask: Vec<String> = ["app.services.handle_changes", "services.handle_changes", "handle_changes", "ProjectService.update", "project.ProjectService.update", "Other.update", "update", "Missing.update", "getProject", "Client.getProject", "Store.Save", "Queue::Save", "Save", "Shelf::fmt", "fmt", "1x.update", "Shelf::helper", "store.Open", "Storage.url", "storage.gate", "Storage.gate", "http.fetchAll", "Map::put", "Book", "Book.title"]
             .iter()
             .map(|s| s.to_string())
             .collect();
@@ -1020,7 +1081,13 @@ mod tests {
         assert_eq!(at("http.fetchAll"), Some(("frontend/src/api.ts", 8)));
         assert_eq!(at("Store.Save"), Some(("frontend/src/store.go", 3)));
         assert_eq!(at("Queue::Save"), Some(("frontend/src/store.go", 7)));
-        assert_eq!(at("Shelf::fmt"), Some(("frontend/src/shelf.rs", 4)));
+        assert_eq!(at("Shelf::fmt"), Some(("frontend/src/shelf.rs", 8)));
+        assert_eq!(at("Map::put"), Some(("frontend/src/shelf.rs", 4)));
+        assert_eq!(at("Book"), Some(("frontend/src/book.kt", 1)));
+        assert_eq!(at("Book.title"), Some(("frontend/src/book.kt", 4)));
+        // Asked on its own, not alongside `Book`.
+        let alone = resolve_names(&heads, &["Book.title".to_string()]);
+        assert_eq!(alone.get("Book.title").map(|p| p.line), Some(4));
         assert_eq!(at("store.Open"), Some(("internal/store/api.go", 3)));
         // Under `if __name__`, not inside the class.
         assert_eq!(at("Storage.url"), Some(("app/storage.py", 2)));

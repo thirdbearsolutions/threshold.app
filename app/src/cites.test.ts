@@ -113,6 +113,7 @@ test("qualified names, calls with arguments, and what could be a file or a name"
   ]);
   assert.deepEqual(codeRefs("utils.py:3")[0], { kind: "path", path: "utils.py", line: 3 });
   assert.deepEqual(codeRefs("export.csv"), [{ kind: "path", path: "export.csv", line: null }]);
+  for (const t of ["Response.json", "logger.log", "mutex.lock"]) assert.equal(codeRefs(t).at(-1)?.kind, "name", t);
   assert.deepEqual(codeRefs("getProject"), [{ kind: "name", name: "getProject" }]);
   // Code, not a reference.
   for (const t of ['print("hi")', "f(g(x))", "a.b = c", "foo(x) + bar(y)", "only=", "frontend/src"]) {
