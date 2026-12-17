@@ -145,7 +145,18 @@ if [ "$finish" = 1 ]; then
     if pgrep -x "$bin" >/dev/null; then echo "$app: still running; staged build waits"; continue; fi
     commit="$(cut -f1 "$STAGED/$app")"
     echo "==> $app: installing the staged build ($commit)"
-    place "$app" "$STAGED/$app.app" "$commit" || exit 1
+    if ! place "$app" "$STAGED/$app.app" "$commit"; then
+      # A staged build that won't copy cleanly won't next time either, and
+      # scripts/auto-install.sh would retry it every few seconds. Drop it,
+      # and reopen the app (still the old build) if it quit to update.
+      rm -rf "$STAGED/$app.app" "$STAGED/$app"
+      echo "$app: dropped the staged build; run scripts/install.sh to build and install again" >&2
+      if [ -e "$STAGED/$app.restart" ]; then
+        rm -f "$STAGED/$app.restart"
+        open "/Applications/$(conf "$app" productName).app"
+      fi
+      exit 1
+    fi
     rm -rf "$STAGED/$app.app" "$STAGED/$app"
     if [ -e "$STAGED/$app.restart" ]; then
       rm -f "$STAGED/$app.restart"
