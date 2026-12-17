@@ -2,6 +2,12 @@
 
 What changed in Threshold, newest first, for anyone deciding whether to update.
 
+## 2026-12-17
+
+### Fixed
+
+- `scripts/install.sh` no longer reports a good install as failed ("installed binary does not match"). The open app reopens afterwards, and your agent's instructions are updated as part of the install again.
+
 ## 2026-12-16
 
 ### Added

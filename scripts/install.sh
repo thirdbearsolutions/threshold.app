@@ -206,8 +206,11 @@ for app in $apps; do
   echo "==> $name: installing to $dest"
   place "$app" "$built" "$commit"
 
-  if ! cmp -s "$dest/Contents/MacOS/$bin" "$ROOT/target/release/$bin"; then
-    echo "$name: installed binary does not match target/release/$bin" >&2
+  # Compare with the bundle that was copied, not target/release/$bin: the
+  # bundler strips and re-signs the binary it puts in the .app, so those
+  # two never match even after a good install.
+  if ! cmp -s "$dest/Contents/MacOS/$bin" "$built/Contents/MacOS/$bin"; then
+    echo "$name: installed binary does not match the build in $built" >&2
     exit 1
   fi
 
