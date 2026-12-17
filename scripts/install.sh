@@ -118,12 +118,21 @@ place() { # place <app> <bundle> <commit>
   name="$(conf "$app" productName)"
   bin="$(binary_name "$app")"
   dest="/Applications/$name.app"
-  rm -rf "$dest.installing"
-  ditto "$from" "$dest.installing"
-  rm -rf "$dest"
-  mv "$dest.installing" "$dest"
-  "$LSREGISTER" -f "$dest"
-  mkdir -p "$LEDGER"
+  # Called as `place … || …`, so set -e doesn't stop it: each step says so.
+  rm -rf "$dest.installing" || return 1
+  ditto "$from" "$dest.installing" || return 1
+  # Check the copy against the bundle it came from (not target/release/$bin,
+  # which the bundler's signing changes) before it replaces the installed
+  # app or is recorded as installed.
+  if ! cmp -s "$dest.installing/Contents/MacOS/$bin" "$from/Contents/MacOS/$bin"; then
+    rm -rf "$dest.installing"
+    echo "$name: the copy in /Applications doesn't match the build in $from; the installed app was left as it was" >&2
+    return 1
+  fi
+  rm -rf "$dest" || return 1
+  mv "$dest.installing" "$dest" || return 1
+  "$LSREGISTER" -f "$dest" || return 1
+  mkdir -p "$LEDGER" || return 1
   echo "$commit $(shasum -a 256 "$dest/Contents/MacOS/$bin" | cut -d' ' -f1)" > "$LEDGER/$app"
 }
 
@@ -136,7 +145,7 @@ if [ "$finish" = 1 ]; then
     if pgrep -x "$bin" >/dev/null; then echo "$app: still running; staged build waits"; continue; fi
     commit="$(cut -f1 "$STAGED/$app")"
     echo "==> $app: installing the staged build ($commit)"
-    place "$app" "$STAGED/$app.app" "$commit"
+    place "$app" "$STAGED/$app.app" "$commit" || exit 1
     rm -rf "$STAGED/$app.app" "$STAGED/$app"
     if [ -e "$STAGED/$app.restart" ]; then
       rm -f "$STAGED/$app.restart"
@@ -204,13 +213,8 @@ for app in $apps; do
   fi
 
   echo "==> $name: installing to $dest"
-  place "$app" "$built" "$commit"
-
-  # Compare with the bundle that was copied, not target/release/$bin: the
-  # bundler strips and re-signs the binary it puts in the .app, so those
-  # two never match even after a good install.
-  if ! cmp -s "$dest/Contents/MacOS/$bin" "$built/Contents/MacOS/$bin"; then
-    echo "$name: installed binary does not match the build in $built" >&2
+  if ! place "$app" "$built" "$commit"; then
+    [ "$was_running" = 0 ] || open "$dest"
     exit 1
   fi
 

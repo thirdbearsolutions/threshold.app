@@ -6,7 +6,7 @@ What changed in Threshold, newest first, for anyone deciding whether to update.
 
 ### Fixed
 
-- `scripts/install.sh` no longer reports a good install as failed ("installed binary does not match"). The open app reopens afterwards, and your agent's instructions are updated as part of the install again.
+- Installing from source with `scripts/install.sh` no longer ends with "installed binary does not match" after a good install. If Threshold was open, it reopens, and your agent's instructions are updated too. If you saw that error, the app was installed; run `scripts/install-skill.sh` to update the instructions.
 
 ## 2026-12-16
 
