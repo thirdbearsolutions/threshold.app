@@ -18,6 +18,11 @@
       "source": "/blog/:path*",
       "destination": "https://blog.thresholdreviews.com/:path*",
       "permanent": true
+    },
+    {
+      "source": "/downloads/Threshold_0.1.0_aarch64.dmg",
+      "destination": "https://github.com/thirdbearsolutions/threshold.app/releases/download/v0.1.0/Threshold_0.1.0_aarch64.dmg",
+      "permanent": false
     }
   ]
 }
