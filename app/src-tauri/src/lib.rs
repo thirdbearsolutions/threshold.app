@@ -2648,4 +2648,41 @@ mod tests {
         assert_eq!(code, Some(1));
         assert!(said.contains("Cargo.toml says 7"), "{said}");
     }
+
+    /// scripts/build-git.sh moves on from a host that 404s the tarball or
+    /// serves other bytes, and stops, naming every host, when none serves
+    /// the pinned checksum. Nothing is built from a file that failed it.
+    #[cfg(unix)]
+    #[test]
+    fn the_git_build_tries_each_host_and_accepts_only_the_pinned_tarball() {
+        use std::process::Command;
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let tmp = tempfile::tempdir().unwrap();
+        let script = tmp.path().join("scripts/build-git.sh");
+        std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+        std::fs::copy(root.join("scripts/build-git.sh"), &script).unwrap();
+        let text = std::fs::read_to_string(&script).unwrap();
+        let version = text.lines().find_map(|l| l.strip_prefix("VERSION=")).unwrap();
+        let tarball = format!("git-{version}.tar.xz");
+
+        let missing = tmp.path().join("missing");
+        let wrong = tmp.path().join("wrong");
+        std::fs::create_dir_all(&wrong).unwrap();
+        std::fs::write(wrong.join(&tarball), b"not git").unwrap();
+        let mirrors = format!("file://{} file://{}/", missing.display(), wrong.display());
+        let out = Command::new("bash")
+            .arg(&script)
+            .env("THRESHOLD_GIT_MIRRORS", &mirrors)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert_eq!(out.status.code(), Some(1), "{said}");
+        assert!(said.contains(&format!("{}/{tarball}: could not download", missing.display())), "{said}");
+        assert!(said.contains(&format!("{}/{tarball}: checksum doesn't match", wrong.display())), "{said}");
+        assert!(said.contains("no host served"), "{said}");
+        assert!(!tmp.path().join("app/src-tauri/binaries/git").exists());
+
+        // The default list starts with the CDN, which still serves the file.
+        assert!(text.contains("MIRRORS=\"${THRESHOLD_GIT_MIRRORS:-https://cdn.kernel.org/"), "{text}");
+    }
 }

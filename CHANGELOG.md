@@ -2,6 +2,12 @@
 
 What changed in Threshold, newest first, for anyone deciding whether to update.
 
+## 2026-12-17
+
+### Fixed
+
+- Building Threshold from source no longer stops at "downloading" when one kernel.org host stops serving the git release it carries. It now tries each of kernel.org's hosts in turn and keeps the first copy whose checksum matches.
+
 ## 2026-12-16
 
 ### Added

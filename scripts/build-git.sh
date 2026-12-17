@@ -9,6 +9,11 @@
 #
 #   scripts/build-git.sh           build if missing
 #   scripts/build-git.sh --force   rebuild
+#
+# The tarball is fetched from the first of kernel.org's hosts that serves
+# it with the pinned checksum, so one host losing the file doesn't stop a
+# build. THRESHOLD_GIT_MIRRORS (space-separated base URLs) replaces that
+# list; the checksum still decides what is accepted.
 set -euo pipefail
 
 VERSION=2.56.0
@@ -25,9 +30,34 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 TARBALL="git-$VERSION.tar.xz"
 
+MIRRORS="${THRESHOLD_GIT_MIRRORS:-https://cdn.kernel.org/pub/software/scm/git https://www.kernel.org/pub/software/scm/git https://mirrors.edge.kernel.org/pub/software/scm/git}"
+
+sha256_of() {
+  if command -v shasum >/dev/null; then shasum -a 256 "$1"; else sha256sum "$1"; fi | cut -d' ' -f1
+}
+
 echo "==> git $VERSION: downloading"
-curl -fsSL -o "$WORK/$TARBALL" "https://mirrors.edge.kernel.org/pub/software/scm/git/$TARBALL"
-echo "$SHA256  $WORK/$TARBALL" | shasum -a 256 -c - >/dev/null
+fetched=""
+for mirror in $MIRRORS; do
+  url="${mirror%/}/$TARBALL"
+  rm -f "$WORK/$TARBALL"
+  if ! curl -fsSL -o "$WORK/$TARBALL" "$url"; then
+    echo "    $url: could not download; trying the next host" >&2
+    continue
+  fi
+  if [ "$(sha256_of "$WORK/$TARBALL")" != "$SHA256" ]; then
+    echo "    $url: checksum doesn't match the pinned one; trying the next host" >&2
+    continue
+  fi
+  fetched="$url"
+  break
+done
+if [ -z "$fetched" ]; then
+  rm -f "$WORK/$TARBALL"
+  echo "git $VERSION: no host served $TARBALL with sha256 $SHA256. Tried: $MIRRORS" >&2
+  exit 1
+fi
+echo "    from $fetched"
 tar -xf "$WORK/$TARBALL" -C "$WORK"
 
 echo "==> git $VERSION: building"
