@@ -113,16 +113,20 @@ fi
 [ "$(uname)" = Darwin ] || { echo "installing into /Applications is macOS-only" >&2; exit 1; }
 
 # Put a bundle in place of the installed one and record what it is.
-# Returns 2 when the copy doesn't match the bundle (the installed app is
-# left as it was), 1 for any other failure.
+# Returns 2 when nothing changed (the installed app is as it was), and 1
+# when the app may be half done; the message says which part.
 place() { # place <app> <bundle> <commit>
   local app="$1" from="$2" commit="$3" name bin dest hash
   # Called as `place … || …`, so set -e doesn't stop it: each step says so.
-  name="$(conf "$app" productName)" && [ -n "$name" ] || return 1
-  bin="$(binary_name "$app")" && [ -n "$bin" ] || return 1
+  name="$(conf "$app" productName)" && [ -n "$name" ] || return 2
+  bin="$(binary_name "$app")" && [ -n "$bin" ] || return 2
   dest="/Applications/$name.app"
-  rm -rf "$dest.installing" || return 1
-  ditto "$from" "$dest.installing" || return 1
+  rm -rf "$dest.installing" "$dest.previous" || return 2
+  if ! ditto "$from" "$dest.installing"; then
+    rm -rf "$dest.installing"
+    echo "$name: couldn't copy the build to /Applications; the installed app was left as it was" >&2
+    return 2
+  fi
   # Check the copy against the bundle it came from before it replaces the
   # installed app or is recorded. (Not against target/release/$bin: the
   # bundler signs the copy it puts in the .app, so those never match.)
@@ -131,12 +135,28 @@ place() { # place <app> <bundle> <commit>
     echo "$name: the copy in /Applications doesn't match the build in $from; the installed app was left as it was" >&2
     return 2
   fi
-  rm -rf "$dest" || return 1
-  mv "$dest.installing" "$dest" || return 1
-  # Record it as soon as it's in place, so --check tells the truth even if
-  # a later step fails.
-  hash="$(shasum -a 256 "$dest/Contents/MacOS/$bin")" || return 1
-  mkdir -p "$LEDGER" && echo "$commit ${hash%% *}" > "$LEDGER/$app" || return 1
+  # Swap, keeping the old app until the new one is in place.
+  if [ -e "$dest" ] && ! mv "$dest" "$dest.previous"; then
+    rm -rf "$dest.installing"
+    echo "$name: couldn't move the installed app aside; it was left as it was" >&2
+    return 2
+  fi
+  if ! mv "$dest.installing" "$dest"; then
+    rm -rf "$dest.installing"
+    if [ ! -e "$dest.previous" ] || mv "$dest.previous" "$dest"; then
+      echo "$name: couldn't put the new build in place; the installed app was left as it was" >&2
+      return 2
+    fi
+    echo "$name: couldn't put the new build in place, nor the old one back: it is at $dest.previous" >&2
+    return 1
+  fi
+  rm -rf "$dest.previous"
+  # Record it as soon as it's in place, so --check tells the truth.
+  if ! { hash="$(shasum -a 256 "$dest/Contents/MacOS/$bin")" && mkdir -p "$LEDGER" &&
+         echo "$commit ${hash%% *}" > "$LEDGER/$app"; }; then
+    echo "$name: installed, but not recorded; scripts/install.sh --check can't vouch for it" >&2
+    return 1
+  fi
   # Only refreshes Launch Services; the app is installed either way.
   "$LSREGISTER" -f "$dest" || echo "$name: installed, but lsregister failed" >&2
 }
@@ -152,20 +172,15 @@ if [ "$finish" = 1 ]; then
     echo "==> $app: installing the staged build ($commit)"
     rc=0
     place "$app" "$STAGED/$app.app" "$commit" || rc=$?
-    if [ "$rc" = 1 ]; then
-      echo "$app: the staged build wasn't installed and is kept" >&2
-      exit 1
-    fi
-    if [ "$rc" = 2 ]; then
-      # The copy doesn't match the staged build, and the installed app is
-      # untouched. A copy that fails this way will fail again, and
-      # scripts/auto-install.sh would retry it every few seconds. Drop it,
-      # and reopen the app (still the old build) if it quit to update.
+    if [ "$rc" != 0 ]; then
+      # Drop the staged build rather than keep it: scripts/auto-install.sh
+      # would retry it every few seconds, and a failure here mostly repeats.
+      # If the app quit to update and is untouched, reopen it.
       rm -rf "$STAGED/$app.app" "$STAGED/$app"
       echo "$app: dropped the staged build; run scripts/install.sh to build and install again" >&2
       if [ -e "$STAGED/$app.restart" ]; then
         rm -f "$STAGED/$app.restart"
-        open "/Applications/$(conf "$app" productName).app"
+        [ "$rc" != 2 ] || open "/Applications/$(conf "$app" productName).app"
       fi
       exit 1
     fi
