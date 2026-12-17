@@ -2683,16 +2683,19 @@ mod tests {
         assert!(said.contains("THRESHOLD_GIT_MIRRORS"), "{said}");
         assert!(!tmp.path().join("app/src-tauri/binaries/git").exists());
 
-        // Every host unreachable reads as a network problem, not a checksum one.
-        let out = Command::new("bash")
-            .arg(&script)
-            .env("THRESHOLD_GIT_MIRRORS", format!("file://{}", missing.display()))
-            .output()
-            .unwrap();
-        let said = String::from_utf8_lossy(&out.stderr).into_owned();
-        assert_eq!(out.status.code(), Some(1), "{said}");
-        assert!(said.contains("couldn't download"), "{said}");
+        // A host without the file is named as such, and one that can't be
+        // reached reads as a network problem; neither blames the checksum.
+        let run = |mirrors: String| {
+            let out = Command::new("bash").arg(&script).env("THRESHOLD_GIT_MIRRORS", mirrors).output().unwrap();
+            (out.status.code(), String::from_utf8_lossy(&out.stderr).into_owned())
+        };
+        let (code, said) = run(format!("file://{}", missing.display()));
+        assert_eq!(code, Some(1), "{said}");
+        assert!(said.contains("don't have"), "{said}");
         assert!(!said.contains("pinned sha256"), "{said}");
+        let (code, said) = run("http://127.0.0.1:1".into());
+        assert_eq!(code, Some(1), "{said}");
+        assert!(said.contains("couldn't reach any host"), "{said}");
 
         // The default list starts with the CDN, which still serves the file.
         assert!(text.contains("DEFAULT_MIRRORS=\"https://cdn.kernel.org/"), "{text}");

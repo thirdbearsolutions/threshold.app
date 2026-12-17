@@ -42,16 +42,19 @@ sha256_of() {
 
 echo "==> git $VERSION: downloading"
 fetched=""
-unreachable=0
+missing=0
 mismatched=0
 for mirror in $MIRRORS; do
   url="${mirror%/}/$TARBALL"
   rm -f "$WORK/$TARBALL"
   # A host that stalls is given up on (no connection in 15s, or under
   # 1 KB/s for 30s), so the next one gets its turn.
-  if ! curl -fsSL --connect-timeout 15 --speed-limit 1024 --speed-time 30 -o "$WORK/$TARBALL" "$url"; then
+  rc=0
+  curl -fsSL --connect-timeout 15 --speed-limit 1024 --speed-time 30 -o "$WORK/$TARBALL" "$url" || rc=$?
+  if [ "$rc" != 0 ]; then
     echo "    $url: could not download; trying the next host" >&2
-    unreachable=$((unreachable + 1))
+    # 22: the host answered with an HTTP error, such as 404. 37: no such file://.
+    if [ "$rc" = 22 ] || [ "$rc" = 37 ]; then missing=$((missing + 1)); fi
     continue
   fi
   got="$(sha256_of "$WORK/$TARBALL")"
@@ -65,10 +68,12 @@ for mirror in $MIRRORS; do
 done
 if [ -z "$fetched" ]; then
   rm -f "$WORK/$TARBALL"
-  if [ "$mismatched" = 0 ]; then
-    echo "git $VERSION: couldn't download $TARBALL from any host above. Check this machine can reach kernel.org (network, proxy, firewall)." >&2
-  else
+  if [ "$mismatched" != 0 ]; then
     echo "git $VERSION: no host above served $TARBALL with the pinned sha256 $SHA256." >&2
+  elif [ "$missing" != 0 ]; then
+    echo "git $VERSION: the hosts above that answered don't have $TARBALL." >&2
+  else
+    echo "git $VERSION: couldn't reach any host above. Check this machine's network access to them (proxy, firewall)." >&2
   fi
   echo "If you have the tarball or a mirror, set THRESHOLD_GIT_MIRRORS to the space-separated directories that hold it (https://… or file:///…) and run this again." >&2
   exit 1
