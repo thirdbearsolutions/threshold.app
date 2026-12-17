@@ -113,27 +113,32 @@ fi
 [ "$(uname)" = Darwin ] || { echo "installing into /Applications is macOS-only" >&2; exit 1; }
 
 # Put a bundle in place of the installed one and record what it is.
+# Returns 2 when the copy doesn't match the bundle (the installed app is
+# left as it was), 1 for any other failure.
 place() { # place <app> <bundle> <commit>
-  local app="$1" from="$2" commit="$3" name bin dest
-  name="$(conf "$app" productName)"
-  bin="$(binary_name "$app")"
-  dest="/Applications/$name.app"
+  local app="$1" from="$2" commit="$3" name bin dest hash
   # Called as `place … || …`, so set -e doesn't stop it: each step says so.
+  name="$(conf "$app" productName)" && [ -n "$name" ] || return 1
+  bin="$(binary_name "$app")" && [ -n "$bin" ] || return 1
+  dest="/Applications/$name.app"
   rm -rf "$dest.installing" || return 1
   ditto "$from" "$dest.installing" || return 1
-  # Check the copy against the bundle it came from (not target/release/$bin,
-  # which the bundler's signing changes) before it replaces the installed
-  # app or is recorded as installed.
+  # Check the copy against the bundle it came from before it replaces the
+  # installed app or is recorded. (Not against target/release/$bin: the
+  # bundler signs the copy it puts in the .app, so those never match.)
   if ! cmp -s "$dest.installing/Contents/MacOS/$bin" "$from/Contents/MacOS/$bin"; then
     rm -rf "$dest.installing"
     echo "$name: the copy in /Applications doesn't match the build in $from; the installed app was left as it was" >&2
-    return 1
+    return 2
   fi
   rm -rf "$dest" || return 1
   mv "$dest.installing" "$dest" || return 1
-  "$LSREGISTER" -f "$dest" || return 1
-  mkdir -p "$LEDGER" || return 1
-  echo "$commit $(shasum -a 256 "$dest/Contents/MacOS/$bin" | cut -d' ' -f1)" > "$LEDGER/$app"
+  # Record it as soon as it's in place, so --check tells the truth even if
+  # a later step fails.
+  hash="$(shasum -a 256 "$dest/Contents/MacOS/$bin")" || return 1
+  mkdir -p "$LEDGER" && echo "$commit ${hash%% *}" > "$LEDGER/$app" || return 1
+  # Only refreshes Launch Services; the app is installed either way.
+  "$LSREGISTER" -f "$dest" || echo "$name: installed, but lsregister failed" >&2
 }
 
 if [ "$finish" = 1 ]; then
@@ -145,8 +150,15 @@ if [ "$finish" = 1 ]; then
     if pgrep -x "$bin" >/dev/null; then echo "$app: still running; staged build waits"; continue; fi
     commit="$(cut -f1 "$STAGED/$app")"
     echo "==> $app: installing the staged build ($commit)"
-    if ! place "$app" "$STAGED/$app.app" "$commit"; then
-      # A staged build that won't copy cleanly won't next time either, and
+    rc=0
+    place "$app" "$STAGED/$app.app" "$commit" || rc=$?
+    if [ "$rc" = 1 ]; then
+      echo "$app: the staged build wasn't installed and is kept" >&2
+      exit 1
+    fi
+    if [ "$rc" = 2 ]; then
+      # The copy doesn't match the staged build, and the installed app is
+      # untouched. A copy that fails this way will fail again, and
       # scripts/auto-install.sh would retry it every few seconds. Drop it,
       # and reopen the app (still the old build) if it quit to update.
       rm -rf "$STAGED/$app.app" "$STAGED/$app"
@@ -224,8 +236,12 @@ for app in $apps; do
   fi
 
   echo "==> $name: installing to $dest"
-  if ! place "$app" "$built" "$commit"; then
-    [ "$was_running" = 0 ] || open "$dest"
+  rc=0
+  place "$app" "$built" "$commit" || rc=$?
+  if [ "$rc" != 0 ]; then
+    # Reopen only the untouched old app; after another failure it may be
+    # half replaced.
+    [ "$rc" != 2 ] || [ "$was_running" = 0 ] || open "$dest"
     exit 1
   fi
 
