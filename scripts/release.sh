@@ -23,9 +23,10 @@
 #
 # The version comes from app/src-tauri/tauri.conf.json. To release a new
 # version, change it there, in app/package.json, Cargo.toml and
-# website/js/site.js, merge to main, run this, and then deploy the
-# website. Until the release has its .dmg, the website shows "Build from
-# source" in place of the download.
+# website/js/site.js and merge to main; the Release workflow
+# (.github/workflows/release.yml) runs this on a Mac runner. Until the
+# release has its .dmg, the website shows "Build from source" in place of
+# the download.
 
 set -euo pipefail
 

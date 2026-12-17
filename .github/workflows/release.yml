@@ -1,0 +1,47 @@
+# Publishes the Mac .dmg for a new version. Runs when a push to main
+# changes the version in app/src-tauri/tauri.conf.json, or by hand
+# (Actions → Release → Run workflow). A version already published is left
+# alone, so running it again does nothing.
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths: [app/src-tauri/tauri.conf.json]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: macos-14
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Already published?
+        id: published
+        run: |
+          if scripts/release.sh --published; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-node@v4
+        if: steps.published.outputs.skip != 'true'
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - uses: Swatinem/rust-cache@v2
+        if: steps.published.outputs.skip != 'true'
+
+      - name: Build and publish
+        if: steps.published.outputs.skip != 'true'
+        run: scripts/release.sh

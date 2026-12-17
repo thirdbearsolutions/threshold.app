@@ -404,12 +404,17 @@ says "Build from source" instead. To release:
 1. Set the same version in `app/src-tauri/tauri.conf.json`,
    `app/package.json`, `Cargo.toml` and `website/js/site.js`, and merge
    that to `main` on GitHub.
-2. On a Mac with Apple silicon, in a clean checkout of that commit, with
-   the GitHub CLI (`gh`) signed in, run `scripts/release.sh`. It builds
-   the `.dmg` from HEAD and publishes it on a new release tagged at HEAD.
-   A version is published once: if its tag is elsewhere or its release
-   already has the `.dmg`, it stops and asks for a new version.
-3. Deploy the website (it is static; `website/vercel.json`).
+2. That push runs the Release workflow (`.github/workflows/release.yml`).
+   On a macOS runner with Apple silicon it runs `scripts/release.sh`,
+   which builds the `.dmg` from that commit and publishes it on a new
+   release tagged there. A version is published once: if its tag is
+   elsewhere or its release already has the `.dmg`, it stops and asks for
+   a new version. The workflow can also be run by hand from the Actions
+   tab, and `scripts/release.sh` still works on a Mac, in a clean
+   checkout of that commit, with the GitHub CLI (`gh`) signed in.
+3. Vercel deploys `website/` on every push to `main`. The Download button
+   says "Build from source" until the release has its `.dmg`, and links
+   to it after that, with no redeploy.
 
 `scripts/release.sh --check` says whether the four versions agree and the
 website's download is this version's release (it needs node);

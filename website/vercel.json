@@ -2,5 +2,22 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "buildCommand": "",
   "outputDirectory": ".",
-  "cleanUrls": true
+  "cleanUrls": true,
+  "redirects": [
+    {
+      "source": "/blog",
+      "destination": "https://blog.thresholdreviews.com/",
+      "permanent": true
+    },
+    {
+      "source": "/blog/rss.xml",
+      "destination": "https://blog.thresholdreviews.com/rss.xml",
+      "permanent": true
+    },
+    {
+      "source": "/blog/:path*",
+      "destination": "https://blog.thresholdreviews.com/:path*",
+      "permanent": true
+    }
+  ]
 }
