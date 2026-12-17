@@ -2649,53 +2649,107 @@ mod tests {
         assert!(said.contains("Cargo.toml says 7"), "{said}");
     }
 
-    /// scripts/build-git.sh moves on from a host that 404s the tarball or
-    /// serves other bytes, and stops, naming every host, when none serves
-    /// the pinned checksum. Nothing is built from a file that failed it.
+    /// scripts/build-git.sh moves on from a host that lacks the tarball or
+    /// serves other bytes, builds from the first copy with the pinned
+    /// checksum, and says why when no host has one.
     #[cfg(unix)]
     #[test]
     fn the_git_build_tries_each_host_and_accepts_only_the_pinned_tarball() {
+        use std::os::unix::fs::PermissionsExt;
         use std::process::Command;
+        if Command::new("xz").arg("--version").output().is_err() {
+            eprintln!("skipped: no xz");
+            return;
+        }
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let tmp = tempfile::tempdir().unwrap();
-        let script = tmp.path().join("scripts/build-git.sh");
-        std::fs::create_dir_all(script.parent().unwrap()).unwrap();
-        std::fs::copy(root.join("scripts/build-git.sh"), &script).unwrap();
-        let text = std::fs::read_to_string(&script).unwrap();
-        let version = text.lines().find_map(|l| l.strip_prefix("VERSION=")).unwrap();
+        let t = tmp.path();
+        let text = std::fs::read_to_string(root.join("scripts/build-git.sh")).unwrap();
+        let version = text.lines().find_map(|l| l.strip_prefix("VERSION=")).unwrap().to_string();
         let tarball = format!("git-{version}.tar.xz");
 
-        let missing = tmp.path().join("missing");
-        let wrong = tmp.path().join("wrong");
+        // A stand-in release, and a copy of the script pinned to it.
+        let src = t.join("src");
+        std::fs::create_dir_all(src.join(format!("git-{version}"))).unwrap();
+        std::fs::write(src.join(format!("git-{version}/README")), "stand-in").unwrap();
+        let good = t.join("good");
+        std::fs::create_dir_all(&good).unwrap();
+        let made = Command::new("tar")
+            .arg("-cJf").arg(good.join(&tarball)).arg("-C").arg(&src).arg(format!("git-{version}"))
+            .status().unwrap();
+        assert!(made.success());
+        let sha = {
+            use sha2::Digest;
+            format!("{:x}", sha2::Sha256::digest(std::fs::read(good.join(&tarball)).unwrap()))
+        };
+        let pinned = text.lines().find(|l| l.starts_with("SHA256=")).unwrap();
+        let script = t.join("tree/scripts/build-git.sh");
+        std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+        std::fs::write(&script, text.replace(pinned, &format!("SHA256={sha}"))).unwrap();
+
+        // The macOS build tools, stubbed: `make` leaves a git that reports
+        // the version, `strip -o OUT IN` copies it.
+        let bin = t.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        for (name, body) in [
+            ("sysctl", "echo 1".to_string()),
+            ("make", format!("printf '#!/bin/sh\\necho git version {version}\\n' > git; chmod +x git")),
+            ("strip", "cp \"$3\" \"$2\"".to_string()),
+            ("codesign", "true".to_string()),
+        ] {
+            let p = bin.join(name);
+            std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
+        let built = t.join("tree/app/src-tauri/binaries/git");
+        let run = |mirrors: String| {
+            let mut cmd = Command::new("bash");
+            cmd.arg(&script).arg("--force").env("PATH", &path).env("THRESHOLD_GIT_MIRRORS", mirrors);
+            // A proxy would answer for 127.0.0.1 itself and hide what's tested.
+            for v in ["http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"] {
+                cmd.env_remove(v);
+            }
+            cmd.env("NO_PROXY", "*").env("no_proxy", "*");
+            let out = cmd.output().unwrap();
+            (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned()
+                + &String::from_utf8_lossy(&out.stderr))
+        };
+
+        let missing = t.join("missing");
+        let wrong = t.join("wrong");
         std::fs::create_dir_all(&wrong).unwrap();
         std::fs::write(wrong.join(&tarball), b"not git").unwrap();
-        let mirrors = format!("file://{} file://{}/", missing.display(), wrong.display());
-        let out = Command::new("bash")
-            .arg(&script)
-            .env("THRESHOLD_GIT_MIRRORS", &mirrors)
-            .output()
-            .unwrap();
-        let said = String::from_utf8_lossy(&out.stderr).into_owned();
-        assert_eq!(out.status.code(), Some(1), "{said}");
-        assert!(said.contains(&format!("{}/{tarball}: could not download", missing.display())), "{said}");
+
+        // Only wrong copies: nothing is built.
+        let (code, said) = run(format!("file://{} file://{}/", missing.display(), wrong.display()));
+        assert_eq!(code, Some(1), "{said}");
+        assert!(said.contains(&format!("{}/{tarball}: could not download (not there)", missing.display())), "{said}");
         assert!(said.contains(&format!("{}/{tarball}: got 7 bytes with sha256 ", wrong.display())), "{said}");
         assert!(said.contains("no host above served"), "{said}");
         assert!(said.contains("THRESHOLD_GIT_MIRRORS"), "{said}");
-        assert!(!tmp.path().join("app/src-tauri/binaries/git").exists());
+        assert!(!built.exists());
 
-        // A host without the file is named as such, and one that can't be
-        // reached reads as a network problem; neither blames the checksum.
-        let run = |mirrors: String| {
-            let out = Command::new("bash").arg(&script).env("THRESHOLD_GIT_MIRRORS", mirrors).output().unwrap();
-            (out.status.code(), String::from_utf8_lossy(&out.stderr).into_owned())
-        };
+        // No host has it; then none can be reached. Neither blames the checksum.
         let (code, said) = run(format!("file://{}", missing.display()));
         assert_eq!(code, Some(1), "{said}");
-        assert!(said.contains("don't have"), "{said}");
-        assert!(!said.contains("pinned sha256"), "{said}");
+        assert!(said.contains("none of the hosts above has"), "{said}");
         let (code, said) = run("http://127.0.0.1:1".into());
         assert_eq!(code, Some(1), "{said}");
-        assert!(said.contains("couldn't reach any host"), "{said}");
+        assert!(said.contains("Check this machine's network access"), "{said}");
+        assert!(!said.contains("pinned sha256"), "{said}");
+
+        // Bad hosts first, then the good one (as a plain path): built from it.
+        let (code, said) = run(format!("{} file://{} {}", missing.display(), wrong.display(), good.display()));
+        assert_eq!(code, Some(0), "{said}");
+        assert!(said.contains(&format!("from file://{}/{tarball}", good.display())), "{said}");
+        let out = Command::new(&built).arg("--version").output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), format!("git version {version}"));
+
+        // A glob in the list is taken as text, not expanded.
+        let (code, said) = run("*".into());
+        assert_eq!(code, Some(1), "{said}");
+        assert!(!said.contains("tree/"), "{said}");
 
         // The default list starts with the CDN, which still serves the file.
         assert!(text.contains("DEFAULT_MIRRORS=\"https://cdn.kernel.org/"), "{text}");
