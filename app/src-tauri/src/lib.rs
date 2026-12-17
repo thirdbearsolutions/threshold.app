@@ -2678,11 +2678,23 @@ mod tests {
         let said = String::from_utf8_lossy(&out.stderr).into_owned();
         assert_eq!(out.status.code(), Some(1), "{said}");
         assert!(said.contains(&format!("{}/{tarball}: could not download", missing.display())), "{said}");
-        assert!(said.contains(&format!("{}/{tarball}: checksum doesn't match", wrong.display())), "{said}");
-        assert!(said.contains("no host served"), "{said}");
+        assert!(said.contains(&format!("{}/{tarball}: got 7 bytes with sha256 ", wrong.display())), "{said}");
+        assert!(said.contains("no host above served"), "{said}");
+        assert!(said.contains("THRESHOLD_GIT_MIRRORS"), "{said}");
         assert!(!tmp.path().join("app/src-tauri/binaries/git").exists());
 
+        // Every host unreachable reads as a network problem, not a checksum one.
+        let out = Command::new("bash")
+            .arg(&script)
+            .env("THRESHOLD_GIT_MIRRORS", format!("file://{}", missing.display()))
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert_eq!(out.status.code(), Some(1), "{said}");
+        assert!(said.contains("couldn't download"), "{said}");
+        assert!(!said.contains("pinned sha256"), "{said}");
+
         // The default list starts with the CDN, which still serves the file.
-        assert!(text.contains("MIRRORS=\"${THRESHOLD_GIT_MIRRORS:-https://cdn.kernel.org/"), "{text}");
+        assert!(text.contains("DEFAULT_MIRRORS=\"https://cdn.kernel.org/"), "{text}");
     }
 }

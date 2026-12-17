@@ -6,7 +6,7 @@ What changed in Threshold, newest first, for anyone deciding whether to update.
 
 ### Fixed
 
-- Building Threshold from source no longer stops at "downloading" when one kernel.org host stops serving the git release it carries. It now tries each of kernel.org's hosts in turn and keeps the first copy whose checksum matches.
+- Building Threshold from source no longer stops at "downloading" when one kernel.org host stops serving the git release it carries. It now tries each of kernel.org's hosts in turn, moves on from one that fails or stalls, and keeps the first copy whose checksum matches. Behind a firewall, `THRESHOLD_GIT_MIRRORS` points it at a copy you already have.
 
 ## 2026-12-16
 
