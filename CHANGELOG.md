@@ -6,8 +6,8 @@ What changed in Threshold, newest first, for anyone deciding whether to update.
 
 ### Fixed
 
-- Installing from source with `scripts/install.sh` no longer ends with "installed binary does not match" after a good install. If Threshold was open, it reopens, and your agent's instructions are updated too. If you saw that error, the app was installed but left closed: open it, and run `scripts/install-skill.sh`.
-- Building Threshold from source no longer stops at "downloading" when one kernel.org host stops serving the git release it carries. It now tries each of kernel.org's hosts in turn, moves on from one that fails or stalls, and keeps the first copy whose checksum matches. Behind a firewall, `THRESHOLD_GIT_MIRRORS` points it at a copy you already have.
+- `scripts/install.sh` no longer reports a good install as failed ("installed binary does not match"). It now reopens Threshold if it was open, and updates the threshold-review skill your agent uses. If you saw that error, your install was fine but the skill wasn't updated: run `scripts/install-skill.sh`, and reopen Threshold.
+- Building Threshold from source no longer fails or hangs while downloading git, which the Mac app bundles so it runs without Apple's developer tools. It tries kernel.org's hosts in turn and keeps only a copy matching the checksum in THIRD_PARTY_NOTICES.md. Offline or behind a firewall, put git-2.56.0.tar.xz in a folder and run `THRESHOLD_GIT_MIRRORS=/that/folder scripts/install.sh`.
 
 ## 2026-12-16
 
