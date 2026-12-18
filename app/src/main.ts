@@ -4176,6 +4176,8 @@ function composeSpot(c: Spot): void {
   state.composingSpot = c;
   drafts.focus(spotKey(c));
   render();
+  // Under a page, the notes scroll by themselves and may be anywhere.
+  document.querySelector(".item-page.framed .chapter-composer")?.scrollIntoView({ block: "nearest" });
 }
 
 /** The comment being written, if it is about this item. */
@@ -6462,10 +6464,6 @@ addEventListener("resize", placeFrame);
 // A click in a page's frame is never seen here, only that focus went.
 addEventListener("blur", () => {
   if (state.askMenu && frameHasFocus()) closeAskMenu();
-});
-// Keys pressed in a frame stay there. Moving off it hands them back.
-document.addEventListener("mouseover", (e) => {
-  if (frameHasFocus() && !(e.target as Element).closest(".page-frame")) (document.activeElement as HTMLElement).blur();
 });
 document.addEventListener("contextmenu", onContextMenu);
 document.addEventListener("mousedown", () => { pressed = selectionNow() ?? { text: "", rects: [] }; }, true);
