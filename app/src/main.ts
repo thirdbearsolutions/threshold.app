@@ -5,7 +5,8 @@
 import type { BundlePayload, Pairing, PhoneStatus, UiPlace, Update, Chapter, ChapterState, Decision, DiffFile, DiffSize, HunkRef, LineAnchor, Mark, NotificationTarget, Pin, Place, ReviewSummary, DiffFacts, SessionEvent, Verdict } from "./api";
 import { attachmentsLabel, brokenLabel, isVideo, stepIndex } from "./media";
 import { pinState, reposLabel, shortName, type RepoView } from "./repos";
-import { activeReview, chapterStates, decide, hasSession, loadPlace, savePlace, initialRepo, initialRevision, lineAnchors, listDecisions, listReviews, fileText, loadBundle, loadDiff, markChapter, nativeNotifications, notify, openReview, phonePairing, phoneRevoke, phoneStatus, pickRepoFolder, postNote, reviewRepo, reviewSizes, sessionEvents, setArchived, deleteReview, fileImage, updateReady, restartForUpdate, approveStack, apartParts, type Apart, noteToLayer, type About, skillStatus, installSkill, revealSkill, startSample, isSample, openExternal, resolveThread, answerQuestion, saveAttachment, attachmentImage, citeCommits, citeCode, commitView, githubRemote, githubIssue, type CommitView, type Attachment, type SkillStatus } from "./api";
+import { activeReview, chapterStates, decide, hasSession, loadPlace, savePlace, initialRepo, initialRevision, lineAnchors, listDecisions, listReviews, fileText, loadBundle, loadDiff, markChapter, nativeNotifications, notify, openReview, phonePairing, phoneRevoke, phoneStatus, pickRepoFolder, postNote, reviewRepo, reviewSizes, sessionEvents, setArchived, deleteReview, fileImage, updateReady, restartForUpdate, approveStack, apartParts, type Apart, noteToLayer, type About, skillStatus, installSkill, revealSkill, startSample, isSample, openExternal, resolveThread, answerQuestion, saveAttachment, attachmentImage, citeCommits, citeCode, commitView, githubRemote, githubIssue, type CommitView, type Attachment, type SkillStatus, itemContent, markItem, revealItem, type ItemContent, type Spot } from "./api";
+import { ASKS, ASK_MENU, askRequest, clock, formLabel, formOf, itemOf, itemsOf, lineOf, notesOn, parseTable, pendingAsks, spotLabel, type AskKind, type Item, type Subject } from "./alongside";
 import { splitRequest } from "./split";
 import { listen } from "@tauri-apps/api/event";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
@@ -31,7 +32,7 @@ import { qName, questionsOf, type Question } from "./questions";
 
 /** What the reading pane shows: the files, the narrative, or on a group's
  *  own page its parts. */
-type Page = "files" | "narrative" | "parts";
+type Page = "files" | "narrative" | "parts" | "item";
 
 const state = {
   repoPath: null as string | null,
@@ -96,6 +97,19 @@ const state = {
   view2: "files" as Page,
   // On a group's own page: which stack or bundle in it, "" for the whole.
   groupNode: "",
+  // What Claude made that is open, when the page is "item": which one,
+  // and which of its files ("" for the one it opens on).
+  item: { id: 0, file: "" },
+  // That page with everything around it put away.
+  itemFull: false,
+  // Markdown files in items being read as their source, by seq and name.
+  itemSource: new Set<string>(),
+  // Where in an item the comment box is open, if it is.
+  composingSpot: null as Spot | null,
+  // The right-click menu, and what it is about.
+  askMenu: null as { x: number; y: number; about: Subject; comment: (() => void) | null; copy: string } | null,
+  // The dialog that asks Claude to make something, and over which review.
+  ask: null as { review: string; kind: AskKind; about: Subject; replaces: number | null } | null,
   // Parts of the open group that no longer sit on what they build on.
   apart: [] as Apart[],
   // The inbox. Present whether or not any agent is running.
@@ -202,7 +216,7 @@ async function loadFor(path: string, keepPlace = false): Promise<void> {
     // Open on the narrative when there is one — it is the better first
     // read — but only when it accounts for the whole diff. A partial
     // narrative must not be the first thing seen.
-    if (state.view2 === "parts") { /* a group opens on its parts, whatever its diff says */ }
+    if (state.view2 === "parts" || state.view2 === "item") { /* a group opens on its parts, whatever its diff says; and an item isn't part of the diff */ }
     else if (!state.bundle) state.view2 = "files";
     // Only when the reviewer has not already chosen for this review: a
     // saved choice is theirs, and overriding it on every open is why a
@@ -316,8 +330,9 @@ function scrollKey(region: string): string {
 }
 
 /** The key of the review pane's reading surface at a location. */
-function readingKey(loc: { view2: Page; chapter: number; file: number; node?: string }): string {
+function readingKey(loc: { view2: Page; chapter: number; file: number; node?: string; item?: { id: number; file: string } }): string {
   if (loc.view2 === "parts") return scrollKey(`parts:${loc.node ?? state.groupNode}`);
+  if (loc.view2 === "item") return scrollKey(`item:${(loc.item ?? state.item).id}:${(loc.item ?? state.item).file}`);
   return scrollKey(loc.view2 === "narrative" ? `narrative:${loc.chapter}` : `files:${fileKey(state.files[loc.file]) ?? ""}`);
 }
 
@@ -349,6 +364,7 @@ interface Loc {
   chapter: number;
   file: number;
   node: string;
+  item: { id: number; file: string };
   scroll: number;
 }
 
@@ -358,12 +374,12 @@ interface Loc {
 const nav = { back: [] as Loc[], forward: [] as Loc[] };
 
 function here(): Loc {
-  const loc = { view2: state.view2, chapter: state.activeChapter, file: state.selectedFile, node: state.groupNode };
+  const loc = { view2: state.view2, chapter: state.activeChapter, file: state.selectedFile, node: state.groupNode, item: state.item };
   return { ...loc, scroll: scroll.get(readingKey(loc)) };
 }
 
 function samePage(a: Loc, b: Loc): boolean {
-  return a.view2 === b.view2 && (a.view2 === "parts" ? a.node === b.node : a.view2 === "narrative" ? a.chapter === b.chapter : a.file === b.file);
+  return a.view2 === b.view2 && (a.view2 === "parts" ? a.node === b.node : a.view2 === "item" ? a.item.id === b.item.id && a.item.file === b.item.file : a.view2 === "narrative" ? a.chapter === b.chapter : a.file === b.file);
 }
 
 /** Record where the reader is before taking them somewhere else. */
@@ -382,6 +398,7 @@ function showLoc(loc: Loc): void {
   state.activeChapter = loc.chapter;
   state.selectedFile = loc.file;
   state.groupNode = loc.node;
+  state.item = loc.item;
   scroll.land(readingKey(loc), loc.scroll);
   render();
   rememberPlace();
@@ -437,7 +454,7 @@ function setView(v: Page): void {
   // Saved only here, where the reviewer chose it. A review with no
   // narrative opens on Files because it has to; saving that as a choice
   // would keep it there after Claude sends one.
-  if (state.activeReview && v !== "parts") state.place.mode[state.activeReview] = v;
+  if (state.activeReview && v !== "parts" && v !== "item") state.place.mode[state.activeReview] = v;
   render();
   rememberPlace();
 }
@@ -487,7 +504,7 @@ function settledMark(by: "human" | "agent"): HTMLElement {
 
 async function send(
   draftKey: string,
-  at: { file?: string | null; line?: number | null; content?: string | null; chapter?: string | null; parent?: number | null } = {},
+  at: { file?: string | null; line?: number | null; content?: string | null; chapter?: string | null; parent?: number | null; on?: Spot | null } = {},
 ): Promise<boolean> {
   // An image still being saved goes with this message, not the next.
   await savingImages.get(imageKey(draftKey));
@@ -503,7 +520,7 @@ async function send(
     return false;
   }
   try {
-    state.events = visibleEvents(await postNote(text, at.file ?? null, at.line ?? null, at.content ?? null, at.chapter ?? null, at.parent ?? null, images.map((x) => x.a)));
+    state.events = visibleEvents(await postNote(text, at.file ?? null, at.line ?? null, at.content ?? null, at.chapter ?? null, at.parent ?? null, images.map((x) => x.a), at.on ?? null));
     await refreshChapterStates();
   } catch (e) {
     // Put back what didn't go, ahead of anything added since.
@@ -644,6 +661,7 @@ function composer(key: string, placeholder: string, rows: number, onSubmit: () =
 /** What a message says, as plain words for a clipped preview. A message
  *  that is only images or videos says so. */
 function saysText(e: SessionEvent): string {
+  if (e.kind === "item") return `Made “${e.title ?? ""}”`;
   const words = proseText(e.text ?? "");
   const pics = attachmentsLabel(e.attachments);
   // The count first: a clipped preview would cut it off the end.
@@ -1021,13 +1039,17 @@ async function selectReview(r: ReviewSummary, node = ""): Promise<void> {
   state.chatThread = null;
   state.openThread = null;
   state.splitAsk = null;
+  state.ask = null;
+  state.askMenu = null;
+  state.composingSpot = null;
+  state.itemFull = false;
   nav.back = [];
   nav.forward = [];
   state.activeChapter = state.place.chapter[r.path] ?? 0;
   const savedMode = state.place.mode[r.path];
   if (savedMode === "files" || savedMode === "narrative") state.view2 = savedMode;
   if (r.group) state.view2 = "parts";
-  else if (state.view2 === "parts") state.view2 = "files";
+  else if (state.view2 === "parts" || state.view2 === "item") state.view2 = "files";
   state.groupNode = node;
   state.apart = [];
   void refreshApart();
@@ -1387,7 +1409,7 @@ function spy(): void {
 }
 
 function renderFileList(): HTMLElement {
-  return h("div", { class: "file-list", "data-scroll": scrollKey("file-list") }, ...fileRows());
+  return h("div", { class: "file-list", "data-scroll": scrollKey("file-list") }, ...fileRows(), ...alongsideRows(), askFoot());
 }
 
 function fileRows(): (HTMLElement | string)[] {
@@ -1399,12 +1421,13 @@ function fileRows(): (HTMLElement | string)[] {
     const cut = path.lastIndexOf("/");
     const base = cut >= 0 ? path.slice(cut + 1) : path;
     const dir = cut >= 0 ? path.slice(0, cut) : "";
-    const active = state.selectedFile === i;
+    const active = state.selectedFile === i && state.view2 !== "item";
     return [
       h(
         "button",
         {
           class: `file-row${active ? " active" : ""}`,
+          "data-about": `file:${path}`,
           title: path,
           // The file already open: back to its top.
           onClick: () => (active && state.view2 === "files" ? jumpWithin(`[data-run="0"]`) : selectFile(i)),
@@ -2051,7 +2074,7 @@ function renderStaleAnchor(note: SessionEvent): HTMLElement {
     "div",
     { class: "note-stale" },
     h("span", { class: "who stale", text: "outdated" }),
-    h("span", { text: `written about: ${note.line_content ?? ""}` }),
+    h("span", { text: `written about: ${quoted(note) ?? ""}` }),
   );
 }
 
@@ -2088,7 +2111,7 @@ function renderInlineNote(note: SessionEvent, stale = false): HTMLElement {
   if (by === "human" || (by === "agent" && !unread)) {
     return h(
       "div",
-      { class: `inline-note settled by-${by}${stale ? " stale" : ""}${unread ? " unread" : ""}`, role: "button", tabindex: "0", title: stale ? "Written against a different version of this line. Open this thread." : "Open this thread", onClick: open, onKeydown: keys },
+      { "data-root": String(note.seq), class: `inline-note settled by-${by}${stale ? " stale" : ""}${unread ? " unread" : ""}`, role: "button", tabindex: "0", title: stale ? "Written against a different version of this line. Open this thread." : "Open this thread", onClick: open, onKeydown: keys },
       settledMark(by),
       stale ? h("span", { class: "who stale", text: "outdated" }) : "",
       h("span", { class: "settled-text", text: proseText(note.text ?? "") }),
@@ -2098,6 +2121,7 @@ function renderInlineNote(note: SessionEvent, stale = false): HTMLElement {
   return h(
     "div",
     {
+      "data-root": String(note.seq),
       class: `inline-note${stale ? " stale" : ""}${unread ? " unread" : ""}`,
       role: "button",
       tabindex: "0",
@@ -2214,11 +2238,16 @@ function closeChatThread(): void {
 /** Where a thread is anchored, restated: read outside the diff it would
  *  otherwise lose the context that gives it meaning. */
 function threadAnchor(root: SessionEvent): string {
+  if (root.on) return anchorLabel(root);
   const at = placeOf(root);
   if (at) return `${at.file}:${at.line}${at.status === "outdated" ? " · outdated" : ""}`;
   if (root.chapter) return root.chapter;
   return "The whole change";
 }
+
+/** The text a thread is about, as it was written: a line of the change,
+ *  or of something Claude made. */
+const quoted = (root: SessionEvent): string | null => root.line_content ?? root.on?.content ?? null;
 
 /** The messages of a thread, and the reply box that continues it. Shared
  *  by the modal and the chat pane so a thread reads the same in both. */
@@ -2237,7 +2266,7 @@ function renderThreadMessages(root: SessionEvent, events: SessionEvent[]): HTMLE
           h("span", { class: "msg-time", text: ago(e.at_ms) }),
           ackMark(e),
         ),
-        prose(e.text ?? "", "msg-text"),
+        e.kind === "item" ? itemCard(itemOf(items(), e.seq)) : prose(e.text ?? "", "msg-text"),
         renderAttachments(e),
       ),
     ),
@@ -2283,7 +2312,7 @@ function replyComposer(key: string, root: SessionEvent, events: SessionEvent[], 
     // the code it is about, and chained to the last message so the
     // exchange reads in order.
     const parent = events[events.length - 1].seq;
-    void send(key, { file: root.file, line: root.line, content: root.line_content, chapter: root.chapter, parent }).then(() => markRead(root.seq));
+    void send(key, { file: root.file, line: root.line, content: root.line_content, chapter: root.chapter, parent, on: root.on }).then(() => markRead(root.seq));
   }, onCancel);
 }
 
@@ -2311,7 +2340,7 @@ function renderThreadModal(): HTMLElement | string {
           "div",
           { class: "modal-anchor" },
           h("div", { class: "modal-where", text: threadAnchor(root) }),
-          root.line_content ? h("div", { class: "modal-line", text: root.line_content }) : "",
+          quoted(root) ? h("div", { class: "modal-line", text: quoted(root)! }) : "",
         ),
         h("button", {
           class: "btn ghost small",
@@ -2322,7 +2351,7 @@ function renderThreadModal(): HTMLElement | string {
         resolveButton(root, closeThread),
         h("button", { class: "btn ghost small", text: "Close", onClick: closeThread }),
       ),
-      h("div", { class: "modal-thread", "data-scroll": scrollKey(`modal:${root.seq}`), "data-stick": "bottom" }, ...renderThreadMessages(root, events), questionLinks(root.seq)),
+      h("div", { class: "modal-thread", "data-root": String(root.seq), "data-scroll": scrollKey(`modal:${root.seq}`), "data-stick": "bottom" }, ...renderThreadMessages(root, events), questionLinks(root.seq)),
       h("div", { class: "modal-foot" }, replyComposer(`modal:${root.seq}`, root, events, "Reply. Enter to send, Esc to close.", closeThread)),
     ),
   );
@@ -2543,6 +2572,7 @@ function renderChapterFooter(ch: Chapter, st: ChapterState | undefined): HTMLEle
             text: "Comment",
             onClick: () => { state.composingChapter = ch.title; drafts.focus(key); render(); },
           }),
+          askButton(() => ({ name: `“${ch.title}”`, chapter: ch.title })),
         ),
   );
 }
@@ -2564,6 +2594,7 @@ function renderChapter(ch: Chapter, index: number): HTMLElement {
         ch.summary ? prose(ch.summary, "chapter-summary") : "",
       ),
     ),
+    itemCards(items().filter((i) => i.chapter === ch.title)),
     ...(hunks.length ? hunks : [h("div", { class: "chapter-empty muted", text: "No hunks in this chapter." })]),
     renderChapterFooter(ch, st),
   );
@@ -3138,7 +3169,7 @@ function renderGroupOutline(g: Group): HTMLElement {
   const at = trail(g).at(-1)!;
   // What the page on screen holds, under its own row.
   const inside = (depth = 0) => {
-    const list = state.view2 === "narrative" ? [tocHead(), ...tocRows()] : state.view2 === "files" ? fileRows() : [];
+    const list = [...(onNarrative() ? [tocHead(), ...tocRows()] : state.view2 === "parts" ? [] : fileRows()), ...alongsideRows()];
     return list.length ? h("div", { class: "group-inside", style: `--depth: ${depth}` }, ...list) : "";
   };
   const row = (n: GroupPart, depth: number, up?: GroupPart): (HTMLElement | string)[] => {
@@ -3186,7 +3217,7 @@ function renderGroupOutline(g: Group): HTMLElement {
       onRoot ? inside() : "",
       h("div", { class: "group-tree" }, ...g.root.parts.flatMap((c) => row(c, 0))),
     ),
-    splitFoot(),
+    askFoot(),
   );
 }
 
@@ -3273,6 +3304,9 @@ function renderGroupPage(g: Group): HTMLElement {
     n.kind === "bundle" ? h("p", { class: "group-order", text: "These don't depend on each other. Review and land them in any order." }) : "",
     n.waitFor ? h("p", { class: "group-order link", text: `Before this lands: ${n.waitFor}` }) : "",
     h("div", { class: "group-items" }, ...n.parts.flatMap(item)),
+    // What was made about this stack or bundle; the whole's page has the
+    // rest of it too.
+    itemCards(items().filter((i) => (n === g.root ? !pathTo(g.root, (x) => x !== g.root && x.title === i.chapter).length : i.chapter === n.title))),
   );
 }
 
@@ -3628,7 +3662,7 @@ function renderModeBar(): HTMLElement | string {
   const g = openGroup();
   const onGroup = !!g && onGroupPage(g);
   if (!state.session && !onGroup) return "";
-  const cov = state.view2 === "parts" ? undefined : state.bundle?.coverage;
+  const cov = state.view2 === "parts" || state.view2 === "item" ? undefined : state.bundle?.coverage;
   const complete = !!cov && cov.unbundled.length === 0 && cov.phantom.length === 0;
   return h(
     "div",
@@ -3645,11 +3679,11 @@ function renderModeBar(): HTMLElement | string {
           { class: "toggle-group" },
           h("button", { class: `toggle-btn${state.view2 === "parts" ? " active" : ""}`, text: "Parts", onClick: () => setView("parts") }),
           h("button", {
-            class: `toggle-btn${state.view2 !== "parts" ? " active" : ""}`,
+            class: `toggle-btn${state.view2 !== "parts" && state.view2 !== "item" ? " active" : ""}`,
             text: "Everything together",
             title: state.files.length ? "Every part's changes as one diff" : "Ready once the parts are pinned, a few seconds after they arrive",
             disabled: !state.files.length,
-            onClick: () => { if (state.view2 === "parts") setView(state.bundle ? "narrative" : "files"); },
+            onClick: () => { if (state.view2 === "parts" || state.view2 === "item") setView(state.bundle ? "narrative" : "files"); },
           }),
         )
       : "",
@@ -3691,9 +3725,9 @@ function renderToc(): HTMLElement | string {
     "nav",
     { class: "toc" },
     tocHead(),
-    h("div", { class: "toc-list", "data-scroll": scrollKey("toc-list") }, ...tocRows()),
+    h("div", { class: "toc-list", "data-scroll": scrollKey("toc-list") }, ...tocRows(), ...alongsideRows()),
     concerns ? h("div", { class: "toc-concerns", text: `${concerns} flagged` }) : "",
-    splitFoot(),
+    askFoot(),
   );
 }
 
@@ -3716,11 +3750,12 @@ function tocRows(): (HTMLElement | string)[] {
       ...chapters.flatMap((ch, i) => {
         const st = state.chapterStates[i];
         const runs = runsOf(ch.hunks, state.files);
-        const active = state.activeChapter === i;
+        const active = state.activeChapter === i && state.view2 === "narrative";
         const row = h(
           "button",
           {
             class: `toc-row${active ? " active" : ""}${st?.mark ? ` mark-${st.mark}` : ""}`,
+            "data-about": `chapter:${ch.title}`,
             // The chapter already open: back to its top.
             onClick: () => (active ? jumpWithin(".chapter-head") : jumpToChapter(i)),
           },
@@ -3754,8 +3789,8 @@ function tocRows(): (HTMLElement | string)[] {
             h(
               "button",
               {
-                class: `toc-row unbundled${state.activeChapter === chapters.length ? " active" : ""}`,
-                onClick: () => (state.activeChapter === chapters.length ? jumpWithin(".chapter-head") : jumpToChapter(chapters.length)),
+                class: `toc-row unbundled${(state.activeChapter === chapters.length && state.view2 === "narrative") ? " active" : ""}`,
+                onClick: () => ((state.activeChapter === chapters.length && state.view2 === "narrative") ? jumpWithin(".chapter-head") : jumpToChapter(chapters.length)),
               },
               h("span", { class: "toc-n warn", text: "!" }),
               h(
@@ -3765,20 +3800,21 @@ function tocRows(): (HTMLElement | string)[] {
                 h("span", { class: "toc-meta" }, h("span", { text: countRefs(state.bundle.coverage.unbundled) })),
               ),
             ),
-            state.activeChapter === chapters.length ? renderOutline(runsOf(state.bundle.coverage.unbundled, state.files), true) : "",
+            (state.activeChapter === chapters.length && state.view2 === "narrative") ? renderOutline(runsOf(state.bundle.coverage.unbundled, state.files), true) : "",
           ]
         : []),
   ];
 }
 
-function splitFoot(): HTMLElement | "" {
-  return canAskSplit()
-    ? h(
-        "div",
-        { class: "toc-foot" },
-        h("button", { class: "btn ghost small ask-split", text: "Ask for a split…", title: "Ask Claude how to break this into smaller changes", onClick: openSplit }),
-      )
-    : "";
+/** Under the list: what can be asked for about the change as a whole. */
+function askFoot(): HTMLElement | "" {
+  if (!canAsk()) return "";
+  return h(
+    "div",
+    { class: "toc-foot" },
+    askButton(wholeSubject, "Ask Claude to explain this change, show it working, or try something out"),
+    canAskSplit() ? h("button", { class: "btn ghost small ask-split", text: "Ask for a split…", title: "Ask Claude how to break this into smaller changes", onClick: openSplit }) : "",
+  );
 }
 
 /** Keep Tab inside a dialog: from its last control to its first, and
@@ -3797,12 +3833,13 @@ const splitKey = () => `split|${state.activeReview ?? ""}`;
  *  watch, and the tour's sample never had one. The verdict may have been
  *  given before this review was last opened, or on the phone; the inbox
  *  knows of those, and drops one that a revision has reopened. */
-function canAskSplit(): boolean {
+function canAsk(): boolean {
   const at = state.activeReview;
   const r = state.reviews.find((x) => x.path === at);
-  // A group is split already; ask on the part that's still too big.
-  return !!at && !isSample(at) && !state.decided && !r?.decided && !r?.group;
+  return !!at && state.session && !isSample(at) && !state.decided && !r?.decided;
 }
+/** A group is split already; ask on the part that's still too big. */
+const canAskSplit = (): boolean => canAsk() && !state.reviews.find((x) => x.path === state.activeReview)?.group;
 const splitOpen = () => state.splitAsk != null && state.splitAsk === state.activeReview && canAskSplit();
 
 function openSplit(): void {
@@ -3863,6 +3900,648 @@ function renderSplitDialog(): HTMLElement | "" {
         { class: "modal-foot split-foot" },
         h("button", { class: "btn ghost", text: "Cancel", onClick: closeSplit }),
         h("button", { class: "btn split-send", text: "Ask Claude", onClick: () => void sendSplit() }),
+      ),
+    ),
+  );
+}
+
+// ---- Alongside the change --------------------------------------------
+//
+// What Claude made to go with the change and not as part of it. Listed
+// under the chapters, read on a page of its own, talked about and marked
+// like a chapter. The verdict is never about it.
+
+/** Everything Claude has made for this review. One pass over the log per
+ *  set of events: a render asks many times. */
+let itemsMemo: { of: SessionEvent[]; items: Item[] } | null = null;
+function items(): Item[] {
+  if (itemsMemo?.of !== state.events) itemsMemo = { of: state.events, items: itemsOf(state.events) };
+  return itemsMemo.items;
+}
+
+const openItem = (): Item | null => items().find((i) => i.id === state.item.id) ?? null;
+/** The file on screen: the one picked, or the one it opens on. */
+const openItemFile = (i: Item): string => i.files.find((f) => f.name === state.item.file)?.name ?? i.files[0].name;
+/** Whether the column beside the page is the chapters: they stay there
+ *  while something Claude made is being read. */
+const onNarrative = (): boolean => state.view2 === "narrative" || (state.view2 === "item" && !!state.bundle);
+
+const itemReadKey = (i: Item) => `item:${i.id}`;
+const itemIsNew = (i: Item): boolean => !!state.activeReview && (state.place.read[state.activeReview]?.[itemReadKey(i)] ?? 0) < i.latest.seq;
+
+function openItemPage(id: number, file = ""): void {
+  if (state.view2 === "item" && state.item.id === id && state.item.file === file) return;
+  pushNav();
+  state.item = { id, file };
+  state.view2 = "item";
+  state.composingSpot = null;
+  render();
+  rememberPlace();
+}
+
+/** Seeing the newest version is what makes it not new. */
+function markItemRead(i: Item): void {
+  const key = state.activeReview;
+  if (!key || !itemIsNew(i)) return;
+  (state.place.read[key] ??= {})[itemReadKey(i)] = i.latest.seq;
+  void savePlace(state.place);
+}
+
+const itemKindLine = (i: Item): string => [i.label, formLabel(i.files)].filter(Boolean).join(" · ");
+
+/** The section under the chapters or the files: what has been made, and
+ *  what has been asked for. */
+function alongsideRows(): HTMLElement[] {
+  const waiting = canAsk() ? pendingAsks(state.events) : [];
+  if (!items().length && !waiting.length) return [];
+  const open = state.view2 === "item" ? openItem() : null;
+  return [
+    h("div", { class: "alongside-head", title: "Made by Claude to go with the change. Not part of it, and not what you approve." }, "Alongside it"),
+    ...items().flatMap((i) => {
+      const active = i === open;
+      const talk = notesOn(state.events, i).filter((n) => settledBy(n.seq) !== "human").length;
+      const row = h(
+        "button",
+        {
+          class: `toc-row item-row${active ? " active" : ""}${i.mark ? ` mark-${i.mark}` : ""}`,
+          "data-about": `item:${i.id}`,
+          onClick: () => openItemPage(i.id),
+        },
+        h(
+          "span",
+          { class: "toc-body" },
+          h("span", { class: "toc-label", text: i.title }),
+          h(
+            "span",
+            { class: "toc-meta" },
+            h("span", { text: itemKindLine(i) }),
+            itemIsNew(i) ? h("span", { class: "item-new", text: i.versions.length > 1 ? "new version" : "new" }) : "",
+            talk ? h("span", { class: "toc-open", text: `${talk} open` }) : "",
+          ),
+          i.stale ? h("span", { class: "item-stale", text: "Made before the latest revision" }) : "",
+        ),
+        i.mark ? h("span", { class: `toc-mark ${i.mark}`, text: i.mark === "ok" ? "✓" : "!" }) : "",
+      );
+      if (!active || i.files.length < 2) return [row];
+      const at = openItemFile(i);
+      return [
+        row,
+        h(
+          "div",
+          { class: "item-files" },
+          ...i.files.map((f) =>
+            h("button", { class: `item-file${f.name === at ? " on" : ""}`, "aria-current": f.name === at ? "page" : undefined, "data-about": `item:${i.id}|${f.name}`, title: f.name, text: f.name, onClick: () => openItemPage(i.id, f.name) }),
+          ),
+        ),
+      ];
+    }),
+    ...waiting.map((e) => {
+      const t = threadOf(rootOf(e));
+      const last = t[t.length - 1];
+      return h(
+        "button",
+        { class: "toc-row item-row waiting", title: "Open the conversation where you asked", onClick: () => openChatThread(rootOf(e)) },
+        h(
+          "span",
+          { class: "toc-body" },
+          h("span", { class: "toc-label", text: `${e.ask}: ${askedAbout(e)}` }),
+          h("span", { class: "toc-meta" }, h("span", { text: last.from === "agent" ? "Claude replied" : pendingText(state.events, e, Date.now()).text })),
+        ),
+      );
+    }),
+  ];
+}
+
+/** What a request was about, from where it was written. */
+function askedAbout(e: SessionEvent): string {
+  const root = state.events.find((x) => x.seq === rootOf(e)) ?? e;
+  return anchorKind(root) === "global" ? (e === root ? "the whole change" : "a message") : anchorLabel(root);
+}
+
+/** One thing Claude made, where it bears on something else: at the top of
+ *  its chapter, or in the thread that asked for it. */
+function itemCard(i: Item | null): HTMLElement {
+  if (!i) return h("div", { class: "item-card gone muted", text: "Something Claude made, which can't be shown." });
+  return h(
+    "button",
+    { class: "item-card", "data-about": `item:${i.id}`, onClick: () => openItemPage(i.id) },
+    h("span", { class: "item-card-title", text: i.title }),
+    h("span", { class: "item-card-kind", text: itemKindLine(i) }),
+    itemIsNew(i) ? h("span", { class: "item-new", text: i.versions.length > 1 ? "new version" : "new" }) : "",
+    i.stale ? h("span", { class: "item-stale", text: "made before the latest revision" }) : "",
+  );
+}
+
+const itemCards = (list: Item[]): HTMLElement | "" => (list.length ? h("div", { class: "item-cards" }, ...list.map((i) => itemCard(i))) : "");
+
+/** Each item file's content once loaded, by review, seq and name. */
+const itemFiles = new Map<string, ItemContent | "loading" | { error: string }>();
+function itemData(seq: number, name: string): ItemContent | "loading" | { error: string } {
+  const key = `${state.activeReview ?? ""}|${seq}|${name}`;
+  const have = itemFiles.get(key);
+  if (have !== undefined) return have;
+  itemFiles.set(key, "loading");
+  itemContent(seq, name)
+    .then((c) => itemFiles.set(key, c), (e) => itemFiles.set(key, { error: String(e) }))
+    .finally(render);
+  return "loading";
+}
+
+/** A file's lines, without the empty one after its last line break. */
+const linesOf = (text: string): string[] => text.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n");
+
+function renderItemPage(i: Item): HTMLElement {
+  const name = openItemFile(i);
+  const seq = i.latest.seq;
+  const data = itemData(seq, name);
+  const notes = notesOn(state.events, i);
+  // The notes drawn on their line, and those whose line is still there.
+  const shown = new Set<number>();
+  const placed = new Set<number>();
+  const body = renderItemFile(i, name, data, notes.filter((n) => n.on!.file === name), shown, placed);
+  markItemRead(i);
+
+  // Under the file: what was said about the whole thing, about this file
+  // without a line to sit on, and where it was asked for.
+  const asked = i.versions.map((v) => (v.in_reply_to != null ? rootOf(v) : null)).filter((s): s is number => s != null);
+  const below = [
+    ...state.events.filter((e) => asked.includes(e.seq) && e.kind === "note" && !notes.includes(e)),
+    ...notes.filter((n) => !shown.has(n.seq) && (!n.on!.file || n.on!.file === name || !i.files.some((f) => f.name === n.on!.file))),
+  ];
+  const c = state.composingSpot;
+  const atWhole = !!c && c.line == null;
+  const about = (): Subject => itemSubject(i, i.files.length > 1 ? name : null);
+  return h(
+    "div",
+    { class: "diff-view item-page", "data-scroll": readingKey({ view2: "item", chapter: 0, file: 0, item: state.item }) },
+    h(
+      "div",
+      { class: "item-band" },
+      h("span", { text: "Made by Claude. Not part of the change." }),
+      i.madeFor ? h("span", { class: "item-for", text: `Made for ${i.madeFor.slice(0, 9)}` }) : "",
+      h("button", { class: "btn ghost small", text: state.itemFull ? "Back to the review" : "Fill the window", title: state.itemFull ? "Esc" : undefined, onClick: () => { state.itemFull = !state.itemFull; render(); } }),
+    ),
+    i.stale
+      ? h(
+          "div",
+          { class: "item-old" },
+          h("span", { text: "The code has been revised since this was made." }),
+          canAsk() ? h("button", { class: "btn small", text: "Ask for a new one", onClick: () => openAsk("again", itemSubject(i, null), seq) }) : "",
+        )
+      : "",
+    h("div", { class: "item-head" }, h("h1", { text: i.title }), h("div", { class: "item-kind", text: itemKindLine(i) })),
+    h(
+      "div",
+      { class: "file-band item-bar" },
+      h("span", { class: "item-name", text: name }),
+      formOf(name) === "doc" && typeof data === "object" && "kind" in data && data.kind === "text"
+        ? h(
+            "div",
+            { class: "toggle-group md-toggle" },
+            ...(["Rendered", "Source"] as const).map((w) => {
+              const key = `${seq}|${name}`;
+              const on = state.itemSource.has(key) === (w === "Source");
+              return h("button", { class: `toggle-btn${on ? " active" : ""}`, text: w, onClick: () => { if (w === "Source") state.itemSource.add(key); else state.itemSource.delete(key); render(); } });
+            }),
+          )
+        : "",
+      h("button", { class: "btn ghost small item-finder", text: "Show in Finder", title: i.files.length > 1 ? "Opens a copy of the whole folder" : "Opens a copy of the file", onClick: () => void revealItem(seq, name).catch((e) => { state.error = String(e); render(); }) }),
+    ),
+    h("div", { class: "item-body", "data-about": i.files.length > 1 ? `item:${i.id}|${name}` : `item:${i.id}` }, body),
+    h(
+      "div",
+      { class: "chapter-foot" },
+      ...below.map((n) => renderInlineNote(n, n.on?.line != null && typeof data === "object" && !placed.has(n.seq))),
+      atWhole
+        ? h("div", { class: "chapter-composer" }, spotComposer(c!))
+        : h(
+            "div",
+            { class: "chapter-actions" },
+            h("button", { class: `btn small${i.mark === "ok" ? " marked" : ""}`, text: i.mark === "ok" ? "✓ Looks right" : "Looks right", title: "Mark this read. Progress only: it does not approve the change.", onClick: () => void markOpenItem(i, i.mark === "ok" ? "clear" : "ok") }),
+            h("button", { class: `btn small${i.mark === "concern" ? " flagged" : ""}`, text: i.mark === "concern" ? "! Flagged" : "Flag a concern", onClick: () => void markOpenItem(i, i.mark === "concern" ? "clear" : "concern") }),
+            h("button", { class: "btn small ghost", text: "Comment", onClick: () => composeSpot({ item: seq, file: i.files.length > 1 ? name : null }) }),
+            askButton(about),
+          ),
+    ),
+  );
+}
+
+async function markOpenItem(i: Item, mark: Mark): Promise<void> {
+  try {
+    state.events = visibleEvents(await markItem(i.latest.seq, mark));
+  } catch (e) {
+    state.error = String(e);
+  }
+  render();
+}
+
+const spotKey = (c: Spot) => `spot:${c.item}|${c.file ?? ""}|${c.line ?? ""}|${c.at ?? ""}`;
+function composeSpot(c: Spot): void {
+  state.composingSpot = c;
+  drafts.focus(spotKey(c));
+  render();
+}
+
+function spotComposer(c: Spot): HTMLElement {
+  const key = spotKey(c);
+  const cancel = () => { state.composingSpot = null; render(); };
+  const where = c.at != null ? ` at ${clock(c.at)}` : "";
+  return h(
+    "div",
+    {},
+    c.line == null && c.content ? h("div", { class: "note-stale" }, h("span", { text: `About: ${c.content}` })) : "",
+    composer(key, `Comment${where}. Enter to send, Esc to cancel.`, 2, () => {
+      state.composingSpot = null;
+      void send(key, { on: c });
+    }, cancel),
+  );
+}
+
+/** A file of an item, by what it turned out to hold. Notes drawn on a
+ *  line of it are added to `shown`, and all whose line is there to
+ *  `placed`. */
+function renderItemFile(i: Item, name: string, data: ItemContent | "loading" | { error: string }, notes: SessionEvent[], shown: Set<number>, placed: Set<number>): HTMLElement {
+  if (data === "loading") return h("div", { class: "commit-note muted", text: "Loading…" });
+  if ("error" in data) return h("div", { class: "commit-note error-text", text: data.error });
+  const seq = i.latest.seq;
+  if (data.kind === "other") return h("div", { class: "commit-note muted", text: "Threshold can't show this kind of file. Show in Finder opens it." });
+  if (data.kind === "media") {
+    if (!data.url.startsWith("data:video/")) return h("div", { class: "item-media" }, h("img", { src: data.url, alt: name }));
+    const key = `item|${state.activeReview ?? ""}|${seq}|${name}`;
+    const video = itemVideo(key, data.url);
+    const at = h("button", { class: "btn small item-at", text: `Comment at ${clock(video.currentTime)}`, onClick: () => { video.pause(); composeSpot({ item: seq, file: name, at: Math.floor(video.currentTime * 10) / 10 }); } });
+    // Kept to the moment on screen without a render.
+    video.ontimeupdate = () => { at.textContent = `Comment at ${clock(video.currentTime)}`; };
+    const moments = notes.filter((n) => n.on!.at != null).sort((a, b) => a.on!.at! - b.on!.at!);
+    return h(
+      "div",
+      { class: "item-media" },
+      video,
+      h("div", { class: "item-moments" }, at, ...moments.map((n) => h("button", { class: "anchor-chip", text: `${clock(n.on!.at!)} ${saysText(n)}`, title: "Go to this moment", onClick: () => { video.currentTime = n.on!.at!; } }))),
+    );
+  }
+  const form = formOf(name);
+  const lines = linesOf(data.text);
+  const onLine = new Map<number, SessionEvent[]>();
+  for (const n of notes) {
+    const l = lineOf(n.on!, seq, lines);
+    if (l == null || l > lines.length) continue;
+    onLine.set(l, [...(onLine.get(l) ?? []), n]);
+    placed.add(n.seq);
+  }
+  if (form === "doc" && !state.itemSource.has(`${seq}|${name}`)) return renderItemDoc(i, name, data.text, [...onLine.keys()]);
+
+  const c = state.composingSpot;
+  const after = (l: number): HTMLElement[] => {
+    const here = onLine.get(l) ?? [];
+    for (const n of here) shown.add(n.seq);
+    return [...here.map((n) => renderInlineNote(n)), ...(c && c.file === name && c.line === l ? [h("div", { class: "composer-row" }, spotComposer(c))] : [])];
+  };
+  const compose = (line: number, content: string) => () => composeSpot({ item: seq, file: name, line, content });
+  if (form === "table") {
+    const [head, ...rows] = parseTable(data.text, /\.tsv$/i.test(name) ? "\t" : ",");
+    if (!head) return h("div", { class: "commit-note muted", text: "This file is empty." });
+    const wide = Math.max(head.cells.length, ...rows.slice(0, CODE_LINES).map((x) => x.cells.length));
+    return h(
+      "div",
+      { class: "item-table" },
+      h(
+        "table",
+        {},
+        h("thead", {}, h("tr", {}, ...head.cells.map((x) => h("th", { text: x })))),
+        h(
+          "tbody",
+          {},
+          ...rows.slice(0, CODE_LINES).flatMap((x) => {
+            const said = after(x.line);
+            return [
+              h("tr", { class: "annotatable", "data-item-line": String(x.line), title: "Comment on this row", onClick: compose(x.line, lines[x.line - 1] ?? "") }, ...x.cells.map((v) => h("td", { class: /^-?[\d,.]+%?$/.test(v.trim()) ? "num" : "", text: v }))),
+              ...(said.length ? [h("tr", { class: "said" }, h("td", { colspan: String(wide) }, ...said))] : []),
+            ];
+          }),
+        ),
+      ),
+      ...after(head.line),
+      rows.length > CODE_LINES ? h("div", { class: "commit-note muted", text: `The other ${rows.length - CODE_LINES} rows aren't drawn.` }) : "",
+    );
+  }
+  return h(
+    "div",
+    { class: "item-code" },
+    form === "page" ? h("div", { class: "commit-note muted", text: "Web pages are shown as their source for now." }) : "",
+    ...lines.slice(0, CODE_LINES).flatMap((l, at) => {
+      const n = at + 1;
+      return [
+        h(
+          "div",
+          { class: `diff-line diff-context annotatable${c?.file === name && c.line === n ? " composing" : ""}`, "data-item-line": String(n), title: "Comment on this line", onClick: compose(n, l) },
+          h("span", { class: "diff-gutter" }, h("span", { class: "gutter-n", text: String(n) })),
+          h("span", { class: "diff-text", text: ` ${l}` }),
+        ),
+        ...after(n),
+      ];
+    }),
+    lines.length > CODE_LINES ? h("div", { class: "commit-note muted", text: `The rest of this file (${lines.length - CODE_LINES} lines) isn't drawn.` }) : "",
+  );
+}
+
+/** A Markdown file of an item, with the pictures and the links to its
+ *  other files working. */
+function renderItemDoc(i: Item, name: string, text: string, noted: number[]): HTMLElement {
+  const tpl = document.createElement("template");
+  // markdown-it with HTML disabled: every tag here is one it wrote.
+  tpl.innerHTML = renderMarkdown(text, { changed: new Set(), removedBefore: new Map() }, noted);
+  const fileAt = (src: string): string | null => {
+    try {
+      const at = resolveRepoPath(name, src);
+      return at && i.files.some((f) => f.name === at) ? at : null;
+    } catch {
+      return null;
+    }
+  };
+  for (const a of tpl.content.querySelectorAll("a")) {
+    const href = a.getAttribute("href") ?? "";
+    const at = /^([a-z][a-z0-9+.-]*:|\/\/|#)/i.test(href) ? null : fileAt(href);
+    if (at) a.replaceWith(h("button", { class: "linkish", title: at, onClick: () => openItemPage(i.id, at) }, ...a.childNodes));
+  }
+  dressLinks(tpl.content);
+  for (const span of tpl.content.querySelectorAll<HTMLElement>("[data-local-src]")) {
+    const at = fileAt(span.dataset.localSrc!);
+    const got = at ? itemData(i.latest.seq, at) : null;
+    if (got && typeof got === "object" && "kind" in got && got.kind === "media") {
+      const video = got.url.startsWith("data:video/");
+      span.replaceWith(video ? itemVideo(`item|${state.activeReview ?? ""}|${i.latest.seq}|${at}|in ${name}`, got.url) : h("img", { class: "md-img", src: got.url, alt: span.textContent ?? "", title: at! }));
+    }
+  }
+  for (const el of tpl.content.querySelectorAll<HTMLElement>("[data-note-line]")) {
+    (el.querySelector(":scope > .md-note-host") ?? el).prepend(h("button", { class: "md-note-btn", title: "Show the note on its line of the source", text: "Note ›", onClick: () => showItemLine(i, name, Number(el.dataset.noteLine)) }));
+  }
+  return h("div", { class: "md-doc" }, ...tpl.content.childNodes);
+}
+
+/** A video with its controls, kept across renders so it doesn't start
+ *  over. */
+function itemVideo(key: string, src: string): HTMLVideoElement {
+  const have = videoNodes.get(key);
+  if (have && have.dataset.src === src) return have;
+  const v = h("video", { src, preload: "metadata", playsinline: true, controls: true, "data-src": src });
+  v.muted = true;
+  videoNodes.set(key, v);
+  return v;
+}
+
+/** Bring a line of an item's file into view. */
+function showItemLine(i: Item, file: string, line: number): void {
+  if (formOf(file) === "doc") state.itemSource.add(`${i.latest.seq}|${file}`);
+  if (state.view2 === "item" && state.item.id === i.id && openItemFile(i) === file) render();
+  else openItemPage(i.id, file);
+  const el = document.querySelector<HTMLElement>(`[data-item-line="${line}"]`);
+  if (!el) return;
+  el.scrollIntoView({ block: "center" });
+  const pane = el.closest<HTMLElement>("[data-scroll]");
+  if (pane) scroll.record(pane);
+  el.classList.add("just-jumped");
+  setTimeout(() => el.classList.remove("just-jumped"), 1600);
+}
+
+/** To where in an item a thread is about. */
+function jumpToSpot(note: SessionEvent): void {
+  const on = note.on!;
+  const i = itemOf(items(), on.item);
+  if (!i) return;
+  const file = on.file && i.files.some((f) => f.name === on.file) ? on.file : "";
+  if (!file) return openItemPage(i.id);
+  const data = itemData(i.latest.seq, file);
+  const lines = typeof data === "object" && "kind" in data && data.kind === "text" ? linesOf(data.text) : [];
+  const line = lineOf(on, i.latest.seq, lines);
+  if (line != null) showItemLine(i, file, line);
+  else openItemPage(i.id, file);
+  const video = on.at != null ? videoNodes.get(`item|${state.activeReview ?? ""}|${i.latest.seq}|${file}`) : null;
+  if (video) video.currentTime = on.at!;
+}
+
+// ---- Asking for something to be made ---------------------------------
+
+const wholeSubject = (): Subject => {
+  const g = openGroup();
+  if (g && onGroupPage(g)) {
+    const n = trail(g).at(-1)!;
+    return { name: `“${n.title}”`, chapter: n === g.root ? null : n.title };
+  }
+  return { name: g ? `“${currentReviewTitle()}” (this part)` : "the whole change" };
+};
+const itemSubject = (i: Item, file: string | null, more: Partial<Spot> = {}): Subject => ({
+  name: `“${i.title}”${file ? ` › ${spotLabel({ item: 0, file, ...more })}` : ""}`,
+  on: { item: i.latest.seq, file, ...more },
+});
+
+/** What is under the pointer, for the menu: the most particular thing,
+ *  down to the page. With it, how to comment there, where one can. */
+function subjectAt(t: HTMLElement): { about: Subject; comment: (() => void) | null } {
+  const line = t.closest<HTMLElement>(".main-col [data-line]");
+  if (line?.dataset.line) {
+    const cut = line.dataset.line.lastIndexOf("#");
+    const file = line.dataset.line.slice(0, cut);
+    const n = Number(line.dataset.line.slice(cut + 1));
+    const content = (line.querySelector(".diff-text")?.textContent ?? "").slice(1);
+    return { about: { name: `${file}:${n}`, file, line: n, content }, comment: () => line.click() };
+  }
+  const row = t.closest<HTMLElement>("[data-item-line]");
+  const open = state.view2 === "item" ? openItem() : null;
+  if (row && open) {
+    const file = openItemFile(open);
+    const n = Number(row.dataset.itemLine);
+    const data = itemData(open.latest.seq, file);
+    const content = typeof data === "object" && "kind" in data && data.kind === "text" ? linesOf(data.text)[n - 1] ?? "" : "";
+    return { about: itemSubject(open, file, { line: n, content }), comment: () => composeSpot({ item: open.latest.seq, file, line: n, content }) };
+  }
+  const said = t.closest<HTMLElement>("[data-root], [data-thread]");
+  const root = Number(said?.dataset.root ?? said?.dataset.thread ?? 0);
+  const thread = root ? threadOf(root) : [];
+  if (thread.length && thread[0].kind !== "question") {
+    const words = saysText(thread[0]);
+    const r = thread[0];
+    return {
+      about: { name: `the conversation “${words.length > 60 ? `${words.slice(0, 60).trimEnd()}…` : words}”`, parent: thread[thread.length - 1].seq, file: r.file, line: r.line, content: r.line_content, chapter: r.chapter, on: r.on },
+      comment: null,
+    };
+  }
+  const about = t.closest<HTMLElement>("[data-about]")?.dataset.about ?? "";
+  const rest = about.slice(about.indexOf(":") + 1);
+  const chapter = (title: string) => ({
+    about: { name: `“${title}”`, chapter: title },
+    comment: () => {
+      const i = state.bundle?.chapters.findIndex((c) => c.title === title) ?? -1;
+      if (i < 0) return;
+      jumpToChapter(i);
+      state.composingChapter = title;
+      drafts.focus(`chapter:${title}`);
+      render();
+    },
+  });
+  if (about.startsWith("chapter:")) return chapter(rest);
+  if (about.startsWith("file:")) return { about: { name: rest }, comment: null };
+  if (about.startsWith("item:")) {
+    const cut = rest.indexOf("|");
+    const i = items().find((x) => x.id === Number(cut < 0 ? rest : rest.slice(0, cut)));
+    const file = cut < 0 ? null : rest.slice(cut + 1);
+    if (i) return { about: itemSubject(i, file), comment: () => { openItemPage(i.id, file ?? ""); composeSpot({ item: i.latest.seq, file }); } };
+  }
+  if (t.closest(".reading")) {
+    if (open) return { about: itemSubject(open, null), comment: () => composeSpot({ item: open.latest.seq }) };
+    const ch = state.view2 === "narrative" ? state.bundle?.chapters[state.activeChapter] : undefined;
+    if (ch) return chapter(ch.title);
+    const file = t.closest<HTMLElement>("[data-run]") && state.view2 === "files" ? fileKey(state.files[state.selectedFile]) : null;
+    if (file) return { about: { name: file }, comment: null };
+  }
+  return { about: wholeSubject(), comment: null };
+}
+
+/** The menu on a right click, anywhere in the review. */
+function onContextMenu(e: MouseEvent): void {
+  const t = e.target instanceof HTMLElement ? e.target : e.target instanceof Element ? (e.target.closest("div, button, span") as HTMLElement | null) : null;
+  if (!t || !canAsk() || !t.closest(".main-col, .rail") || t.closest("input, textarea, select, a[href], .split-dialog, .action-bar")) return;
+  e.preventDefault();
+  const sel = getSelection();
+  const copy = sel && !sel.isCollapsed && sel.containsNode(t, true) ? sel.toString() : "";
+  const { about, comment } = subjectAt(t);
+  const quote = copy.trim();
+  if (quote) about.quote = quote;
+  // A passage of something Claude made can be commented on as itself.
+  const on = about.on;
+  const onPassage = quote && on && about.parent == null && on.line == null ? () => composeSpot({ ...on, content: quote }) : comment;
+  state.askMenu = { x: e.clientX, y: e.clientY, about, comment: onPassage, copy };
+  render();
+  document.querySelector<HTMLElement>(".ask-menu button")?.focus();
+}
+
+/** "Ask for…", opening the same menu under itself. */
+function askButton(about: () => Subject, title?: string): HTMLElement | "" {
+  if (!canAsk()) return "";
+  return h("button", {
+    class: "btn small ghost ask-for",
+    text: "Ask for…",
+    title,
+    "aria-haspopup": "menu",
+    onClick: (e) => {
+      const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+      state.askMenu = { x: r.left, y: r.bottom + 4, about: about(), comment: null, copy: "" };
+      render();
+      document.querySelector<HTMLElement>(".ask-menu button")?.focus();
+    },
+  });
+}
+
+function closeAskMenu(): void {
+  state.askMenu = null;
+  render();
+}
+
+function renderAskMenu(): HTMLElement | "" {
+  const m = state.askMenu;
+  if (!m || !canAsk()) return "";
+  const row = (text: string, act: () => void) => h("button", { role: "menuitem", text, onClick: () => { state.askMenu = null; act(); } });
+  return h(
+    "div",
+    { class: "ask-menu", role: "menu", "aria-label": `About ${m.about.name}` },
+    h("div", { class: "ask-menu-head" }, m.about.quote ? "About the selected text in " : "About ", h("span", { text: m.about.name })),
+    m.copy ? row("Copy", () => { void navigator.clipboard.writeText(m.copy); render(); }) : "",
+    m.comment ? row("Comment", m.comment) : "",
+    m.copy || m.comment ? h("div", { class: "ask-menu-rule" }) : "",
+    ...ASK_MENU.map((k) => row(`${ASKS[k].title}…`, () => openAsk(k, m.about))),
+  );
+}
+
+/** Where it was opened, moved only as far as keeps it in the window. */
+function placeAskMenu(): void {
+  const el = document.querySelector<HTMLElement>(".ask-menu");
+  const m = state.askMenu;
+  if (!el || !m) return;
+  const box = el.getBoundingClientRect();
+  if (!el.contains(document.activeElement)) el.querySelector("button")?.focus();
+  el.style.left = `${Math.max(8, Math.min(m.x, window.innerWidth - box.width - 8))}px`;
+  el.style.top = `${Math.max(8, Math.min(m.y, window.innerHeight - box.height - 8))}px`;
+}
+
+/** The menu's keys. True when the key was its own. */
+function askMenuKeys(e: KeyboardEvent): boolean {
+  if (e.key === "Escape" || e.key === "Tab") {
+    e.preventDefault();
+    closeAskMenu();
+    return true;
+  }
+  const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+  if (!step) return false;
+  e.preventDefault();
+  const all = [...document.querySelectorAll<HTMLElement>(".ask-menu button")];
+  const at = all.indexOf(document.activeElement as HTMLElement);
+  all[(at + step + all.length) % all.length]?.focus();
+  return true;
+}
+
+const askKey = () => `ask|${state.ask?.review ?? ""}`;
+const askOpen = () => state.ask != null && state.ask.review === state.activeReview && canAsk();
+
+function openAsk(kind: AskKind, about: Subject, replaces: number | null = null): void {
+  if (!state.activeReview) return;
+  state.ask = { review: state.activeReview, kind, about, replaces };
+  drafts.focus(askKey());
+  render();
+}
+
+function closeAsk(): void {
+  state.ask = null;
+  render();
+}
+
+async function sendAsk(): Promise<void> {
+  const a = state.ask;
+  if (!a || !askOpen()) return;
+  const key = askKey();
+  const taken = drafts.take(key);
+  if (a.kind === "other" && !taken.trim()) {
+    drafts.putBack(key, taken);
+    drafts.focus(key);
+    render();
+    return;
+  }
+  // Closed before it goes, so a second click sends nothing.
+  state.ask = null;
+  render();
+  try {
+    const { file, line, content, chapter, parent, on } = a.about;
+    state.events = visibleEvents(await postNote(askRequest(a.kind, a.about, taken, a.replaces), file ?? null, line ?? null, content ?? null, chapter ?? null, parent ?? null, [], on ?? null, ASKS[a.kind].label));
+    await refreshChapterStates();
+    notice("Asked. It will show up under “Alongside it”.");
+  } catch (e) {
+    drafts.putBack(key, taken);
+    state.error = String(e);
+  }
+  render();
+}
+
+function renderAskDialog(): HTMLElement | "" {
+  const a = state.ask;
+  if (!a || !askOpen()) return "";
+  return h(
+    "div",
+    { class: "modal-backdrop", onClick: (e) => { if (e.target === e.currentTarget) closeAsk(); } },
+    h(
+      "div",
+      { class: "modal split-dialog ask-dialog", role: "dialog", "aria-modal": "true", "aria-label": ASKS[a.kind].title },
+      h("div", { class: "modal-head" }, h("div", { class: "modal-anchor" }, h("div", { class: "split-heading", text: ASKS[a.kind].title }), h("div", { class: "modal-line", text: a.about.name }))),
+      h(
+        "div",
+        { class: "modal-thread split-main" },
+        a.about.quote ? h("pre", { class: "chat-code", text: a.about.quote }) : "",
+        composer(askKey(), a.kind === "other" ? "What would help?" : "Anything in particular? (Optional)", 3, () => void sendAsk(), closeAsk, false),
+        h("details", { class: "ask-told" }, h("summary", { text: "What Claude is told" }), prose(askRequest(a.kind, a.about, "", a.replaces), "ask-told-text")),
+      ),
+      h(
+        "div",
+        { class: "modal-foot split-foot" },
+        h("button", { class: "btn ghost", text: "Cancel", onClick: closeAsk }),
+        h("button", { class: "btn split-send", text: "Ask Claude", onClick: () => void sendAsk() }),
       ),
     ),
   );
@@ -3944,6 +4623,7 @@ function chapterOfFile(file: string, line?: number | null): number {
  *  where they were. */
 function jumpToAnchor(note: SessionEvent): void {
   const before = nav.back.length;
+  if (note.on) return jumpToSpot(note);
   if (note.chapter) {
     const i = (state.bundle?.chapters ?? []).findIndex((c) => c.title === note.chapter);
     if (i >= 0) return jumpToChapter(i);
@@ -3991,14 +4671,19 @@ function goToLine(file: string, line: number, before = nav.back.length): void {
 
 /** How a thread's anchor reads in the list. */
 function anchorLabel(note: SessionEvent): string {
+  if (note.on) {
+    const item = itemOf(items(), note.on.item);
+    const at = spotLabel(note.on);
+    return `${item?.title ?? "Something Claude made"}${at && (item?.files.length ?? 0) > 1 ? ` › ${at}` : note.on.line != null || note.on.at != null ? ` › ${at.slice((note.on.file ?? "").length).replace(/^:/, "line ").trim()}` : ""}`;
+  }
   const at = placeOf(note);
   if (at) return `${shortName(at.file, state.repos.length > 0)}:${at.line}${at.status === "outdated" ? " (outdated)" : ""}`;
   if (note.chapter) return note.chapter;
   return "whole change";
 }
 
-function anchorKind(note: SessionEvent): "line" | "chapter" | "global" {
-  return note.file ? "line" : note.chapter ? "chapter" : "global";
+function anchorKind(note: SessionEvent): "line" | "chapter" | "global" | "item" {
+  return note.on ? "item" : note.file ? "line" : note.chapter ? "chapter" : "global";
 }
 
 /** Beside one of the reviewer's notes: how far Claude has got with it. */
@@ -4059,6 +4744,7 @@ function openFirstOpenThread(): void {
 /** What a hit leads to: a line of the diff, a thread, a chapter of the
  *  narrative, or the brief. */
 type FindTarget =
+  | { kind: "item"; id: number }
   | { kind: "line"; file: string; hunk: number; line: number; n: number | null; content: string; removed: boolean }
   | { kind: "thread"; root: number }
   | { kind: "chapter"; index: number }
@@ -4145,6 +4831,7 @@ function searchables(): Searchable<FindTarget>[] {
         if (t) out.push({ text: proseText(t), group: qGroup(e.seq)!, target: { kind: "thread", root: e.seq } });
       }
     }
+    for (const i of items()) out.push({ text: i.title, group: "Alongside it", target: { kind: "item", id: i.id } });
     for (const e of state.events) {
       if ((e.kind !== "note" && e.kind !== "reply") || !e.text) continue;
       const root = state.events.find((x) => x.seq === rootOf(e)) ?? e;
@@ -4262,6 +4949,8 @@ function goToHit(index: number): void {
     openChatThread(t.root);
     drafts.focus("find");
     render();
+  } else if (t.kind === "item") {
+    openItemPage(t.id);
   } else if (t.kind === "chapter") {
     jumpToChapter(t.index);
     render();
@@ -4645,7 +5334,7 @@ function renderChannel(): HTMLElement {
         { class: "chat-card-top" },
         h("button", {
           class: `anchor-chip ${kind}`,
-          text: kind === "line" ? `↳ ${anchorLabel(e)}` : kind === "chapter" ? `§ ${anchorLabel(e)}` : "◎ whole change",
+          text: kind === "line" ? `↳ ${anchorLabel(e)}` : kind === "chapter" ? `§ ${anchorLabel(e)}` : kind === "item" ? `✦ ${anchorLabel(e)}` : "◎ whole change",
           title: kind === "global" ? "About the change as a whole" : "Show in review",
           disabled: kind === "global",
           onClick: () => jumpToAnchor(e),
@@ -4686,6 +5375,7 @@ function renderChannel(): HTMLElement {
   // Threshold's findings sit where they happened, and every thread where
   // it began.
   const items: HTMLElement[] = [];
+  const alongside = itemsOf(state.events);
   let pointersShown = false;
   const questions = viewQuestions();
   for (const e of state.events) {
@@ -4698,6 +5388,10 @@ function renderChannel(): HTMLElement {
       const what = e.restart ? "Claude re-sent this review" : `Claude revised → ${e.to ?? ""}`;
       const said = `${what}${e.note ? ` · ${e.note}` : ""}`;
       items.push(h("div", { class: `chat-divider${e.restart ? " restart" : ""}` }, h("span", { text: said, title: said })));
+    } else if (e.kind === "item" && e.in_reply_to == null) {
+      // One made in answer to a note is in that thread.
+      const made = itemOf(alongside, e.seq);
+      if (made) items.push(h("div", { class: "chat-made" }, itemCard(made)));
     } else if (e.kind === "diagnostic") {
       items.push(renderDiagnostic(e));
     } else if (e.kind === "note" && e.in_reply_to == null) {
@@ -4824,8 +5518,8 @@ function renderChatThread(rootSeq: number): HTMLElement {
     ),
     h(
       "div",
-      { class: "chat-scroll", "data-scroll": scrollKey(`chat:${rootSeq}`), "data-stick": "bottom" },
-      root.line_content ? h("pre", { class: "chat-code", text: root.line_content }) : "",
+      { class: "chat-scroll", "data-root": String(rootSeq), "data-scroll": scrollKey(`chat:${rootSeq}`), "data-stick": "bottom" },
+      quoted(root) ? h("pre", { class: "chat-code", text: quoted(root)! }) : "",
       ...renderThreadMessages(root, events),
       questionLinks(root.seq),
     ),
@@ -4848,6 +5542,7 @@ function renderActionBar(): HTMLElement {
   return h(
     "div",
     { class: "action-bar" },
+    state.view2 === "item" ? h("div", { class: "item-verdict", text: "Your verdict is on the code only." }) : "",
     ...(g && me ? partRelations(g, me) : []),
     // Counted, not enforced: approving with a question left open is the
     // reviewer's call, and they should make it knowing the number.
@@ -5139,11 +5834,14 @@ function render(): void {
   let body: HTMLElement;
   const group = openGroup();
   const partsPage = !!group && onGroupPage(group) && state.view2 === "parts";
+  const made = state.view2 === "item" ? openItem() : null;
+  // Pages that aren't the diff, so need none.
+  const ownPage = partsPage || !!made;
   if (state.view === "history") {
     body = renderHistory();
   } else if (state.view === "phone") {
     body = renderPhone();
-  } else if (!state.repoPath && !partsPage) {
+  } else if (!state.repoPath && !ownPage) {
     // An empty screen is a place to say what to do next. Which thing to
     // say depends on whether anything is actually waiting.
     // Until a real review has ever arrived, that is how to get one.
@@ -5157,7 +5855,7 @@ function render(): void {
             ? h("div", {}, h("p", { text: `${waiting} review${waiting === 1 ? "" : "s"} waiting on you.` }), h("p", { class: "muted", text: "Pick one on the left." }))
             : h("div", {}, h("p", { text: "Nothing waiting." }), h("p", { class: "muted", text: "Your agent puts reviews in ~/.threshold/reviews." })),
         );
-  } else if ((!state.summary || state.files.length === 0) && !partsPage) {
+  } else if ((!state.summary || state.files.length === 0) && !ownPage) {
     const what = state.revision ? `changes in ${state.revision}` : state.staged ? "staged changes" : "working-tree changes";
     body = h("div", { class: "empty-state muted", text: state.loading ? "Loading…" : `No ${what}.` });
   } else {
@@ -5175,7 +5873,7 @@ function render(): void {
       state.session || group
         ? h(
             "div",
-            { class: "layout" },
+            { class: `layout${made && state.itemFull ? " item-full" : ""}` },
             h(
               "div",
               { class: "main-col" },
@@ -5184,12 +5882,13 @@ function render(): void {
               // list, the narrative has a table of contents. Same slot,
               // same job — know where you are, jump somewhere else.
               // In a group, both unfold inside its outline.
-              group ? renderGroupOutline(group) : state.view2 === "narrative" ? renderToc() : renderFileList(),
-              h("div", { class: "reading" }, renderGroupNotes(group), renderDrift(), renderModeBar(), partsPage ? renderGroupPage(group) : state.view2 === "narrative" ? renderNarrative() : renderDiffView()),
+              group ? renderGroupOutline(group) : onNarrative() ? renderToc() : renderFileList(),
+              h("div", { class: "reading" }, renderGroupNotes(group), renderDrift(), renderModeBar(), partsPage ? renderGroupPage(group) : made ? renderItemPage(made) : state.view2 === "narrative" ? renderNarrative() : renderDiffView()),
               // Inside the review pane, so it covers the code and not the
               // conversation beside it.
               renderThreadModal(),
               renderSplitDialog(),
+              renderAskDialog(),
             ),
             h(
               "div",
@@ -5234,6 +5933,7 @@ function render(): void {
     renderCommitView(),
     renderCodeView(),
     renderLightbox(),
+    renderAskMenu(),
   );
   // A file opened at a line opens with that line in view, once.
   if (state.codeView && !state.codeView.placed) {
@@ -5246,6 +5946,7 @@ function render(): void {
     }
   }
   drawOutlineLines();
+  placeAskMenu();
   if (cardFor && !cardFor.isConnected) hideCard();
   scroll.restore(regions());
   drafts.restore(fields());
@@ -5543,6 +6244,12 @@ window.addEventListener("keydown", (e) => {
     openFind();
     return;
   }
+  if (state.askMenu && askMenuKeys(e)) return;
+  if (askOpen()) {
+    const box = document.querySelector<HTMLElement>(".ask-dialog");
+    if (e.key === "Escape") { e.preventDefault(); closeAsk(); return; }
+    if (e.key === "Tab" && box) { trapTab(e, box); return; }
+  }
   if (e.key === "Escape" && splitOpen()) {
     e.preventDefault();
     closeSplit();
@@ -5556,6 +6263,12 @@ window.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && state.openThread != null) {
     e.preventDefault();
     closeThread();
+    return;
+  }
+  if (e.key === "Escape" && state.itemFull) {
+    e.preventDefault();
+    state.itemFull = false;
+    render();
     return;
   }
   // Back and forward in the review pane, as in a browser or an editor.
@@ -5586,6 +6299,13 @@ window.addEventListener("mouseup", (e) => {
   e.preventDefault();
   if (e.button === 3) navBack();
   else navForward();
+});
+
+document.addEventListener("contextmenu", onContextMenu);
+document.addEventListener("mousedown", (e) => {
+  if (!state.askMenu || (e.target as HTMLElement | null)?.closest?.(".ask-menu")) return;
+  state.askMenu = null;
+  document.querySelector(".ask-menu")?.remove();
 });
 
 void init();

@@ -86,7 +86,7 @@ export interface SessionEvent {
   at_ms: number;
   from: Author;
   revision: string | null;
-  kind: "brief" | "note" | "reply" | "revised" | "verdict" | "bundle" | "group" | "diagnostic" | "pinned" | "resolved" | "question" | "settled" | "ack";
+  kind: "brief" | "note" | "reply" | "revised" | "verdict" | "bundle" | "group" | "diagnostic" | "pinned" | "resolved" | "question" | "settled" | "ack" | "item" | "itemmark";
   // ack: how far Claude has got with the reviewer's notes named in `of`
   state?: AckState;
   of?: number[];
@@ -132,10 +132,41 @@ export interface SessionEvent {
   detail?: string[];
   /** Images and videos that go with a note or reply. */
   attachments?: Attachment[];
+  // item: something made to go alongside the change (see alongside.ts);
+  // its `title`, `chapter` and `in_reply_to` are above
+  label?: string | null;
+  files?: ItemFile[];
+  replaces?: number | null;
+  // itemmark: the seq of the version marked
+  item?: number;
+  /** On a note about an item: where in it, in place of `file` and `line`. */
+  on?: Spot | null;
+  /** On a note asking Claude to make something: what, in a word or two. */
+  ask?: string | null;
   // verdict
   verdict?: Verdict;
   reason?: string | null;
 }
+
+/** One file of an item: its path inside the item's folder, and the copy. */
+export interface ItemFile { name: string; path: string; size: number }
+/** Where in an item a note was written. */
+export interface Spot {
+  /** The seq of the version on screen. */
+  item: number;
+  file?: string | null;
+  line?: number | null;
+  content?: string | null;
+  /** For a video, how many seconds in. */
+  at?: number | null;
+}
+/** A file of an item as it can be shown. */
+export type ItemContent = { kind: "text"; text: string } | { kind: "media"; url: string } | { kind: "other" };
+export const itemContent = (item: number, name: string) => invoke<ItemContent>("item_content", { item, name });
+/** Put an item's files in a folder under their own names, and show one
+ *  in Finder. */
+export const revealItem = (item: number, name: string) => invoke<void>("reveal_item", { item, name });
+export const markItem = (item: number, mark: Mark) => invoke<SessionEvent[]>("mark_item", { item, mark });
 
 /** A hunk, or with `lines` only its changes at new-file lines
  *  [first, last]: a slice, so one hunk can sit in several chapters. */
@@ -315,7 +346,9 @@ export const postNote = (
   chapter: string | null = null,
   inReplyTo: number | null = null,
   attachments: Attachment[] = [],
-) => invoke<SessionEvent[]>("post_note", { text, file, line, lineContent, chapter, inReplyTo, attachments });
+  on: Spot | null = null,
+  ask: string | null = null,
+) => invoke<SessionEvent[]>("post_note", { text, file, line, lineContent, chapter, inReplyTo, attachments, on, ask });
 
 /** An image or a short video that goes with a message, saved in the
  *  review's assets. A video may name a still `poster` for its thumbnail,

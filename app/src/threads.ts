@@ -12,7 +12,7 @@ import type { AckState, SessionEvent } from "./api";
 export function threadOf(events: SessionEvent[], root: number): SessionEvent[] {
   const ids = new Set<number>([root]);
   for (const e of events) {
-    if ((e.kind === "note" || e.kind === "reply") && e.in_reply_to != null && ids.has(e.in_reply_to)) ids.add(e.seq);
+    if ((e.kind === "note" || e.kind === "reply" || e.kind === "item") && e.in_reply_to != null && ids.has(e.in_reply_to)) ids.add(e.seq);
   }
   return events.filter((e) => ids.has(e.seq));
 }
@@ -142,7 +142,8 @@ export function splitAtRestart(events: SessionEvent[]): { view: SessionEvent[]; 
     if (brief) kept.add(brief.seq);
   }
   const inView = (e: SessionEvent) =>
-    e.seq >= since || kept.has(e.seq) || (e.kind === "resolved" && e.thread != null && kept.has(rootOf(events, e.thread))) ||
+    // What Claude made to go alongside is still there to look at.
+    e.seq >= since || e.kind === "item" || e.kind === "itemmark" || kept.has(e.seq) || (e.kind === "resolved" && e.thread != null && kept.has(rootOf(events, e.thread))) ||
     // An ack goes with the notes it names.
     (e.kind === "ack" && (e.of ?? []).some((n) => kept.has(n)));
   return { view: events.filter(inView), history: events.filter((e) => !inView(e)) };
@@ -170,15 +171,15 @@ function acks(events: SessionEvent[]): Acks {
   for (const e of events) {
     // A reply always follows what it answers, so its root is known.
     const r = e.in_reply_to != null && root.has(e.in_reply_to) && e.in_reply_to < e.seq ? root.get(e.in_reply_to)! : e.seq;
-    if (e.kind === "note" || e.kind === "reply") root.set(e.seq, r);
+    if (e.kind === "note" || e.kind === "reply" || e.kind === "item") root.set(e.seq, r);
     if (e.from === "human" && e.kind === "note") {
       notesIn.set(r, [...(notesIn.get(r) ?? []), e.seq]);
     } else if (e.from === "agent" && e.kind === "ack" && e.state && e.state in ACK_MARK) {
       out.first ||= e.seq;
       for (const n of e.of ?? []) if (n < e.seq && notesIn.get(root.get(n) ?? -1)?.includes(n)) out.state.set(n, { state: e.state, at: e.seq });
-    } else if (e.from === "agent" && (e.kind === "reply" || e.kind === "note") && e.in_reply_to != null) {
-      // Saying something in a thread answers every note of the
-      // reviewer's in it so far.
+    } else if (e.from === "agent" && (e.kind === "reply" || e.kind === "note" || e.kind === "item") && e.in_reply_to != null) {
+      // Saying something in a thread, or making what was asked for in
+      // it, answers every note of the reviewer's in it so far.
       for (const n of notesIn.get(r) ?? []) out.state.set(n, { state: "done", at: e.seq });
     } else if (e.from === "agent" && e.kind === "revised") {
       out.revised = e.seq;
