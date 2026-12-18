@@ -712,13 +712,20 @@ would go first and break every reader. As steps:
 The double write is in none of the reviewed diff. It is written for step
 1 and deleted in step 3, and without it there is no safe split.
 
-**First, reply with a plan, in the thread, and make nothing.** For each
-step, in order: what it does, what in it is temporary and which step
-removes it, why it is safe deployed alone, and what has to happen before
-the next (a backfill finishing, old clients gone). If the change is
-better shipped whole, say that and why; don't invent steps to have
-something to show. Then talk it through until the reviewer agrees.
-Agreeing to one point isn't agreeing to the plan: if unsure, ask.
+**First, reply with a plan, in the thread, and make no branches.**
+Trying things out in a scratch folder is fine, such as running the old
+code against the new. For each step, in order: what it does and what it
+deploys, what in it is temporary and which step removes it, why it is
+safe deployed alone, whether it can be rolled back, and what has to
+happen before the next (a backfill finishing, old clients gone). If the
+change is better shipped whole, say that and why; don't invent steps to
+have something to show.
+
+Then ask whether to build it, as a `question` (see *Asking the reviewer
+to decide*): its answer is the go-ahead. Agreeing to one point in the
+thread isn't. If planning shows the change itself should be different,
+ask that as its own question, and settle it first: the steps end at the
+change as it then stands, after its `revised`.
 
 **Once they agree, build it with your own git:**
 
@@ -726,7 +733,8 @@ Agreeing to one point isn't agreeing to the plan: if unsure, ask.
    `git worktree`. Start the first step's branch at the review's base,
    `git merge-base main HEAD` for `main...HEAD`, and each later branch
    at the one before.
-2. Write each step's code and commit it. Build it and run the tests on
+2. Write each step's code and commit it, with tests for what is true at
+   that step, temporary ones included. Build it and run the tests on
    that branch, before starting the next.
 3. Check that the last step ends at the reviewed change. This must print
    nothing and exit 0:
