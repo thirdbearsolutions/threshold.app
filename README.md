@@ -209,8 +209,9 @@ diff:
   after if you like: easier to review, the refactor before the feature,
   part of it landed now. It isn't a way of sorting hunks or chapters; a
   later change can rework an earlier one. The agent replies with a plan
-  and makes nothing until you agree, then sends the changes back as
-  [a stack of layers](#a-stack-of-layers). On someone else's pull request
+  and makes nothing until you agree, then sends the changes back to
+  review: as [a stack of layers](#a-stack-of-layers) where one builds on
+  another, as separate reviews where they're independent. On someone else's pull request
   it only suggests the split.
 
 Reviews can be archived. An archived review that should never have

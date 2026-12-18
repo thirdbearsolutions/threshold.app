@@ -705,6 +705,13 @@ pass through code it never shows:
 Normally the series ends at the change under review. If part of it should
 be dropped, or done differently, propose that too.
 
+**Parts needn't be in a line.** Some build on each other: a refactor,
+then the feature on top. Some don't touch each other: three fixes that
+happen to share a branch. Often it's both, one part first and the rest
+fanning out from it. Say which in the plan, and don't invent an order for
+parts that have none: independent parts can be reviewed and landed in any
+order.
+
 **First, reply with a plan, in the thread, and make no branches.** Trying
 things out in a scratch folder is fine. Give the changes in order: what
 each one is, why it stands on its own, and anything the reviewer needs to
@@ -727,40 +734,48 @@ first. Start building only when both are answered.
    names something else. With no `pinned` line, resolve the review's own
    branch names to commits.
    Leave the reviewed branch and the checkout alone: work in a separate
-   `git worktree`. Start the first branch at `base`, and each
-   later branch at the one before.
+   `git worktree`. Start each branch at the part it
+   builds on, or at `base` if it builds on none.
 2. Write each change and commit it, with the tests that belong to it.
    Build it and run the tests on its branch before starting the next. If
    one isn't meant to pass on its own, the plan should have said so.
-3. Check that the last one ends where you agreed. If that is the change
-   under review, this must print nothing and exit 0:
+3. Check that the parts together end where you agreed. With independent
+   parts, merge them all into a scratch branch first, and run the tests
+   there. If they should add up to the change under review, this must
+   print nothing and exit 0:
 
    ```bash
-   git diff --exit-code <head from the pinned line> <last branch>
+   git diff --exit-code <head from the pinned line> <last or merged branch>
    ```
 
-4. Send them as a new stack, one layer per change, in new logs (see
-   *Sending a stack*). Give it a name no other review of this repo uses.
-   Every layer's `repo` is the main checkout, not your worktree, and its
+4. Send one review per part, in new logs. Parts that build on each other
+   go as a stack (see *Sending a stack*), with a name no other review of
+   this repo uses. An independent part goes as a review of its own, from
+   `base`, with no `stack`; say in its brief which review it was split
+   from and what its siblings are, because Threshold doesn't group them.
+   Where parts fan out from a shared first one, send that one and then
+   each of the others with the first one's branch as its base.
+   Every review's `repo` is the main checkout, not your worktree, and its
    revision names branches, not `HEAD`, so the reviews outlive the
-   worktree. Each layer is a review of its own diff, with its own brief,
+   worktree. Each is a review of its own diff, with its own brief,
    chapters and flags. Say in its summary if some of it is only there for
    now, and which later change replaces it; otherwise the reviewer spends
    their time on code that is meant to go.
-5. Reply in the thread that asked: name the stack, and say what you
+5. Reply in the thread that asked: name the new reviews, and say what you
    built and tested, and how.
 
 Don't push, open pull requests or deploy any of it on the strength of
-the plan; the layers' verdicts decide that. Keep watching the first
-review as well as the stack, with a `wait` on its log beside the
-`wait-stack`. (If the first review is itself a layer, the `wait-stack`
-on its own stack already covers it.) From then on the change ships as the stack or as the first
-review, never both. If it ships as the stack, the first review needs no
-verdict and the reviewer can archive it; tell them so. If the verdicts
+the plan; the new reviews' verdicts decide that. Keep watching the first
+review as well as the new ones: a `wait-stack` for a stack, and a `wait`
+for each review on its own. (If the first review is itself a layer, the
+`wait-stack` on its own stack already covers it.) From then on the change
+ships as the split or as the first review, never both. If it ships as the
+split, the first review needs no verdict and the reviewer can archive it;
+tell them so. If the verdicts
 don't make clear which, ask.
 
-If a note on a layer changes where the stack ends up, the last part no
-longer matches the first review. Say so there, and what differs.
+If a note on one part changes where they end up, together they no
+longer match the first review. Say so there, and what differs.
 
 - **Someone else's PR.** Suggest the split, for the reviewer to take
   back to its author. Build nothing: it isn't your change to rewrite.

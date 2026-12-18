@@ -6,7 +6,7 @@ test("the request asks for a plan before anything is made, and not for sorted hu
   const t = splitRequest("  ");
   assert.match(t, /needn't follow the hunks or the chapters/);
   assert.match(t, /rework an earlier one/);
-  assert.match(t, /plan first\. Once we agree on it, make the changes and send them to me as a stack/);
+  assert.match(t, /plan first\. Once we agree on it, make the changes and send them to me to review: stacked where one builds on another, side by side/);
   assert.equal(t, t.trim());
 });
 
