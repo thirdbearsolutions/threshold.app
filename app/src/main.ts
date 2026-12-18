@@ -6,7 +6,7 @@ import type { BundlePayload, Pairing, PhoneStatus, UiPlace, Update, Chapter, Cha
 import { attachmentsLabel, brokenLabel, isVideo, stepIndex } from "./media";
 import { pinState, reposLabel, shortName, type RepoView } from "./repos";
 import { activeReview, chapterStates, decide, hasSession, loadPlace, savePlace, initialRepo, initialRevision, lineAnchors, listDecisions, listReviews, fileText, loadBundle, loadDiff, markChapter, nativeNotifications, notify, openReview, phonePairing, phoneRevoke, phoneStatus, pickRepoFolder, postNote, reviewRepo, reviewSizes, sessionEvents, setArchived, deleteReview, fileImage, updateReady, restartForUpdate, approveStack, apartParts, type Apart, noteToLayer, type About, skillStatus, installSkill, revealSkill, startSample, isSample, openExternal, resolveThread, answerQuestion, saveAttachment, attachmentImage, citeCommits, citeCode, commitView, githubRemote, githubIssue, type CommitView, type Attachment, type SkillStatus, itemContent, markItem, revealItem, type ItemContent, type Spot } from "./api";
-import { ASKS, ASK_MENU, askedFor, askRequest, clock, formLabel, formOf, itemOf, itemsOf, lineOf, notesOn, parseTable, pendingAsks, spotLabel, type AskKind, type Item, type Subject } from "./alongside";
+import { ASKS, ASK_MENU, askedFor, askRequest, clock, formLabel, formOf, hasScript, itemOf, itemsOf, lineOf, notesOn, parseTable, pendingAsks, spotLabel, type AskKind, type Item, type Subject } from "./alongside";
 import { splitRequest } from "./split";
 import { listen } from "@tauri-apps/api/event";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
@@ -4109,7 +4109,7 @@ function renderItemPage(i: Item): HTMLElement {
   const about = (): Subject => itemSubject(i, i.files.length > 1 ? name : null);
   return h(
     "div",
-    { class: "diff-view item-page", "data-scroll": readingKey({ view2: "item", chapter: 0, file: 0, item: state.item }) },
+    { class: `diff-view item-page${body.matches(".item-framed") ? " framed" : ""}`, "data-scroll": readingKey({ view2: "item", chapter: 0, file: 0, item: state.item }) },
     h(
       "div",
       { class: "item-band" },
@@ -4130,7 +4130,7 @@ function renderItemPage(i: Item): HTMLElement {
       "div",
       { class: "file-band item-bar" },
       h("span", { class: "item-name", text: name }),
-      formOf(name) === "doc" && typeof data === "object" && "kind" in data && data.kind === "text"
+      (formOf(name) === "doc" || pageUrl(data)) && typeof data === "object" && "kind" in data && data.kind === "text"
         ? h(
             "div",
             { class: "toggle-group md-toggle" },
@@ -4233,6 +4233,16 @@ function renderItemFile(i: Item, name: string, data: ItemContent | "loading" | {
   }
   if (form === "doc" && !state.itemSource.has(itemFileKey(seq, name))) return renderItemDoc(i, name, data.text, [...onLine.keys()]);
 
+  const page = pageUrl(data);
+  if (page && !state.itemSource.has(itemFileKey(seq, name))) {
+    return h(
+      "div",
+      { class: "item-framed" },
+      hasScript(data.text) ? h("div", { class: "commit-note muted", text: "This page has scripts, which don't run here. To run them, use Show in Finder and open it in a browser." }) : "",
+      h("div", { class: "item-frame", "data-src": page, "data-title": `${i.title}, ${name}` }),
+    );
+  }
+
   const c = composingOn(i);
   const composeAt = c && c.file === name ? lineOf(c, seq, lines) : null;
   const after = (l: number): HTMLElement[] => {
@@ -4271,7 +4281,6 @@ function renderItemFile(i: Item, name: string, data: ItemContent | "loading" | {
   return h(
     "div",
     { class: "item-code" },
-    form === "page" ? h("div", { class: "commit-note muted", text: "Web pages are shown as their source for now." }) : "",
     ...lines.slice(0, CODE_LINES).flatMap((l, at) => {
       const n = at + 1;
       return [
@@ -4333,9 +4342,57 @@ function itemVideo(key: string, src: string): HTMLVideoElement {
   return v;
 }
 
+/** Where a web page's frame loads it from, for a file that is one. */
+const pageUrl = (data: ItemContent | "loading" | { error: string }): string | null =>
+  typeof data === "object" && "kind" in data && data.kind === "text" ? data.page ?? null : null;
+
+/** The frame a web page is drawn in. It stays in the document outside
+ *  what render() rebuilds, since a frame that is moved loads again, and
+ *  is laid over the space the page left for it. Nothing is ever sent to
+ *  it or read from it. */
+let frame: HTMLIFrameElement | null = null;
+/** The part of the next page to land on, when a link named one. */
+let framePart = "";
+const frameSpace = new ResizeObserver(() => placeFrame());
+function placeFrame(): void {
+  const space = document.querySelector<HTMLElement>(".item-frame");
+  if (!space) {
+    // Kept while its review is open, so coming back finds it as it was.
+    if (frame) frame.style.visibility = "hidden";
+    if (frame && frame.dataset.review !== state.activeReview) { frame.remove(); frame = null; }
+    return;
+  }
+  if (frame?.dataset.src !== space.dataset.src) {
+    frame?.remove();
+    // Empty: no script, no forms, no new windows, no origin.
+    frame = h("iframe", { class: "page-frame", sandbox: "", referrerpolicy: "no-referrer", src: space.dataset.src + framePart, "data-src": space.dataset.src, "data-review": state.activeReview ?? "" }) as HTMLIFrameElement;
+    document.body.append(frame);
+    framePart = "";
+  }
+  const box = space.getBoundingClientRect();
+  frame!.title = space.dataset.title ?? "";
+  Object.assign(frame!.style, { visibility: "visible", left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px` });
+}
+
+/** Open the file a link in the page points at. */
+function followPageLink(to: { base: string; name: string; part: string | null }): void {
+  const i = state.view2 === "item" ? itemOf(items(), state.item.id) : undefined;
+  if (!i || !frame?.dataset.src?.startsWith(to.base)) return;
+  if (!i.files.some((f) => f.name === to.name)) {
+    state.error = `That link goes to ${to.name || "a folder"}, which isn't among this page's files.`;
+    return render();
+  }
+  framePart = to.part ? `#${to.part}` : "";
+  // The same page again, or one seen before: start it afresh.
+  frame.remove();
+  frame = null;
+  if (openItemFile(i) === to.name) render();
+  else openItemPage(i.id, to.name);
+}
+
 /** Bring a line of an item's file into view. */
 function showItemLine(i: Item, file: string, line: number): void {
-  if (formOf(file) === "doc") state.itemSource.add(itemFileKey(i.latest.seq, file));
+  if (formOf(file) === "doc" || formOf(file) === "page") state.itemSource.add(itemFileKey(i.latest.seq, file));
   if (state.view2 === "item" && state.item.id === i.id && openItemFile(i) === file) render();
   else openItemPage(i.id, file);
   const el = document.querySelector<HTMLElement>(`[data-item-line="${line}"]`);
@@ -6022,6 +6079,10 @@ function render(): void {
   }
   drawOutlineLines();
   placeAskMenu();
+  frameSpace.disconnect();
+  const space = document.querySelector(".item-frame");
+  if (space) frameSpace.observe(space);
+  placeFrame();
   if (cardFor && !cardFor.isConnected) hideCard();
   scroll.restore(regions());
   drafts.restore(fields());
@@ -6040,6 +6101,7 @@ async function init(): Promise<void> {
     try { void getCurrentWindow().setTheme(isDark(t) ? "dark" : "light").catch(() => {}); } catch { /* no native window */ }
   });
   await listen("open-settings", () => openPicker(false));
+  await listen<{ base: string; name: string; part: string | null }>("page-link", (e) => followPageLink(e.payload));
   await listen("open-folder", () => void openFolder());
   await listen("find", () => openFind());
   await listen("start-tour", () => void startTour());
@@ -6382,6 +6444,11 @@ window.addEventListener("mouseup", (e) => {
   else navForward();
 });
 
+addEventListener("resize", placeFrame);
+// A click in a page's frame is never seen here, only that focus went.
+addEventListener("blur", () => {
+  if (state.askMenu && document.activeElement === frame) closeAskMenu();
+});
 document.addEventListener("contextmenu", onContextMenu);
 document.addEventListener("mousedown", () => { pressed = selectionNow() ?? { text: "", rects: [] }; }, true);
 document.addEventListener("keydown", () => { pressed = null; }, true);

@@ -161,7 +161,7 @@ export interface Spot {
   at?: number | null;
 }
 /** A file of an item as it can be shown. */
-export type ItemContent = { kind: "text"; text: string } | { kind: "media"; url: string } | { kind: "other" };
+export type ItemContent = { kind: "text"; text: string; /** Where a web page's frame loads it from. */ page?: string } | { kind: "media"; url: string } | { kind: "other" };
 export const itemContent = (item: number, name: string) => invoke<ItemContent>("item_content", { item, name });
 /** Put an item's files in a folder under their own names, and show one
  *  in Finder. */

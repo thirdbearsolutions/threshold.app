@@ -1267,3 +1267,13 @@ button.item-card:hover { border-color: var(--agent); }
 .ask-menu-rule { height: 1px; margin: 5px 0; background: var(--line-soft); }
 .ask-told summary { font-size: var(--fs-sm); color: var(--muted); cursor: pointer; }
 .ask-told-text { margin-top: 8px; font-size: var(--fs-sm); color: var(--muted); }
+
+/* A web page in its frame. The page around it doesn't scroll, so the
+   frame stays put and scrolls inside itself. */
+.item-page.framed { overflow: hidden; }
+.item-page.framed .item-body { flex: 1 1 0; min-height: 160px; display: flex; overflow: hidden; }
+.item-page.framed .chapter-foot { flex: 0 1 auto; max-height: 40%; overflow: auto; margin-top: 0; }
+.item-framed { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.item-frame { flex: 1; min-height: 0; background: #fff; }
+/* White, as a browser gives a page that sets no colours of its own. */
+.page-frame { position: fixed; z-index: 1; border: 0; background: #fff; color-scheme: normal; }

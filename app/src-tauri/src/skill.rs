@@ -857,7 +857,7 @@ mod tests {
                 assert_eq!(files(3), ["run.sh"], "{checker}");
                 assert!(matches!(&events[1].body, threshold_core::Body::Item { title, label: Some(l), chapter: Some(c), .. } if title == r#"Is {it} "slow"?"# && l == "Lab" && c == "One"));
                 assert_eq!(threshold_core::items(&events).len(), 2, "{checker}");
-                assert!(matches!(crate::read_item(&log, 2, "out/times & more.csv"), Ok(crate::ItemContent::Text { text }) if text == "n,ms\n1,2\n"), "{checker}");
+                assert!(matches!(crate::read_item(&log, 2, "out/times & more.csv"), Ok(crate::ItemContent::Text { text, .. }) if text == "n,ms\n1,2\n"), "{checker}");
                 let out = crate::unpack_item(&log, 2).unwrap();
                 assert_eq!(std::fs::read_to_string(out.join("out/times & more.csv")).unwrap(), "n,ms\n1,2\n");
             }

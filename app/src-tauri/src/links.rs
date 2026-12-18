@@ -16,7 +16,7 @@ use std::process::Command;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::plugin::{Builder, TauriPlugin};
-use tauri::{Runtime, Url};
+use tauri::{Emitter, Runtime, Url};
 
 /// Longer than any real link, short enough to be an argument.
 const MAX_LEN: usize = 4096;
@@ -168,9 +168,17 @@ pub fn forward(url: &Url) {
 /// the refused address to the browser when it is a link that may go.
 pub fn guard<R: Runtime>() -> TauriPlugin<R> {
     Builder::new("links")
-        .on_navigation(|_webview, url| {
-            if is_own_page(url, cfg!(debug_assertions)) {
+        .on_navigation(|webview, url| {
+            // A page Claude made, in its frame. Every frame is asked about
+            // here, so this is also what keeps that frame where it is.
+            if is_own_page(url, cfg!(debug_assertions)) || crate::pages::may_open(url) {
                 return true;
+            }
+            // A link in that page to another of its files is opened by
+            // Threshold, so what it says is on screen is.
+            if let Some(link) = crate::pages::link(url) {
+                let _ = webview.emit("page-link", link);
+                return false;
             }
             forward(url);
             false

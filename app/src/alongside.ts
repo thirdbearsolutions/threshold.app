@@ -237,3 +237,8 @@ export function askedFor(text: string): string {
   if (parts[from - 1]?.endsWith(", this part:") && parts[from]?.startsWith("> ")) from++;
   return parts.slice(from, -1).join("\n\n");
 }
+
+/** Whether a web page counts on script, which its frame doesn't run. */
+export function hasScript(html: string): boolean {
+  return /<script[\s>]/i.test(html.replace(/<!--[\s\S]*?-->/g, ""));
+}

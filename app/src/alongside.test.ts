@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { SessionEvent } from "./api.ts";
-import { askedFor, askRequest, clock, formLabel, itemOf, itemsOf, lineOf, notesOn, parseTable, pendingAsks, spotLabel } from "./alongside.ts";
+import { askedFor, askRequest, clock, formLabel, hasScript, itemOf, itemsOf, lineOf, notesOn, parseTable, pendingAsks, spotLabel } from "./alongside.ts";
 
 const ev = (seq: number, from: string, kind: string, more: object = {}) => ({ seq, at_ms: seq, from, revision: null, kind, ...more }) as unknown as SessionEvent;
 const item = (seq: number, title: string, more: object = {}) => ev(seq, "agent", "item", { title, files: [{ name: "a.md", path: "/x", size: 1 }], ...more });
@@ -77,6 +77,11 @@ test("a table's rows keep the line they start on", () => {
   ]);
   assert.deepEqual(parseTable("a\tb", "\t"), [{ cells: ["a", "b"], line: 1 }]);
   assert.deepEqual(parseTable("", ","), []);
+});
+
+test("a page with script in it is told from one without", () => {
+  assert.equal(hasScript('<p>x</p><SCRIPT src="a.js"></SCRIPT>'), true);
+  assert.equal(hasScript("<!-- <script>no</script> --><p>a scripted thing</p>"), false);
 });
 
 test("what it is made of, and where in it, in words", () => {

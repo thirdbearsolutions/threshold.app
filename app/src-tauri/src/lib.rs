@@ -16,6 +16,7 @@ mod links;
 mod mobile;
 pub(crate) mod multi;
 mod notify;
+mod pages;
 mod push;
 mod sample;
 mod skill;
@@ -1383,7 +1384,12 @@ fn post_note(
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub(crate) enum ItemContent {
-    Text { text: String },
+    Text {
+        text: String,
+        /// For a web page, the address its frame loads (see `pages`).
+        #[serde(skip_serializing_if = "Option::is_none")]
+        page: Option<String>,
+    },
     /// An image or a video, as a data: URL.
     Media { url: String },
     /// Nothing Threshold can draw.
@@ -1399,11 +1405,12 @@ fn item_content(app: AppHandle, item: u64, name: String) -> Result<ItemContent, 
 
 pub(crate) fn read_item(log: &Path, item: u64, name: &str) -> Result<ItemContent, String> {
     use base64::Engine;
-    let path = threshold_core::item_file(log, &threshold_core::read_session(log), item, name)?;
+    let events = threshold_core::read_session(log);
+    let path = threshold_core::item_file(log, &events, item, name)?;
     if std::fs::metadata(&path).map_err(|e| format!("reading {name}: {e}"))?.len() > threshold_core::MAX_ATTACHMENT_BYTES as u64 {
         return Ok(ItemContent::Other);
     }
-    let bytes = std::fs::read(&path).map_err(|e| format!("reading {name}: {e}"))?;
+    let bytes = pages::item_bytes(log, &events, item, name)?;
     let url = |mime: &str| ItemContent::Media { url: format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(&bytes)) };
     // By what the file is, not by what it is called.
     if let Some(mime) = threshold_core::sniff_media(&bytes) {
@@ -1414,7 +1421,7 @@ pub(crate) fn read_item(log: &Path, item: u64, name: &str) -> Result<ItemContent
         return Ok(url("image/svg+xml"));
     }
     Ok(match String::from_utf8(bytes) {
-        Ok(text) if !text.contains('\0') => ItemContent::Text { text },
+        Ok(text) if !text.contains('\0') => ItemContent::Text { page: pages::address(log, item, name), text },
         _ => ItemContent::Other,
     })
 }
@@ -2094,6 +2101,12 @@ pub fn run() {
         // The window only ever shows Threshold's own pages; a link goes to
         // the browser.
         .plugin(links::guard())
+        // The one thing besides them it draws: a page Claude made, in a
+        // frame that can do nothing but be looked at.
+        .register_asynchronous_uri_scheme_protocol(pages::SCHEME, |ctx, request, responder| {
+            let app = ctx.app_handle().clone();
+            std::thread::spawn(move || responder.respond(pages::serve(session_path_for(&app).as_deref(), &request)));
+        })
         // The platform's own menu, spelled out rather than taken from
         // Menu::default and patched: finding its submenus by title didn't
         // reliably reach File and Help. Plus Settings… where a Mac expects

@@ -610,8 +610,10 @@ it lands in the change. Then hand over the file or the folder:
   one.
 - A folder opens on its README or index; name another file after the
   JSON to open on that. Markdown can show the folder's own images and
-  videos, and link to its other files, by relative path. Web pages are
-  shown as their source for now, so don't rely on one being run.
+  videos, and link to its other files, by relative path. A web
+  page is drawn in a frame with no scripts and no network: give it plain
+  HTML and CSS, and put its styles, images and fonts in the folder and
+  link to them by relative path. Draw a chart as SVG in the page.
 - Every file in the folder goes, except `.DS_Store`. Leave out what can be rebuilt (`node_modules`, build output,
   caches) and anything secret. A file can be up to 20 MB.
 - Say in it what it doesn't show. A recording of the one path that

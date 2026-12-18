@@ -239,7 +239,8 @@ the verdict doesn't cover it.
   it working, try it in a lab, or make something else. You can add a
   note, and see exactly what the agent is told.
 - **Reading it.** Text, code, tables, images and video are shown in the
-  app. Web pages are shown as their source for now. **Show in Finder**
+  app. Web pages are drawn in a sealed frame: no scripts, no network,
+  and only the files they came with. **Show in Finder**
   opens a copy of the files.
 - **Talking about it.** Comment on a line, a table row, a moment in a
   video or the whole thing. It can be marked like a chapter.
