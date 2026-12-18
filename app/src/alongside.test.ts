@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { SessionEvent } from "./api.ts";
-import { askRequest, clock, formLabel, itemOf, itemsOf, lineOf, notesOn, parseTable, pendingAsks, spotLabel } from "./alongside.ts";
+import { askedFor, askRequest, clock, formLabel, itemOf, itemsOf, lineOf, notesOn, parseTable, pendingAsks, spotLabel } from "./alongside.ts";
 
 const ev = (seq: number, from: string, kind: string, more: object = {}) => ({ seq, at_ms: seq, from, revision: null, kind, ...more }) as unknown as SessionEvent;
 const item = (seq: number, title: string, more: object = {}) => ev(seq, "agent", "item", { title, files: [{ name: "a.md", path: "/x", size: 1 }], ...more });
@@ -77,6 +77,10 @@ test("the request says what it is about, what was added, and how to hand it over
   const t = askRequest("explain", { name: "src/a.ts:12", quote: "one\ntwo" }, "  for someone new \n");
   assert.match(t, /^\*\*Make something that explains this/);
   assert.match(t, /About: src\/a\.ts:12, this part:\n\n> one\n> two\n\nfor someone new\n\nKeep it out of the change itself\. Hand it over with `threshold-log add`, in reply to this note\.$/);
+  assert.equal(askedFor(t), "for someone new");
+  assert.equal(askedFor(askRequest("try", { name: "a" }, "one\n\n> two", 3)), "one\n\n> two");
+  assert.equal(askedFor(askRequest("show", { name: "a", quote: "x" }, "")), "");
+  assert.equal(askedFor("Something else entirely"), "Something else entirely");
   assert.match(askRequest("again", { name: "“A”" }, "", 7), /with `"replaces":7`\.$/);
   assert.doesNotMatch(askRequest("show", { name: "the change" }, ""), /\n\n\n/);
 });

@@ -225,3 +225,13 @@ export function askRequest(kind: AskKind, about: Subject, note: string, replaces
   parts.push(`Keep it out of the change itself. Hand it over with \`threshold-log add\`, in reply to this note${replaces != null ? `, with \`"replaces":${replaces}\`` : ""}.`);
   return parts.join("\n\n");
 }
+
+/** What the reviewer added to a request, out of the words around it, or
+ *  "" when they added nothing. */
+export function askedFor(text: string): string {
+  const parts = text.split("\n\n");
+  if (!parts[parts.length - 1].startsWith("Keep it out of the change itself.")) return text;
+  let from = parts.findIndex((p) => p.startsWith("About: ")) + 1;
+  if (parts[from - 1]?.endsWith(", this part:") && parts[from]?.startsWith("> ")) from++;
+  return parts.slice(from, -1).join("\n\n");
+}

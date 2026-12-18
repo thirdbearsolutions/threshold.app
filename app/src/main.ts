@@ -6,7 +6,7 @@ import type { BundlePayload, Pairing, PhoneStatus, UiPlace, Update, Chapter, Cha
 import { attachmentsLabel, brokenLabel, isVideo, stepIndex } from "./media";
 import { pinState, reposLabel, shortName, type RepoView } from "./repos";
 import { activeReview, chapterStates, decide, hasSession, loadPlace, savePlace, initialRepo, initialRevision, lineAnchors, listDecisions, listReviews, fileText, loadBundle, loadDiff, markChapter, nativeNotifications, notify, openReview, phonePairing, phoneRevoke, phoneStatus, pickRepoFolder, postNote, reviewRepo, reviewSizes, sessionEvents, setArchived, deleteReview, fileImage, updateReady, restartForUpdate, approveStack, apartParts, type Apart, noteToLayer, type About, skillStatus, installSkill, revealSkill, startSample, isSample, openExternal, resolveThread, answerQuestion, saveAttachment, attachmentImage, citeCommits, citeCode, commitView, githubRemote, githubIssue, type CommitView, type Attachment, type SkillStatus, itemContent, markItem, revealItem, type ItemContent, type Spot } from "./api";
-import { ASKS, ASK_MENU, askRequest, clock, formLabel, formOf, itemOf, itemsOf, lineOf, notesOn, parseTable, pendingAsks, spotLabel, type AskKind, type Item, type Subject } from "./alongside";
+import { ASKS, ASK_MENU, askedFor, askRequest, clock, formLabel, formOf, itemOf, itemsOf, lineOf, notesOn, parseTable, pendingAsks, spotLabel, type AskKind, type Item, type Subject } from "./alongside";
 import { splitRequest } from "./split";
 import { listen } from "@tauri-apps/api/event";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
@@ -662,6 +662,10 @@ function composer(key: string, placeholder: string, rows: number, onSubmit: () =
  *  that is only images or videos says so. */
 function saysText(e: SessionEvent): string {
   if (e.kind === "item") return `Made “${e.title ?? ""}”`;
+  if (e.ask && e.text) {
+    const added = proseText(askedFor(e.text));
+    return `Asked for: ${e.ask.toLowerCase()}${added ? `. ${added}` : ""}`;
+  }
   const words = proseText(e.text ?? "");
   const pics = attachmentsLabel(e.attachments);
   // The count first: a clipped preview would cut it off the end.
@@ -2136,7 +2140,7 @@ function renderInlineNote(note: SessionEvent, stale = false): HTMLElement {
       note.flag
         ? h("span", { class: `who flag ${note.flag}`, text: `${flagGlyph(note.flag)} ${FLAG_WORD[note.flag] ?? ""}` })
         : h("span", { class: `who ${note.from === "agent" ? "agent" : "human"}`, text: note.from === "agent" ? "claude" : "you" }),
-      prose(note.text ?? "", "note-text"),
+      messageBody(note, "note-text"),
     ),
     renderAttachments(note),
     latest
@@ -2266,7 +2270,7 @@ function renderThreadMessages(root: SessionEvent, events: SessionEvent[]): HTMLE
           h("span", { class: "msg-time", text: ago(e.at_ms) }),
           ackMark(e),
         ),
-        e.kind === "item" ? itemCard(itemOf(items(), e.seq)) : prose(e.text ?? "", "msg-text"),
+        e.kind === "item" ? itemCard(itemOf(items(), e.seq)) : messageBody(e, "msg-text"),
         renderAttachments(e),
       ),
     ),
@@ -4544,6 +4548,20 @@ function renderAskDialog(): HTMLElement | "" {
         h("button", { class: "btn split-send", text: "Ask Claude", onClick: () => void sendAsk() }),
       ),
     ),
+  );
+}
+
+/** A message's words. A request shows what the reviewer added, with the
+ *  rest of what Claude was told folded under it. */
+function messageBody(e: SessionEvent, cls: string): HTMLElement {
+  if (!e.ask || !e.text) return prose(e.text ?? "", cls);
+  const added = askedFor(e.text);
+  return h(
+    "div",
+    { class: "asked" },
+    h("div", { class: "asked-what", text: `Asked for: ${e.ask.toLowerCase()}` }),
+    added ? prose(added, cls) : "",
+    h("details", { class: "ask-told", onClick: (ev) => ev.stopPropagation() }, h("summary", { text: "What Claude was told" }), prose(e.text, "ask-told-text")),
   );
 }
 

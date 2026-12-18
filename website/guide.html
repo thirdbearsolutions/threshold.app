@@ -159,6 +159,11 @@ cp skills/threshold-review/SKILL.md skills/threshold-review/threshold-log ~/.cla
     <p>Rejecting a part holds back the parts built on it, and nothing else. An approved part says whether it's <b>ready to land</b> or which parts it lands after. If something else has to happen first, such as a month's wait, the agent's note about it sits between the parts. <b>Approve all</b> approves every part still waiting, after listing them, and leaves out any a rejection holds back.</p>
     <p>When the agent fixes one part, only that part and those built on it come back to you. The rest keep their verdicts.</p>
 
+    <h3 id="alongside">Something to look at alongside</h3>
+    <p>Some things are easier to see than to read in a diff. Right-click a line, a chapter, a message or some selected text, or use <b>Ask for…</b>, and ask the agent to explain it, show it working, or try it in a lab. Add a note if you like: <q>what if two people do this at once?</q></p>
+    <p>What it makes is listed under the chapters, in <b>Alongside it</b>: a page with pictures, a recording, a table, or a whole small program with its outputs. You can comment on any line, row or moment of it. It's never part of the change, and your verdict is on the code only.</p>
+    <p>If the code is revised afterwards, whatever was made before says so, with <b>Ask for a new one</b> beside it.</p>
+
     <h3 id="repos">One change across several repositories</h3>
     <p>Some changes span repositories: a service in one, its clients in others. The agent can send them as one review. Its brief names each repository with a short name, such as <code>provider</code> or <code>web</code>, and every file is shown under its repository's name: <code>web/src/BookCard.tsx</code>. A chapter can take changes from any of them, so "the client side of sign-out" is one chapter, not one per repository, and Threshold checks every change in every repository is in a chapter. The inbox lists the review under its repositories' names.</p>
     <p>Each repository is pinned on its own, and the header says <b>pinned in N repos</b> once all of them are; hover it to see each one's commits. Notes and flags say which repository their line is in. One verdict covers the whole review, and it carries the digest of each repository's diff, so the agent can check every one before it ships. Such a review can't be a layer of a stack.</p>
@@ -229,6 +234,8 @@ and tell me what you couldn't work out from the code.</code></pre>
       <tr><td><code>settled</code></td><td>either</td><td>A question is settled: answered by a note it names, or withdrawn.</td></tr>
       <tr><td><code>ack</code></td><td>agent</td><td>How far the agent has got with the notes it names: <code>seen</code>, <code>working</code> or <code>done</code>.</td></tr>
       <tr><td><code>chaptermark</code></td><td>human</td><td>The reviewer has been through a chapter. Progress, not approval.</td></tr>
+      <tr><td><code>item</code></td><td>agent</td><td>Something made to go <a href="#alongside">alongside the change</a>: a title and its files.</td></tr>
+      <tr><td><code>itemmark</code></td><td>human</td><td>The reviewer has looked at one of those. Progress, not approval.</td></tr>
       <tr><td><code>verdict</code></td><td>human</td><td><code>approved</code> or <code>rejected</code>, with a reason and the digest of the diff on screen; across several repos, <code>digests</code>, one per repo.</td></tr>
     </table>
     <p>Because it's a file, you can read any review with <code>cat</code>, and it survives a restart on either side.</p>

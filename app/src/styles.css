@@ -1235,6 +1235,9 @@ button.item-card:hover { border-color: var(--agent); }
 .item-kind { margin-top: 4px; font-size: var(--fs-sm); color: var(--muted); }
 .item-name { overflow: hidden; text-overflow: ellipsis; }
 .item-finder { margin-left: auto; }
+.item-bar .btn { padding: 2px 9px; }
+.asked { min-width: 0; flex: 1; }
+.asked-what { color: var(--agent); }
 .item-body { min-width: 0; overflow-x: auto; }
 .item-code { padding: 6px 0; }
 .item-media { padding: 16px 14px; }
@@ -1250,6 +1253,7 @@ button.item-card:hover { border-color: var(--agent); }
 .item-table tr.annotatable { cursor: pointer; }
 .item-table tr.annotatable:hover td { background: color-mix(in srgb, var(--accent) 7%, transparent); }
 .item-table tr.said td { padding: 0; white-space: normal; }
+.item-table tr.said .inline-note, .item-table tr.said .composer-row { min-width: 420px; }
 .item-table tr.just-jumped td { animation: landed 1.6s ease-out; }
 .item-page .chapter-foot { margin-top: auto; }
 .item-verdict { font-size: var(--fs-sm); color: var(--muted); }
