@@ -54,7 +54,7 @@ test("what one verdict means for the others", () => {
   assert.equal(partState(g, at("old")).text, "Held: builds on “k1”, rejected");
   assert.equal(partState(g, at("dev")).kind, "waiting");
   assert.deepEqual(readable(g, g.parts).map((r) => r.title), ["dev"], "a held part isn't next to read");
-  assert.equal(tally(g.parts), "2 of 5 to review");
+  assert.equal(tally(g, g.parts), "1 of 5 to review", "nor counted as to review");
 });
 
 test("a condition in words is never called met", () => {
@@ -62,7 +62,7 @@ test("a condition in words is never called met", () => {
   assert.equal(partState(g, at("old")).text, "Approved");
   assert.deepEqual(conditions(g, at("old")), ["Wait 30 days first"]);
   assert.equal(nextPart(g, null), null);
-  assert.equal(tally(g.parts), "All 5 decided");
+  assert.equal(tally(g, g.parts), "All 5 decided");
 });
 
 test("next goes forward, then round to what was skipped", () => {

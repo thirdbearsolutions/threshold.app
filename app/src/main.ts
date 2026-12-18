@@ -3181,7 +3181,7 @@ function renderGroupOutline(g: Group): HTMLElement {
       h(
         "button",
         { class: `group-row root${onRoot ? " on" : ""}`, "aria-current": onRoot ? "page" : undefined, onClick: () => void openNode(g, g.root) },
-        h("span", { class: "group-row-text" }, h("span", { class: "group-row-title", text: g.title }), h("span", { class: "group-row-note", text: tally(g.parts) })),
+        h("span", { class: "group-row-text" }, h("span", { class: "group-row-title", text: g.title }), h("span", { class: "group-row-note", text: tally(g, g.parts) })),
       ),
       onRoot ? inside() : "",
       h("div", { class: "group-tree" }, ...g.root.parts.flatMap((c) => row(c, 0))),
@@ -3261,7 +3261,7 @@ function renderGroupPage(g: Group): HTMLElement {
         { class: "group-item", onClick: () => void openNode(g, c) },
         c.review ? statusDot(g, c.review) : h("span", { class: "part-dot fork" }),
         h("span", { class: "group-item-text" }, h("span", { class: "group-item-title", text: c.title }), c.summary ? h("span", { class: "group-item-why", text: c.summary }) : "", size && !c.review!.decided ? h("span", { class: "review-size" }, ...sizeParts(size.added, size.removed)) : ""),
-        h("span", { class: `group-item-state${st ? toneOf(st.kind) : ""}`, text: c.review ? st!.text || (c.review.archived ? "Archived" : "To review") : `${leaves(c).length} parts · ${tally(leaves(c))}` }),
+        h("span", { class: `group-item-state${st ? toneOf(st.kind) : ""}`, text: c.review ? st!.text || (c.review.archived ? "Archived" : "To review") : `${leaves(c).length} parts · ${tally(g, leaves(c))}` }),
       ),
     ];
   };
@@ -3347,7 +3347,7 @@ function renderGroupActions(g: Group): HTMLElement {
   return h(
     "div",
     { class: "action-bar" },
-    h("p", { class: "part-note", text: `${tally(all)}.${held ? ` ${held} held back by a rejection.` : ""}` }),
+    h("p", { class: "part-note", text: `${tally(g, all)}.${held ? ` ${held} held back by a rejection.` : ""}` }),
     why ? h("p", { class: "part-note link", text: `${why} Read them one by one, or wait to approve them together.` }) : "",
     h(
       "div",
@@ -3480,7 +3480,7 @@ function renderInbox(): HTMLElement {
           h(
             "div",
             { class: "review-meta" },
-            h("span", { class: "review-layers", text: tally(layers) }),
+            h("span", { class: "review-layers", text: g ? tally(g, layers) : "Nothing to review" }),
             entry.repo && grouping !== "project" ? h("span", { class: "review-repo", text: projectName(entry.repo) }) : "",
             h("span", { class: "review-age", text: ago(entry.last_at_ms) }),
           ),

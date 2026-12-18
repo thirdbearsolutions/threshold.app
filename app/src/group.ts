@@ -157,9 +157,12 @@ export function links(g: Group, n: Node): ReviewSummary[] {
   return g.parts.filter((r) => n.needs.includes(r.path));
 }
 
-export function tally(rs: ReviewSummary[]): string {
-  const left = rs.filter((r) => !r.decided).length;
+/** How far along some of a group's parts are, in a few words. */
+export function tally(g: Group, rs: ReviewSummary[]): string {
+  const undecided = rs.filter((r) => !r.decided);
+  const left = undecided.filter((r) => partState(g, r).kind !== "held").length;
   if (!rs.length) return "Nothing to review";
+  if (!left && undecided.length) return `${undecided.length} of ${rs.length} held back`;
   return left ? `${left} of ${rs.length} to review` : rs.length === 1 ? "Decided" : `All ${rs.length} decided`;
 }
 

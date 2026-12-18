@@ -847,7 +847,12 @@ fn check_inbox(dir: &Path, checked: &mut HashMap<PathBuf, usize>, settle: Durati
             continue;
         }
         let still = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).is_ok_and(|m| m.elapsed().unwrap_or_default() >= settle);
-        if !still(&r.path) || (r.group.is_some() && reviews.iter().any(|p| p.in_group.as_ref() == Some(&r.path) && !still(&p.path))) {
+        // A part moved: its agent is likely at work on the others too, and
+        // is told only if they are left not fitting together. With the
+        // group itself to be pinned, at once.
+        let settle = if r.pin.is_some() { settle * 20 } else { settle };
+        let settled = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).is_ok_and(|m| m.elapsed().unwrap_or_default() >= settle);
+        if !still(&r.path) || (r.group.is_some() && reviews.iter().any(|p| p.in_group.as_ref() == Some(&r.path) && !settled(&p.path))) {
             continue;
         }
         run_checks(&r.path, threshold_core::current_revision(&threshold_core::read_session(&r.path)));
