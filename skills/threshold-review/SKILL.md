@@ -241,9 +241,9 @@ when they help explain it, otherwise in a chapter that says what
 generated them and that they can be skimmed.
 
 **Chapters are an order to read in, nothing more.** They aren't units to
-build, merge or deploy, so arrange them only for the reader. How the
-change could ship in steps is a separate question, with a different
-answer: see *Splitting a change into steps*.
+build, merge or deploy, so arrange them only for the reader. Breaking the
+change into smaller ones is a separate question: see *Splitting a
+change*.
 
 **Split a hunk when it holds two unrelated changes.** git joins changes
 that sit within a few lines of each other into one hunk, so a new helper
@@ -675,60 +675,49 @@ exactly (no spaces at either end), or the layers are listed apart.
   left undecided. A rejected layer means the layers above it are
   built on something rejected: stop and ask before shipping any of them.
 
-### Splitting a change into steps
+### Splitting a change
 
-The reviewer can ask how the change could ship in pieces. **Ask for a
-split…** sends a note that opens "**Can this be split into steps?**",
+The reviewer can ask you to break the change up. **Ask for a split…**
+sends a note that opens "**Can this be split into smaller changes?**",
 with anything they added under it; they may also just ask in a thread.
 
-**A split is a sequence of deployable steps, not a way of sorting the
-diff.** Don't start from the chapters, the files or the hunk list. Only
-the end is fixed: after the last step, the code is exactly the change
-under review. On the way there:
+**Start from why they want it split.** The reason decides what the parts
+are, and there are many:
 
-- a step can hold code that is nowhere in the reviewed diff: a shim, a
-  flag, the old and new paths side by side;
-- a later step can rewrite or delete what an earlier one added, even
-  half of it;
-- every step can be deployed by itself and left running: it builds, its
-  tests pass, and it works with the data, clients and jobs that exist at
-  that moment.
+- it's too much to read at once, or holds two ideas;
+- a refactor or a rename hides the change that matters;
+- one part is risky, or undecided, and the rest could land now;
+- different people should review, or own, different parts;
+- it has to go out in stages, with old and new running side by side.
 
-So start from the system as it runs today. What is the first thing you
-could ship and safely leave for a week? What does that make possible
-next?
+If they said why, plan for that. If not, go by what makes this change
+hard to take as one, and say what you assumed.
 
-For example, a change replaces `orders.customer_email` with a
-`customer_id`. The diff drops one column, adds the other, and changes
-the writer, the readers and the tests. Sorted by hunk, "the migration"
-would go first and break every reader. As steps:
+**Think in changes, not in pieces of the diff.** Ask how you would have
+built this as a series. Don't start from the hunks, the files or the
+chapters. The diff shows only where the code ended up; a good series may
+pass through code it never shows:
 
-1. Add `customer_id`, empty. Write **both** columns on every order, and
-   backfill the old rows. Readers still use the email.
-2. Move the readers to `customer_id`. Both columns are still written, so
-   this can be rolled back.
-3. Stop writing `customer_email` and drop it, deleting the double write
-   step 1 added.
+- a first change that only reshapes the old code, so the next is small;
+- a plain version first, which a later change rewrites half of;
+- a stopgap that keeps things working until a later change removes it.
 
-The double write is in none of the reviewed diff. It is written for step
-1 and deleted in step 3, and without it there is no safe split.
+Normally the series ends at the change under review. If part of it should
+be dropped, or done differently, propose that too.
 
-**First, reply with a plan, in the thread, and make no branches.**
-Trying things out in a scratch folder is fine, such as running the old
-code against the new. For each step, in order: what it does and what it
-deploys, what in it is temporary and which step removes it, why it is
-safe deployed alone, whether it can be rolled back, and what has to
-happen before the next (a backfill finishing, old clients gone). If the
-change is better shipped whole, say that and why; don't invent steps to
-have something to show.
+**First, reply with a plan, in the thread, and make no branches.** Trying
+things out in a scratch folder is fine. Give the changes in order: what
+each one is, why it stands on its own, and anything the reviewer needs to
+know to choose, such as code that is only there for now, or what must
+happen before the next can ship. Keep it as short as the change allows.
+If it's better left whole, say that and why; don't invent parts to have
+something to show.
 
-Then ask whether to build it, as a `question` (see *Asking the reviewer
-to decide*) whose `thread` is their request: its answer is the
-go-ahead. Agreeing to one point in the
-thread isn't. If planning shows the change itself should be different,
-ask that as its own question, and settle it first: the steps end at the
-change as it then stands, after its `revised`. Start building only when
-both are answered.
+Then ask whether to go ahead, as a `question` (see *Asking the reviewer
+to decide*) whose `thread` is their request: its answer is the go-ahead.
+Agreeing to one point in the thread isn't. If planning shows the change
+itself should be different, ask that as its own question, and settle it
+first. Start building only when both are answered.
 
 **Once they agree, build it with your own git:**
 
@@ -738,30 +727,28 @@ both are answered.
    names something else. With no `pinned` line, resolve the review's own
    branch names to commits.
    Leave the reviewed branch and the checkout alone: work in a separate
-   `git worktree`. Start the first step's branch at `base`, and each
+   `git worktree`. Start the first branch at `base`, and each
    later branch at the one before.
-2. Write each step's code and commit it, with tests for what is true at
-   that step, temporary ones included. Build it and run the tests on
-   that branch, before starting the next.
-3. Check that the last step ends at the reviewed change. This must print
-   nothing and exit 0:
+2. Write each change and commit it, with the tests that belong to it.
+   Build it and run the tests on its branch before starting the next. If
+   one isn't meant to pass on its own, the plan should have said so.
+3. Check that the last one ends where you agreed. If that is the change
+   under review, this must print nothing and exit 0:
 
    ```bash
-   git diff --exit-code <head from the pinned line> <last step's branch>
+   git diff --exit-code <head from the pinned line> <last branch>
    ```
 
-4. Send the steps as a new stack, one layer per step, in new logs (see
+4. Send them as a new stack, one layer per change, in new logs (see
    *Sending a stack*). Give it a name no other review of this repo uses.
    Every layer's `repo` is the main checkout, not your worktree, and its
    revision names branches, not `HEAD`, so the reviews outlive the
-   worktree. Each layer is a review of that step's own diff,
-   with its own brief, chapters and flags. Its summary says why the step
-   can be deployed by itself, what is temporary in it, and which later
-   step replaces it; otherwise the reviewer spends their time on code
-   that is meant to go. Its `implications` say what must be true before
-   it is deployed, and how far it can be rolled back.
-5. Reply in the thread that asked: name the stack, and say which steps
-   you built and tested, and how.
+   worktree. Each layer is a review of its own diff, with its own brief,
+   chapters and flags. Say in its summary if some of it is only there for
+   now, and which later change replaces it; otherwise the reviewer spends
+   their time on code that is meant to go.
+5. Reply in the thread that asked: name the stack, and say what you
+   built and tested, and how.
 
 Don't push, open pull requests or deploy any of it on the strength of
 the plan; the layers' verdicts decide that. Keep watching the first
@@ -772,17 +759,16 @@ review, never both. If it ships as the stack, the first review needs no
 verdict and the reviewer can archive it; tell them so. If the verdicts
 don't make clear which, ask.
 
-If a note on a layer changes where the stack ends up, the last step no
+If a note on a layer changes where the stack ends up, the last part no
 longer matches the first review. Say so there, and what differs.
 
-- **Someone else's PR.** Suggest the steps, for the reviewer to take
+- **Someone else's PR.** Suggest the split, for the reviewer to take
   back to its author. Build nothing: it isn't your change to rewrite.
-- **A layer of a stack.** Plan steps for that layer only, and say in the
-  plan how the layers above will move onto its last step.
-- **A review across several repos.** A layer is in one repo, so plan
-  each step in one repo, and say the order across them (usually the
-  provider accepts both forms first, then the clients move, then the old
-  form goes). Send one stack per repo.
+- **A layer of a stack.** Split that layer only, and say in the plan how
+  the layers above will move onto the last part.
+- **A review across several repos.** A layer is in one repo, so keep each
+  part in one repo, send one stack per repo, and say the order across
+  them.
 
 ### One change across several repos
 

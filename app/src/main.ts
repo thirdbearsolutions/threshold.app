@@ -3551,7 +3551,7 @@ function renderToc(): HTMLElement | string {
       ? h(
           "div",
           { class: "toc-foot" },
-          h("button", { class: "btn ghost small ask-split", text: "Ask for a split…", title: "Ask Claude how this change could ship as a series of steps, each deployable by itself", onClick: openSplit }),
+          h("button", { class: "btn ghost small ask-split", text: "Ask for a split…", title: "Ask Claude how to break this into smaller changes", onClick: openSplit }),
         )
       : "",
   );
@@ -3630,9 +3630,8 @@ function renderSplitDialog(): HTMLElement | "" {
       h(
         "div",
         { class: "modal-thread split-main" },
-        h("p", { text: "Claude works out how this change could ship as a series of steps, each deployable by itself, and replies with a plan. You talk it through. Once you agree, it builds the steps and sends them back as a stack to review. If somebody else wrote this change, it only suggests the steps, for you to take to them." }),
-        h("p", { text: "The steps aren't piles of hunks or chapters. A step can include temporary code that isn't in this diff, and a later step can rewrite half of an earlier one. Only the end is the same: the change you're reading now." }),
-        composer(splitKey(), "Anything it should know? For example: the migration goes out alone, a week before the rest. (Optional)", 3, () => void sendSplit(), closeSplit, false),
+        h("p", { text: "Claude suggests how to break this into smaller changes, and makes them once you agree." }),
+        composer(splitKey(), "What are you after? For example: the refactor first, then the feature. (Optional)", 3, () => void sendSplit(), closeSplit, false),
       ),
       h(
         "div",

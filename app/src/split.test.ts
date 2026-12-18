@@ -2,12 +2,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { splitRequest } from "./split.ts";
 
-test("the request says what a split is, and asks for a plan before any branches", () => {
+test("the request asks for a plan before anything is made, and not for sorted hunks", () => {
   const t = splitRequest("  ");
-  assert.match(t, /deployable by itself/);
-  assert.match(t, /isn't in this diff/);
-  assert.match(t, /rewrite what an earlier one added/);
-  assert.match(t, /no branches until we agree/);
+  assert.match(t, /needn't follow the hunks or the chapters/);
+  assert.match(t, /rework an earlier one/);
+  assert.match(t, /plan first\. Once we agree on it, make the changes and send them to me as a stack/);
   assert.equal(t, t.trim());
 });
 

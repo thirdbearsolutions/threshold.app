@@ -204,16 +204,14 @@ diff:
   whether a test file is touched.
 - **Mark chapters** as you go, then **Approve** or **Reject**. A
   rejection needs a reason, and the agent treats it as an instruction.
-- **Asking for a split.** **Ask for a split…**, under the chapters,
-  asks the agent how the change could ship as a series of steps, each deployable by itself. It isn't a
-  way of sorting hunks or chapters: a step can need temporary code that
-  isn't in the diff, and a later step can rewrite half of an earlier
-  one. Only the end is fixed, at the change under review. You can add
-  what it should know. The agent replies with a plan and makes nothing
-  until you agree; then it writes the steps, tests each, and sends them
-  back as [a stack of layers](#a-stack-of-layers). Threshold's part is
-  the message: the plan, the code and the branches are the agent's, with
-  its own git. On someone else's pull request it only suggests the steps.
+- **Asking for a split.** **Ask for a split…**, under the chapters, asks
+  the agent how to break the change into smaller ones. Say what you're
+  after if you like: easier to review, the refactor before the feature,
+  part of it landed now. It isn't a way of sorting hunks or chapters; a
+  later change can rework an earlier one. The agent replies with a plan
+  and makes nothing until you agree, then sends the changes back as
+  [a stack of layers](#a-stack-of-layers). On someone else's pull request
+  it only suggests the split.
 
 Reviews can be archived. An archived review that should never have
 existed, a test or one sent to the wrong repo, can be deleted for good
