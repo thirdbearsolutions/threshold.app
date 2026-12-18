@@ -5044,6 +5044,7 @@ async function init(): Promise<void> {
   };
   void checkUpdate();
   setInterval(() => void checkUpdate(), 30_000);
+  void listen("update-ready", () => void checkUpdate());
   state.place = await loadPlace();
   state.place.read ??= {};
   await initNotifications();
