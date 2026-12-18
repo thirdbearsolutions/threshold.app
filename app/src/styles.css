@@ -1094,7 +1094,7 @@ button.link:hover { text-decoration: underline; }
 .group-row-note.ok, .group-item-state.ok { color: var(--success); }
 .group-row-note.link { color: var(--attention); }
 /* Set in from the line, which runs down the left past it. */
-.group-inside { margin-left: 30px; border-left: 1px solid var(--line-soft); }
+.group-inside { margin-left: calc(32px + var(--depth, 0) * 22px); border-left: 1px solid var(--line-soft); }
 .group-row.root + .group-inside { margin-left: 0; border-left: 0; border-bottom: 1px solid var(--line-soft); }
 .group-inside .toc-head { border-bottom: 0; padding: 6px 12px 4px; }
 .group-inside .toc-row, .group-inside .file-row { border-bottom: 0; padding-top: 5px; padding-bottom: 5px; }
@@ -1111,7 +1111,7 @@ button.link:hover { text-decoration: underline; }
 .group-note { font-size: var(--fs-sm); color: var(--muted); }
 .group-note + .group-note { margin-top: 4px; }
 .group-note.warn { color: var(--attention); }
-.linkish { color: var(--accent); }
+.linkish { color: var(--accent); padding: 0; border: 0; background: none; font: inherit; }
 .linkish:hover { text-decoration: underline; }
 .split-from { border: 1px solid var(--line); border-radius: var(--r-md); padding: 8px 11px; margin-bottom: 10px; font-size: var(--fs-sm); color: var(--muted); }
 /* The page of a group, or of a stack or bundle in it. */

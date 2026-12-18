@@ -232,6 +232,9 @@ export interface UiPlace {
   show_inbox?: boolean;
   deleted_open?: boolean;
   /** A repo opened by hand rather than a review, with how it was diffed. */
+  /** A layer of the stack whose page was open, when the stack has no log
+   *  of its own to reopen. */
+  stack?: string | null;
   folder?: { repo: string; staged: boolean; revision: string } | null;
   /** Per review: the file selected in the files view, by path. */
   file?: Record<string, string>;

@@ -283,7 +283,10 @@ function persistUi(): void {
   ui.view = state.view;
   ui.show_inbox = state.showInbox;
   ui.deleted_open = state.deletedOpen;
-  ui.folder = !state.activeReview && state.repoPath ? { repo: state.repoPath, staged: state.staged, revision: state.revision } : null;
+  // The page of a stack that has no log of its own isn't a folder: it
+  // comes back through one of its layers.
+  ui.stack = state.wholeStack?.back ?? null;
+  ui.folder = !state.activeReview && !state.wholeStack && state.repoPath ? { repo: state.repoPath, staged: state.staged, revision: state.revision } : null;
   const review = state.activeReview;
   if (review) {
     const file = fileKey(state.files[state.selectedFile]);
@@ -3112,9 +3115,9 @@ const toneOf = (kind: string) => (kind === "rejected" || kind === "held" ? " bad
 function renderGroupOutline(g: Group): HTMLElement {
   const at = trail(g).at(-1)!;
   // What the page on screen holds, under its own row.
-  const inside = () => {
+  const inside = (depth = 0) => {
     const list = state.view2 === "narrative" ? [tocHead(), ...tocRows()] : state.view2 === "files" ? fileRows() : [];
-    return list.length ? h("div", { class: "group-inside" }, ...list) : "";
+    return list.length ? h("div", { class: "group-inside", style: `--depth: ${depth}` }, ...list) : "";
   };
   const row = (n: GroupPart, depth: number): (HTMLElement | string)[] => {
     const on = n === at;
@@ -3141,7 +3144,7 @@ function renderGroupOutline(g: Group): HTMLElement {
       ),
     );
     const deeper = n.kind === "bundle" ? depth + 1 : depth;
-    return [self, on && n.review ? inside() : "", ...n.parts.flatMap((c) => row(c, deeper))];
+    return [self, on && n.review ? inside(depth) : "", ...n.parts.flatMap((c) => row(c, deeper))];
   };
   const onRoot = at === g.root;
   return h(
@@ -5395,6 +5398,12 @@ async function init(): Promise<void> {
 /** Put back whatever was being read: the review named at launch, else a
  *  folder opened by hand if that was last, else the last review. */
 async function reopen(session: boolean, repo: string | null): Promise<void> {
+  const layer = state.reviews.find((r) => r.path === state.place.ui?.stack);
+  const stack = layer && groupFor(state.reviews, layer.path);
+  if (!session && !repo && stack && !stack.own) {
+    await enterWholeStack(stack);
+    return;
+  }
   const folder = state.place.ui?.folder;
   if (!session && !repo && folder?.repo) {
     state.staged = folder.staged;
