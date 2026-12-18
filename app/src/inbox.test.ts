@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { ReviewSummary } from "./api";
-import { apart, arrange, collapseStacks, firstToRead, layerLabel, layersOf, numberingProblems, projectsIn, rejectedBelow } from "./inbox.ts";
+import { arrange, collapseStacks, firstToRead, layerLabel, layersOf, numberingProblems, projectsIn } from "./inbox.ts";
 
 let n = 0;
 function review(o: Partial<ReviewSummary>): ReviewSummary {
@@ -130,23 +130,19 @@ test("an archived layer leaves the stack's inbox entry and shows on its own unde
   assert.deepEqual(projectsIn(layers, "archived"), [{ repo: "/code/shop", name: "shop", count: 2 }]);
 });
 
-test("a rejected layer below is what the layers above are built on", () => {
-  const layers = stack();
-  layers[0].verdict = "rejected";
-  assert.equal(rejectedBelow(layers, layers[2].path)?.title, "Backend");
-  assert.equal(rejectedBelow(layers, layers[0].path), null, "not itself");
-  layers[0].verdict = "approved";
-  assert.equal(rejectedBelow(layers, layers[2].path), null);
-});
-
-test("a layer that no longer sits on the head of the one below is said, once both are pinned", () => {
-  const layers = stack();
-  assert.deepEqual(apart(layers), []);
-  // The bottom layer was fixed and re-pinned; nothing was merged up.
-  layers[0].pin = pin("m", "a2");
-  assert.deepEqual(apart(layers).map((x) => [x.below.title, x.above.title]), [["Backend", "Frontend"]]);
-  layers[1].pin = null;
-  assert.deepEqual(apart(layers), [], "an unpinned layer says nothing either way");
+test("a group is one entry with its parts in it, and what it was split from is set aside", () => {
+  const a = review({ path: "/i/a.jsonl", title: "A", in_group: "/i/g.jsonl", last_at_ms: 900 });
+  const b = review({ path: "/i/b.jsonl", title: "B", in_group: "/i/g.jsonl", last_at_ms: 10 });
+  const g = review({ path: "/i/g.jsonl", title: "Both", last_at_ms: 5, group: { root: { kind: "bundle", review: null, title: null, summary: null, wait_for: null, needs: [], parts: [] }, split_from: "old.jsonl", reviews: ["a.jsonl", "b.jsonl"], builds_on: {}, problems: [] } });
+  const old = review({ path: "/i/old.jsonl", title: "Old", split_into: "/i/g.jsonl" });
+  const list = [b, old, g, a];
+  assert.deepEqual(titles(arrange(list, "inbox", "date", null)), [["Waiting · 1", ["Both"]], ["Set aside", ["Old"]]]);
+  const entry = arrange(list, "inbox", "date", null)[0].reviews[0];
+  assert.deepEqual(entry.layers?.map((r) => r.title), ["A", "B"]);
+  assert.equal(entry.last_at_ms, 900);
+  assert.deepEqual(arrange(list, "inbox", "project", null)[0].reviews.map((r) => r.title), ["Both", "Old"]);
+  // Without its group's log in view, a part is listed on its own.
+  assert.deepEqual(collapseStacks([a, b]).map((r) => r.title), ["A", "B"]);
 });
 
 test("layers numbered twice, or with a gap, are named", () => {

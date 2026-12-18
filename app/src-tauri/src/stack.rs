@@ -48,12 +48,18 @@ pub(crate) fn members(dir: &Path, review: &Path) -> Result<Vec<Member>, String> 
     Ok(layers.iter().enumerate().map(|(i, r)| Member { review: r.clone(), on: layers[..i].iter().map(|l| l.path.clone()).collect() }).collect())
 }
 
+/// A part that no longer starts from something it builds on, and why.
+#[derive(Debug, serde::Serialize)]
+pub(crate) struct Apart {
+    pub part: PathBuf,
+    pub text: String,
+}
+
 /// Where a part no longer starts from something it builds on: its base
 /// should have that part's head in its history. In the old style of stack
 /// a layer's base is exactly the head of the layer below. Parts not yet
-/// pinned, or in different repos, say nothing either way. In words, one
-/// per part.
-pub(crate) fn apart(members: &[Member]) -> Vec<String> {
+/// pinned, or in different repos, say nothing either way. One per part.
+pub(crate) fn apart(members: &[Member]) -> Vec<Apart> {
     let mut out = Vec::new();
     for (i, m) in members.iter().enumerate() {
         let Some(pin) = &m.review.pin else { continue };
@@ -65,7 +71,7 @@ pub(crate) fn apart(members: &[Member]) -> Vec<String> {
             })
         };
         if let Some(b) = missing {
-            out.push(format!("{} isn't built on {} as it stands: {} has changed since and wasn't merged in.", label(&m.review), label(b), label(b)));
+            out.push(Apart { part: m.review.path.clone(), text: format!("{} isn't built on {} as it stands: {} has changed since and wasn't merged in.", label(&m.review), label(b), label(b)) });
         }
     }
     out
@@ -104,8 +110,8 @@ pub(crate) fn contains(repo: &str, tip: &str, commit: &str) -> bool {
 /// on, stops it, saying why.
 pub(crate) fn approve_all(dir: &Path, decisions: &Path, review: &Path, only: Option<&[PathBuf]>) -> Result<Vec<ReviewSummary>, String> {
     let all = members(dir, review)?;
-    if let Some(why) = apart(&all).into_iter().next() {
-        return Err(why);
+    if let Some(a) = apart(&all).into_iter().next() {
+        return Err(a.text);
     }
     let rejected = |p: &PathBuf| all.iter().any(|m| &m.review.path == p && m.review.verdict == Some(Verdict::Rejected));
     let mut plan = Vec::new();
@@ -153,7 +159,7 @@ pub(crate) fn group_problems(dir: &Path, log: &Path) -> Vec<String> {
     let Some((own, g)) = threshold_core::group_of(&all, log).filter(|(own, _)| own.path == log) else { return Vec::new() };
     let mut out = g.problems.clone();
     let Ok(parts) = members(dir, log) else { return out };
-    out.extend(apart(&parts));
+    out.extend(apart(&parts).into_iter().map(|a| a.text));
     if let (Some(repo), Some(pin)) = (&own.repo, &own.pin) {
         for r in parts.iter().map(|m| &m.review).filter(|r| r.repo.as_ref() == Some(repo)) {
             if r.pin.as_ref().is_some_and(|p| !contains(repo, &pin.head, &p.head)) {
@@ -185,7 +191,10 @@ pub(crate) fn note_to_layer(dir: &Path, from: &Path, to: &Path, text: &str, abou
     if text.is_empty() {
         return Err("a note needs some text".into());
     }
-    let layers: Vec<ReviewSummary> = members(dir, from)?.into_iter().map(|m| m.review).collect();
+    let mut layers: Vec<ReviewSummary> = members(dir, from)?.into_iter().map(|m| m.review).collect();
+    // And the group itself, which has a conversation of its own.
+    let all = threshold_core::list_reviews(dir);
+    layers.extend(threshold_core::group_of(&all, from).map(|(log, _)| log.clone()));
     let here = layers.iter().find(|l| l.path == from).ok_or("this review is not part of a stack or a bundle")?;
     let there = layers.iter().find(|l| l.path == to).ok_or("that review is not part of the same stack or bundle")?;
     if there.path == here.path {
@@ -333,7 +342,7 @@ mod tests {
         git(&repo, &["commit", "-qam", "fix a"]);
         threshold_core::append_event(&logs[0], Author::Agent, None, Body::Revised { to: "main...a".into(), note: None, restart: false }).unwrap();
         pin(&repo, &logs[0], "main...a");
-        let why = apart(&members(&dir, &logs[0]).unwrap()).remove(0);
+        let why = apart(&members(&dir, &logs[0]).unwrap()).remove(0).text;
         assert!(why.starts_with("Layer 2 (B) isn't built on Layer 1 (A) as it stands"), "{why}");
         let e = approve_all(&dir, &tmp.path().join("d.json"), &logs[0], None).unwrap_err();
         assert_eq!(e, why);

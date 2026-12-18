@@ -614,6 +614,13 @@ fn approve_stack(app: AppHandle, only: Option<Vec<PathBuf>>) -> Result<Vec<Revie
     Ok(out)
 }
 
+/// Parts read with `review` that no longer start from what they build on.
+/// Off the UI thread: it asks git about commits it hasn't seen before.
+#[tauri::command(async)]
+fn apart_parts(review: PathBuf) -> Vec<stack::Apart> {
+    stack::members(&inbox(), &review).map(|m| stack::apart(&m)).unwrap_or_default()
+}
+
 /// Send a note written while reading one layer of a stack to another
 /// layer of it. See [`stack::note_to_layer`].
 #[tauri::command]
@@ -2122,6 +2129,7 @@ pub fn run() {
             list_decisions,
             decide,
             approve_stack,
+            apart_parts,
             note_to_layer,
             session_events,
             load_bundle,
