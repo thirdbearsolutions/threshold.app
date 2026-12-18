@@ -617,63 +617,103 @@ After a rejection, a re-send is for a change you reworked to meet the
 reason, and only once the user has asked for the rework (the rejection
 reason itself can be that). Never re-send the same diff.
 
-### Sending a stack
+### Sending a stack or a bundle
 
-A stack is a change split into layers, each a branch on the one below
-(a backend PR, then the frontend on top of it, then the feature on top
-of that). **Send one review per layer, and name the stack on every
-layer's brief**: the same `"stack"` (a short name for the whole change,
-one line, no double quotes or backslashes) and the layer's own `"layer"`, a
-whole number from 1 at the bottom. Each layer's revision runs from the
-layer below to this one, so each review shows only its own layer:
+Several reviews that belong to one change go as a **group**. There are
+two kinds, and either can hold the other:
+
+- a **stack** is read and landed in order, each part building on the one
+  before: a backend PR, then the frontend on top of it;
+- a **bundle** is parts that don't depend on each other, in any order.
+
+So a shared refactor with three features on top is a stack whose second
+part is a bundle. If one of those features takes two steps, it is a
+stack in that bundle. Use the shape the work has; don't force unrelated
+parts into a line, and don't add levels it doesn't have. Keep it small
+enough to take in at a glance. If it isn't, suggest landing some first.
+
+**Send one review per part**, each in its own log with its own brief,
+chapters and flags. A part's revision shows only its own change: from
+what it builds on to itself. One that comes after a bundle starts from
+a branch with the bundle's parts merged.
+
+| Part | Builds on | Revision |
+|---|---|---|
+| Refactor | `main` | `main...refactor` |
+| Passkeys | Refactor | `refactor...passkeys` |
+| Remember me | Refactor | `refactor...remember-me` |
+| Clean-up | both features | `features-merged...clean-up` |
+
+**Then send the group, in a log of its own, last**, once every part's
+brief is written (send the parts right after one another, since each is
+listed by itself until the group arrives). It has a brief, whose
+revision is everything together (here `main...clean-up`; for a bundle,
+a branch with every part merged), then one `group` event naming the
+parts' log files, which must be in the same folder:
 
 ```bash
-~/.claude/skills/threshold-review/threshold-log append ~/.threshold/reviews/2026-09-10-143005-shop-1-backend.jsonl '{"revision":"main...analytics-backend","kind":"brief","repo":"/absolute/path/to/repo","stack":"Analytics contract","layer":1,"title":"Backend: expand the events table","summary":"…","implications":["…"]}'
-~/.claude/skills/threshold-review/threshold-log append ~/.threshold/reviews/2026-09-10-143006-shop-2-frontend.jsonl '{"revision":"analytics-backend...analytics-frontend","kind":"brief","repo":"/absolute/path/to/repo","stack":"Analytics contract","layer":2,"title":"Frontend: send the new fields","summary":"…","implications":["…"]}'
+L=~/.claude/skills/threshold-review/threshold-log; R=~/.threshold/reviews
+$L append $R/2026-09-10-143010-signin.jsonl '{"revision":"main...clean-up","kind":"brief","repo":"/absolute/path/to/repo","title":"New sign-in","summary":"One shared refactor, two independent features, then a clean-up that needs both."}'
+$L append $R/2026-09-10-143010-signin.jsonl '{"kind":"group","stack":["2026-09-10-143005-refactor.jsonl",{"title":"Features","bundle":["2026-09-10-143006-passkeys.jsonl","2026-09-10-143007-remember-me.jsonl"]},{"review":"2026-09-10-143008-clean-up.jsonl","wait_for":"30 days after the features ship, when old cookies have expired"}]}'
 ```
 
-Then bundle and flag each layer as its own review, in its own log.
-**Watch every layer at once**: the reviewer may write in any of them,
-and a note sent for another layer lands in that layer's log. In place
-of `wait`, run `wait-stack` on any layer's log; it reads each layer that
-has something new, under a `== <log> (layer N)` line, so you know which
-log to answer in:
+- The event has `stack` or `bundle`, a list of parts. A part is a log's
+  file name, or an object: `{"review":"…"}` for a review with more to
+  say, or `{"title":"…","summary":"…","stack":[…]}` (or `bundle`) for a
+  group inside this one.
+- `wait_for`, on a part: something other than the parts before it that
+  has to happen first, in a few words. The reviewer sees it between the
+  parts. Threshold can't tell when it has happened; you check that.
+- `needs`, on a part: a list of file names elsewhere in the group that
+  this also builds on, for the odd link the nesting doesn't show.
+- To change the shape, append another `group` event with all of it.
+
+The reviewer gets one entry in the inbox, an outline of the parts as
+they fit together, and a page for the group with everything together as
+one diff. The group's log has its own conversation, about the change as
+a whole, and can have chapters and flags of its own.
+
+**Watch every log at once.** In place of `wait`, run `wait-group` on any
+of them. It reads each one with something new, under a `== <log>` line,
+so you know which to answer in:
 
 ```bash
-~/.claude/skills/threshold-review/threshold-log wait-stack ~/.threshold/reviews/2026-09-10-143005-shop-1-backend.jsonl
+~/.claude/skills/threshold-review/threshold-log wait-group ~/.threshold/reviews/2026-09-10-143010-signin.jsonl
 ```
 
-Threshold
-lists the stack as one entry named after `stack`, with the layers in
-order under it; each layer still has its own narrative, flags,
-conversation and verdict, and the every-hunk check runs per layer. The
-`repo` must be the same on every layer, and the name the same text
-exactly (no spaces at either end), or the layers are listed apart.
-
-- **A note from another layer.** Reading layer 3, the reviewer can write
-  a note for layer 1. It arrives in layer 1's log as a note on the
-  review as a whole, opening with a bold line naming the layer it was
-  written on and, if it was about a line, its `path:line` and a copy of
-  that line. Fix it in layer 1's branch, and reply there.
-- **Merging up.** A fix to a lower layer changes what every layer above
-  is built on. Merge it up through the stack, then send one command,
-  which writes a `revised` to every layer, each to its own revision, so
-  Threshold pins them all again:
+- **A note from another part.** Reading one part, the reviewer can write
+  a note for another, or for the whole group. It arrives in that log as
+  a note on the review as a whole, opening with a bold line naming the
+  part it was written on and, if it was about a line, its `path:line`
+  and a copy of that line. Fix it in the part it was sent to, and reply
+  there.
+- **Changing a part** changes what the parts built on it stand on. Merge
+  the fix into those branches, and any branch that joins them, and no
+  others. Then send one command, which re-pins the parts whose commits
+  moved, and the group:
 
   ```bash
-  ~/.claude/skills/threshold-review/threshold-log restack ~/.threshold/reviews/2026-09-10-143005-shop-1-backend.jsonl "fixed the column name in layer 1, merged up"
+  ~/.claude/skills/threshold-review/threshold-log regroup ~/.threshold/reviews/2026-09-10-143010-signin.jsonl "fixed the column name in the refactor, merged it up"
   ```
 
-  It writes nothing if any layer has a line from the reviewer you
-  haven't read; read that layer first. Until you restack, Threshold
-  tells the reviewer which layer no longer sits on the one below.
-- **Verdicts are per layer.** Each layer's verdict carries the digest of
-  that layer's own diff: check it against that layer's range, as in
-  step 4. The reviewer can approve every layer at once; that writes one
-  verdict per layer, each with its own digest and the reason "Approved
-  with the whole stack (N layers)."; a layer the reviewer archived is
-  left undecided. A rejected layer means the layers above it are
-  built on something rejected: stop and ask before shipping any of them.
+  Parts that didn't move keep their verdicts, so leave the branches of
+  parts beside the fix alone. It writes nothing if any log has a line
+  from the reviewer you haven't read; read that first. Until you
+  regroup, Threshold tells the reviewer which part doesn't include the
+  latest version of what it builds on.
+- **Each part has its own verdict, and the group has none.** Check each
+  digest against that part's own range, as in step 4. Approving several
+  at once writes one verdict for each, with its own digest and the
+  reason "Approved together with the rest (N at once).".
+- **A rejection holds back what builds on it**, approved or not, and
+  nothing else: don't ship those until it is reworked and approved. The
+  parts beside it can still land. An approved part is ready once
+  everything it builds on is approved and its `wait_for` has happened.
+
+You may meet an older kind of stack, with no group log: each layer's
+brief has the same `"stack"` name and its own `"layer"` number from 1.
+Threshold still shows those, and `wait-group` and `regroup` work on them.
+Send new ones as a group.
 
 ### Splitting a change
 
@@ -748,41 +788,39 @@ first. Start building only when both are answered.
    git diff --exit-code <head from the pinned line> <last or merged branch>
    ```
 
-4. Send one review per part, in new logs. Parts that build on each other
-   go as a stack (see *Sending a stack*), with a name no other review of
-   this repo uses. An independent part goes as a review of its own, from
-   `base`, with no `stack`; say in its brief which review it was split
-   from and what its siblings are, because Threshold doesn't group them.
-   Where parts fan out from a shared first one, send that one and then
-   each of the others with the first one's branch as its base.
+4. Send one review per part, in new logs, and group them (see *Sending a
+   stack or a bundle*): a stack where they build on each other, a bundle
+   where they don't, one inside the other where it's both. On the
+   `group` event, put `"split_from"` with the file name of the review you
+   split. Threshold then sets that one aside in the inbox and links the
+   two. If the parts add up to it, the group's revision can be its own.
    Every review's `repo` is the main checkout, not your worktree, and its
    revision names branches, not `HEAD`, so the reviews outlive the
    worktree. Each is a review of its own diff, with its own brief,
    chapters and flags. Say in its summary if some of it is only there for
    now, and which later change replaces it; otherwise the reviewer spends
    their time on code that is meant to go.
-5. Reply in the thread that asked: name the new reviews, and say what you
+5. Reply in the thread that asked: name the group, and say what you
    built and tested, and how.
 
 Don't push, open pull requests or deploy any of it on the strength of
 the plan; the new reviews' verdicts decide that. Keep watching the first
-review as well as the new ones: a `wait-stack` for a stack, and a `wait`
-for each review on its own. (If the first review is itself a layer, the
-`wait-stack` on its own stack already covers it.) From then on the change
-ships as the split or as the first review, never both. If it ships as the
-split, the first review needs no verdict and the reviewer can archive it;
-tell them so. If the verdicts
-don't make clear which, ask.
+review, with a `wait`, as well as the new ones, with a `wait-group`. (If
+the first review is itself part of a group, also run `wait-group` on
+that group.) From then on the change ships as the split or as the first
+review, never both. If it ships as the split, the first review needs no
+verdict. If the verdicts don't make clear which, ask.
 
 If a note on one part changes where they end up, together they no
 longer match the first review. Say so there, and what differs.
 
 - **Someone else's PR.** Suggest the split, for the reviewer to take
   back to its author. Build nothing: it isn't your change to rewrite.
-- **A layer of a stack.** Split that layer only, and say in the plan how
-  the layers above will move onto the last part.
-- **A review across several repos.** A layer is in one repo, so keep each
-  part in one repo, send one stack per repo, and say the order across
+- **Part of a group.** Split that part only, and say in the plan how the
+  parts built on it will move. Then send the group's shape again with the
+  new parts where the old one was, instead of a new group.
+- **A review across several repos.** A part is in one repo, so keep each
+  part in one repo, send one group per repo, and say the order across
   them.
 
 ### One change across several repos
@@ -836,7 +874,7 @@ git -C /abs/web diff main...sign-out | shasum -a 256    # must equal digests.web
 
 A repo missing from `digests`, or one that doesn't match, means the
 approval isn't about what you would ship there: don't proceed; re-push.
-A review across repos can't be a layer of a stack.
+A review across repos can't be part of a group.
 
 ### 4. The verdict
 

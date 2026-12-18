@@ -39,7 +39,8 @@ the event was written against. The kinds:
 
 | kind | from | what it is |
 | --- | --- | --- |
-| `brief` | agent | What the change is and what it implies. Opens the review and names the repo (or, with `repos`, several repos by name), and, for a layer of a stack, the stack and which layer. |
+| `brief` | agent | What the change is and what it implies. Opens the review and names the repo (or, with `repos`, several repos by name). |
+| `group` | agent | In a group's own log: the reviews it is made of, as a stack or a bundle. Sent again to change it. |
 | `bundle` | agent | The narrative: chapters of hunks, or parts of hunks, in the order that explains the change. |
 | `note` | either | A comment, on a line, a chapter or the whole review. An agent's note with a `flag` marks a line before anyone has read it. |
 | `reply` | agent | An answer to a note. |
@@ -210,9 +211,9 @@ diff:
   part of it landed now. It isn't a way of sorting hunks or chapters; a
   later change can rework an earlier one. The agent replies with a plan
   and makes nothing until you agree, then sends the changes back to
-  review: as [a stack of layers](#a-stack-of-layers) where one builds on
-  another, as separate reviews where they're independent. On someone else's pull request
-  it only suggests the split.
+  review as [a stack or a bundle](#stacks-and-bundles). The review they
+  came from is set aside in the inbox, unchanged, and each links to the
+  other. On someone else's pull request it only suggests the split.
 
 Reviews can be archived. An archived review that should never have
 existed, a test or one sent to the wrong repo, can be deleted for good
@@ -221,38 +222,47 @@ when it has no verdict yet. Its log, images and archive line go; an
 agent still waiting on it is told the review is gone, once it has the current threshold-review skill. **History** shows
 every past verdict and what it was about.
 
-## A stack of layers
+## Stacks and bundles
 
-A change that lands as a stack of pull requests, each built on the one
-below, is sent as one review per layer. Each layer's brief names the
-same `stack` and its own `layer`, from 1 at the bottom, and its revision
-runs from the layer below (`backend...frontend`). Every layer is a whole
-review, with its own pin, narrative, flags, conversation and verdict, and
-the every-hunk check runs per layer. What Threshold adds across them:
+A change that lands in several pieces is sent as one review per piece,
+in a **group**. A **stack** is read and landed in order, each part
+building on the one before. A **bundle** is parts that don't depend on
+each other. Either can hold the other: a shared refactor with three
+features on top is a stack whose second part is a bundle.
 
-- **One entry in the inbox**, named after the stack, with the layers in
-  order under it and each layer's verdict. It opens on the lowest layer
-  still waiting.
-- **A strip of layers** over the code, to move between them without
-  going back to the list, and **Whole stack**: one diff from the bottom
-  layer's pinned base to the top layer's pinned head, to read where the
-  stack ends up.
-- **A note for another layer.** Under a line's comment box and the box
-  for the whole layer, **For** picks the layer a note goes to. It lands in that layer's conversation as a note
-  on the whole layer, saying which layer it was written on and which line
-  it was about.
-- **Approve all.** Approves every layer still waiting, each with the
-  digest of its own pinned diff, leaving an archived layer alone. It is
-  refused while a layer is rejected or not yet pinned, or when the
-  layers don't sit on one another.
-- **What one layer says about another.** The layers above a rejected one
-  are marked as built on it. A layer whose pinned base is not the pinned
-  head of the layer below is called out: the lower layer changed and
-  wasn't merged up. After merging up, `threshold-log restack` writes a
-  `revised` to every layer at once, so each is pinned again, and
-  `threshold-log wait-stack` watches every layer's log at once.
+Every part is a whole review, in its own log, with its own brief,
+chapters, conversation and verdict, and the every-hunk check runs on
+each. The group has a log too, with a brief, a conversation about the
+change as a whole and one `group` event holding the shape. It has no
+verdict of its own.
 
-An older Threshold shows each layer as a review on its own.
+- **One entry in the inbox**, with a mark for each part's verdict.
+- **An outline** beside the code: the parts in order, a fork where they
+  can go in any order, and the open part's chapters inside it.
+- **A page for the group**, listing its parts, with **Everything
+  together** as one diff.
+- **What one part says about another.** Rejecting a part holds back the
+  parts built on it, and only those. An approved part says whether it is
+  ready to land or what it lands after. A part that doesn't contain the
+  pinned commits of what it builds on is called out.
+- **A note for another part.** Under a line's comment box and the box for
+  the whole part, **For** picks the part a note goes to, or the whole
+  group. It says which part it was written on and which line it was
+  about.
+- **Approve all.** Approves every part still waiting, each with the
+  digest of its own pinned diff. It leaves out what a rejection holds
+  back, and archived parts.
+- **Fixing one part.** `threshold-log regroup` pins again only the parts
+  whose commits moved, so the rest keep their verdicts, and
+  `threshold-log wait-group` watches every log at once.
+
+A stack can also be sent the older way, with no log of its own: each
+layer's brief names the same `stack` and its own `layer`, from 1 at the
+bottom. It is shown the same way, without the conversation about the
+whole.
+
+An older Threshold shows each part as a review on its own, and the
+group's log as a review of everything together.
 
 ## One change across several repositories
 
@@ -280,7 +290,7 @@ letters, digits, `.`, `_` or `-`; a bad name, a missing repo, a repo
 with no changes or a repo that can't be pinned is reported as a
 diagnostic. Notes follow their line
 by its text across a revision rather than by git's diff between heads. Such a review can't be
-a layer of a stack.
+part of a group.
 
 ## Someone else's pull request
 
@@ -459,8 +469,8 @@ How it stays safe:
 - Notifications are encrypted end to end to the phone (RFC 8291), so the
   push service relays them without being able to read them.
 
-A layer of a stack is listed on the phone as a review of its own, its
-title saying which stack and layer it is.
+A part of a stack or bundle is listed on the phone as a review of its
+own, its title saying what it belongs to.
 
 The phone works only while Threshold is running on that Mac, and it says
 so when it isn't. `scripts/threshold-mobile-setup.sh --off` turns it off.
@@ -521,12 +531,12 @@ its code through a real `git commit --amend`. A review across two real repos is 
 pinned, the narrative's coverage runs across them, the diff stays put
 when one repo's branch moves, a file's text comes from its own repo, a
 reviewer's note names its repo in the log, and the verdict carries each
-repo's own `git diff` digest. Approving a stack is tested on a real three-layer
-stack: each layer's verdict carries the digest `git diff` gives for that
-layer's own range, a layer already decided is left alone, and a rejected
-layer, a layer not yet pinned, or a lower layer fixed and not merged up
-stops it before anything is written. A note sent to another layer is
-tested for where it lands and what it says. The phone server is tested
+repo's own `git diff` digest. Approving several parts at once is tested on
+real branches: each verdict carries the digest `git diff` gives for that
+part's own range, a part already decided is left alone, what a rejection
+holds back is left out, and a part not yet pinned, or one changed and not
+merged into what builds on it, stops it before anything is written. A
+note sent to another part is tested for where it lands and what it says. The phone server is tested
 for pairing, token expiry and revocation, refusing an unpaired caller, a
 review name that escapes the inbox and a write meant for another machine,
 verdicts that name the diff that was read, and push encryption against
