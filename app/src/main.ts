@@ -982,6 +982,7 @@ async function selectReview(r: ReviewSummary): Promise<void> {
   // Both panes' positions belong to the review they were in.
   state.chatThread = null;
   state.openThread = null;
+  state.splitAsk = null;
   nav.back = [];
   nav.forward = [];
   state.activeChapter = state.place.chapter[r.path] ?? 0;
@@ -3002,6 +3003,7 @@ async function enterWholeStack(): Promise<void> {
   state.composing = null;
   state.chatThread = null;
   state.openThread = null;
+  state.splitAsk = null;
   state.confirmApproveAll = false;
   state.view2 = "files";
   state.staged = false;
@@ -3545,6 +3547,13 @@ function renderToc(): HTMLElement | string {
     concerns
       ? h("div", { class: "toc-concerns", text: `${concerns} flagged` })
       : "",
+    canAskSplit()
+      ? h(
+          "div",
+          { class: "toc-foot" },
+          h("button", { class: "btn ghost small ask-split", text: "Ask for a split…", title: "Ask Claude how this change could ship as a series of steps, each deployable by itself", onClick: openSplit }),
+        )
+      : "",
   );
 }
 
@@ -3560,7 +3569,15 @@ function trapTab(e: KeyboardEvent, box: HTMLElement): void {
 
 /** The draft of what goes with the request: one per review. */
 const splitKey = () => `split|${state.activeReview ?? ""}`;
-const splitOpen = () => state.splitAsk != null && state.splitAsk === state.activeReview;
+/** Only where an agent will answer: a verdict ends the review and its
+ *  watch, and the tour's sample never had one. The verdict may have been
+ *  given before this review was last opened, or on the phone; the inbox
+ *  knows of those, and drops one that a revision has reopened. */
+function canAskSplit(): boolean {
+  const at = state.activeReview;
+  return !!at && !isSample(at) && !state.decided && !state.reviews.find((r) => r.path === at)?.decided;
+}
+const splitOpen = () => state.splitAsk != null && state.splitAsk === state.activeReview && canAskSplit();
 
 function openSplit(): void {
   state.splitAsk = state.activeReview;
@@ -3575,9 +3592,13 @@ function closeSplit(): void {
 }
 
 async function sendSplit(): Promise<void> {
+  // Closed at once: with no note to take, a second click would otherwise
+  // send the whole request again.
+  if (!splitOpen()) return;
   const key = splitKey();
   const taken = drafts.take(key);
   state.splitAsk = null;
+  render();
   try {
     state.events = visibleEvents(await postNote(splitRequest(taken), null, null, null, null, null, []));
     await refreshChapterStates();
@@ -3586,6 +3607,13 @@ async function sendSplit(): Promise<void> {
     state.error = String(e);
   }
   render();
+}
+
+/** What the request is about: in a stack, the layer on screen, whatever
+ *  the message box's "For" says. */
+function splitSubject(): string {
+  const layer = stackLayers().length > 1 ? stackLayers().find((r) => r.path === state.activeReview) : undefined;
+  return layer ? `${layerLabel(layer)} (this layer only)` : currentReviewTitle();
 }
 
 /** Asking the agent to split the change. Threshold only sends a message:
@@ -3598,11 +3626,11 @@ function renderSplitDialog(): HTMLElement | "" {
     h(
       "div",
       { class: "modal split-dialog", role: "dialog", "aria-modal": "true", "aria-label": "Ask for a split" },
-      h("div", { class: "modal-head" }, h("div", { class: "modal-anchor" }, h("div", { class: "split-heading", text: "Ask for a split" }), h("div", { class: "modal-line", text: currentReviewTitle() }))),
+      h("div", { class: "modal-head" }, h("div", { class: "modal-anchor" }, h("div", { class: "split-heading", text: "Ask for a split" }), h("div", { class: "modal-line", text: splitSubject() }))),
       h(
         "div",
         { class: "modal-thread split-main" },
-        h("p", { text: "Claude works out how this change could ship as a series of steps, each deployable by itself, and replies with a plan. You talk it through. Once you agree, it builds the steps and sends them back as a stack to review." }),
+        h("p", { text: "Claude works out how this change could ship as a series of steps, each deployable by itself, and replies with a plan. You talk it through. Once you agree, it builds the steps and sends them back as a stack to review. If somebody else wrote this change, it only suggests the steps, for you to take to them." }),
         h("p", { text: "The steps aren't piles of hunks or chapters. A step can include temporary code that isn't in this diff, and a later step can rewrite half of an earlier one. Only the end is the same: the change you're reading now." }),
         composer(splitKey(), "Anything it should know? For example: the migration goes out alone, a week before the rest. (Optional)", 3, () => void sendSplit(), closeSplit, false),
       ),
@@ -4484,14 +4512,7 @@ function renderChannel(): HTMLElement {
       "div",
       { class: "chat-foot" },
       composer("global", noteTargetFor("global") ? `Message Claude about ${layerLabel(noteTargetFor("global")!)}…` : "Message Claude about the whole change…", 2, () => void submitNote("global"), () => (document.activeElement as HTMLElement | null)?.blur()),
-      h(
-        "div",
-        { class: "chat-foot-row" },
-        layerPicker("global"),
-        // Only where an agent will answer: a verdict ends the review and
-        // its watch, and the tour's sample never had one.
-        state.decided || !state.activeReview || isSample(state.activeReview) ? "" : h("button", { class: "btn ghost small ask-split", text: "Ask for a split…", title: "Ask Claude how this change could ship as a series of steps, each deployable by itself", onClick: openSplit }),
-      ),
+      layerPicker("global"),
     ),
   );
 }

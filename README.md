@@ -204,9 +204,8 @@ diff:
   whether a test file is touched.
 - **Mark chapters** as you go, then **Approve** or **Reject**. A
   rejection needs a reason, and the agent treats it as an instruction.
-- **Asking for a split.** **Ask for a split…**, under the box for
-  messaging Claude about the whole change, asks the agent how the change
-  could ship as a series of steps, each deployable by itself. It isn't a
+- **Asking for a split.** **Ask for a split…**, under the chapters,
+  asks the agent how the change could ship as a series of steps, each deployable by itself. It isn't a
   way of sorting hunks or chapters: a step can need temporary code that
   isn't in the diff, and a later step can rewrite half of an earlier
   one. Only the end is fixed, at the change under review. You can add

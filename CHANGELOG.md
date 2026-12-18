@@ -8,7 +8,7 @@ What changed in Threshold, newest first, for anyone deciding whether to update.
 
 - Threshold upgrades itself. A downloaded copy looks for a newer release when it starts and every four hours after, downloads it in the background, and shows **Update ready · Restart**. If you don't click it, the new version is installed when you quit. If you have the 0.1.0 download, get it once more from the website; that version can't upgrade itself. Copies built with `scripts/install.sh` still update from your clone.
 - New versions come out nightly, whenever something in the app changed that day.
-- **Ask for a split…**, under the box for messaging Claude about the whole change, asks your agent how the change could ship as a series of steps, each deployable by itself. The steps aren't piles of hunks: one can include temporary code, and a later one can rewrite an earlier one, as long as the last ends at the change you reviewed. Your agent replies with a plan; once you agree, it builds the steps and sends them back as a stack to review. Reinstall the threshold-review skill to get your agent's side of it.
+- **Ask for a split…**, under the chapters, asks your agent how the change could ship as a series of steps, each deployable by itself. The steps aren't piles of hunks: one can include temporary code, and a later one can rewrite an earlier one, as long as the last ends at the change you reviewed. Your agent replies with a plan; once you agree, it builds the steps and sends them back as a stack to review. Reinstall the threshold-review skill to get your agent's side of it.
 
 ### Removed
 

@@ -471,11 +471,10 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .toc-mark.concern { color: var(--danger); }
 .toc-row.unbundled .toc-label { color: var(--danger); }
 .toc-concerns { font-size: var(--fs-xs); color: var(--danger); padding: 9px 12px; border-top: 1px solid var(--line-soft); flex: 0 0 auto; }
-/* Asking the agent for a split: a message about the whole change, so
-   it sits with the box for messages about the whole change. */
-.chat-foot-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; }
-.chat-foot-row .layer-picker { margin-top: 0; min-width: 0; }
-.ask-split { margin-left: auto; flex: 0 0 auto; }
+/* Asking the agent for a split: about the change as a whole, so it sits
+   under the list of chapters, quiet until wanted. */
+.toc-foot { padding: 8px 12px; border-top: 1px solid var(--line-soft); }
+.ask-split { width: 100%; }
 .split-heading { font-size: var(--fs-md); font-weight: 600; }
 .split-main { display: flex; flex-direction: column; gap: 12px; }
 .split-main p { font-size: var(--fs-md); line-height: 1.55; color: var(--muted); margin: 0; }

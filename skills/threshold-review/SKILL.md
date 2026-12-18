@@ -362,7 +362,7 @@ Threshold reporting on a revision you pushed), and prints it the way
 `read` does. A line that arrived before the wait started counts, so it
 returns at once. Your own writes never wake it.
 
-**Run one wait at a time.** `wait` counts lines as read as soon as it
+**Run one wait per log.** `wait` counts lines as read as soon as it
 prints them, so its output is the only place they appear. When a
 background wait finishes, read its output; that is what arrived.
 
@@ -623,7 +623,7 @@ A stack is a change split into layers, each a branch on the one below
 (a backend PR, then the frontend on top of it, then the feature on top
 of that). **Send one review per layer, and name the stack on every
 layer's brief**: the same `"stack"` (a short name for the whole change,
-one line, no quotes or backslashes) and the layer's own `"layer"`, a
+one line, no double quotes or backslashes) and the layer's own `"layer"`, a
 whole number from 1 at the bottom. Each layer's revision runs from the
 layer below to this one, so each review shows only its own layer:
 
@@ -642,7 +642,8 @@ log to answer in:
 ```bash
 ~/.claude/skills/threshold-review/threshold-log wait-stack ~/.threshold/reviews/2026-09-10-143005-shop-1-backend.jsonl
 ```
- Threshold
+
+Threshold
 lists the stack as one entry named after `stack`, with the layers in
 order under it; each layer still has its own narrative, flags,
 conversation and verdict, and the every-hunk check runs per layer. The
@@ -725,14 +726,19 @@ Then ask whether to build it, as a `question` (see *Asking the reviewer
 to decide*): its answer is the go-ahead. Agreeing to one point in the
 thread isn't. If planning shows the change itself should be different,
 ask that as its own question, and settle it first: the steps end at the
-change as it then stands, after its `revised`.
+change as it then stands, after its `revised`. Start building only when
+both are answered.
 
 **Once they agree, build it with your own git:**
 
-1. Leave the reviewed branch and the checkout alone: work in a separate
-   `git worktree`. Start the first step's branch at the review's base,
-   `git merge-base main HEAD` for `main...HEAD`, and each later branch
-   at the one before.
+1. Take the review's two commits from its log: `base` and `head` on the
+   latest `"kind":"pinned"` line (per repo, under `repos`, when there are
+   several). Don't use `HEAD` for either; where you are about to work it
+   names something else. With no `pinned` line, resolve the review's own
+   branch names to commits.
+   Leave the reviewed branch and the checkout alone: work in a separate
+   `git worktree`. Start the first step's branch at `base`, and each
+   later branch at the one before.
 2. Write each step's code and commit it, with tests for what is true at
    that step, temporary ones included. Build it and run the tests on
    that branch, before starting the next.
@@ -740,23 +746,30 @@ change as it then stands, after its `revised`.
    nothing and exit 0:
 
    ```bash
-   git diff --exit-code <reviewed head> <last step's branch>
+   git diff --exit-code <head from the pinned line> <last step's branch>
    ```
 
 4. Send the steps as a new stack, one layer per step, in new logs (see
-   *Sending a stack*). Each layer is a review of that step's own diff,
-   with its own brief, chapters and flags. Its brief says why the step
+   *Sending a stack*). Give it a name no other review of this repo uses.
+   Every layer's `repo` is the main checkout, not your worktree, and its
+   revision names branches, not `HEAD`, so the reviews outlive the
+   worktree. Each layer is a review of that step's own diff,
+   with its own brief, chapters and flags. Its summary says why the step
    can be deployed by itself, what is temporary in it, and which later
    step replaces it; otherwise the reviewer spends their time on code
-   that is meant to go.
+   that is meant to go. Its `implications` say what must be true before
+   it is deployed, and how far it can be rolled back.
 5. Reply in the thread that asked: name the stack, and say which steps
    you built and tested, and how.
 
 Don't push, open pull requests or deploy any of it on the strength of
 the plan; the layers' verdicts decide that. Keep watching the first
 review as well as the stack, with a `wait` on its log beside the
-`wait-stack`. From then on the change ships as the stack or as the first
-review, never both: if the verdicts don't make clear which, ask.
+`wait-stack`. (If the first review is itself a layer, the `wait-stack`
+on its own stack already covers it.) From then on the change ships as the stack or as the first
+review, never both. If it ships as the stack, the first review needs no
+verdict and the reviewer can archive it; tell them so. If the verdicts
+don't make clear which, ask.
 
 If a note on a layer changes where the stack ends up, the last step no
 longer matches the first review. Say so there, and what differs.
