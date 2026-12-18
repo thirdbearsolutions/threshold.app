@@ -1,87 +1,136 @@
-//! Reviewing a stack: one review per layer, read as one sequence.
+//! Reviews read together: what only makes sense across them.
 //!
-//! A stack of PRs, each on the one below, arrives as one review per layer
-//! whose briefs share a `stack` name and number their `layer`. Each layer
-//! keeps everything a review has (its pin, narrative, flags, threads and
-//! verdict with its own digest), so nothing about a single review changes
-//! and an older Threshold still shows every layer. What is here is what
-//! only makes sense across layers: approving the lot, and a note written
-//! while reading one layer that belongs on another.
+//! They arrive two ways. A group (`threshold_core::group`) has a log of
+//! its own saying how its parts fit together, in stacks and bundles. The
+//! older way is a stack of layers, each brief naming the same `stack` and
+//! its own `layer`. Either way each review keeps everything a review has
+//! (its pin, narrative, flags, threads and verdict with its own digest).
+//! Here: approving several at once, noticing when one no longer sits on
+//! what it builds on, and a note written on one that belongs on another.
 
-use std::path::Path;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use threshold_core::{Author, Body, ReviewSummary, Verdict};
 
-/// A layer as the reviewer knows it: "Layer 2 (Frontend)".
+/// A part as the reviewer knows it: "Layer 2 (Frontend)", or in a group
+/// its title.
 fn label(r: &ReviewSummary) -> String {
     match r.layer {
         Some(n) => format!("Layer {n} ({})", r.title),
-        None => r.title.clone(),
+        None => format!("“{}”", r.title),
     }
 }
 
-/// The layers of the stack `review` is in, or why there are none.
-fn layers_of(dir: &Path, review: &Path) -> Result<Vec<ReviewSummary>, String> {
-    let layers = threshold_core::stack_of(&threshold_core::list_reviews(dir), review);
+/// A review read with others, and the ones it builds on.
+pub(crate) struct Member {
+    pub review: ReviewSummary,
+    pub on: Vec<PathBuf>,
+}
+
+/// The reviews read together with `review`, in order: the parts of its
+/// group, or the layers of its stack, or why there are none.
+pub(crate) fn members(dir: &Path, review: &Path) -> Result<Vec<Member>, String> {
+    let all = threshold_core::list_reviews(dir);
+    if let Some((log, g)) = threshold_core::group_of(&all, review) {
+        let at = |n: &String| log.path.with_file_name(n);
+        return Ok(g
+            .reviews
+            .iter()
+            .filter_map(|n| Some(Member { review: all.iter().find(|r| r.path == at(n))?.clone(), on: g.builds_on[n].iter().map(at).collect() }))
+            .collect());
+    }
+    let layers = threshold_core::stack_of(&all, review);
     if layers.is_empty() {
-        return Err("this review is not a layer of a stack".into());
+        return Err("this review is not part of a stack or a bundle".into());
     }
-    Ok(layers)
+    Ok(layers.iter().enumerate().map(|(i, r)| Member { review: r.clone(), on: layers[..i].iter().map(|l| l.path.clone()).collect() }).collect())
 }
 
-/// Where a stack is not built layer on layer: each layer's base should be
-/// the head of the layer below, as pinned. Says which, in words, or
-/// nothing when every pinned pair lines up.
-pub(crate) fn broken_link(layers: &[ReviewSummary]) -> Option<String> {
-    layers.windows(2).find_map(|w| {
-        let (below, above) = (&w[0], &w[1]);
-        match (&below.pin, &above.pin) {
-            (Some(b), Some(a)) if a.base != b.head => Some(format!(
-                "{} isn't built on {} as it stands: its base is {}, and {} ends at {}. Merge the lower layer up and have the agent restack.",
-                label(above),
-                label(below),
-                &a.base[..a.base.len().min(8)],
-                label(below),
-                &b.head[..b.head.len().min(8)],
-            )),
-            _ => None,
+/// Where a part no longer starts from something it builds on: its base
+/// should have that part's head in its history. In the old style of stack
+/// a layer's base is exactly the head of the layer below. Parts not yet
+/// pinned, or in different repos, say nothing either way. In words, one
+/// per part.
+pub(crate) fn apart(members: &[Member]) -> Vec<String> {
+    let mut out = Vec::new();
+    for (i, m) in members.iter().enumerate() {
+        let Some(pin) = &m.review.pin else { continue };
+        let missing = if m.review.in_group.is_none() {
+            i.checked_sub(1).map(|b| &members[b].review).filter(|b| b.pin.as_ref().is_some_and(|b| b.head != pin.base))
+        } else {
+            m.on.iter().filter_map(|p| members.iter().find(|x| &x.review.path == p)).map(|x| &x.review).find(|b| {
+                b.repo == m.review.repo && b.pin.as_ref().is_some_and(|b| m.review.repo.as_deref().is_some_and(|repo| !contains(repo, &pin.base, &b.head)))
+            })
+        };
+        if let Some(b) = missing {
+            out.push(format!("{} isn't built on {} as it stands: {} has changed since and wasn't merged in.", label(&m.review), label(b), label(b)));
         }
-    })
+    }
+    out
 }
 
-/// Approve every layer of the stack `review` is in that has no verdict
-/// yet, each with the digest of its own pinned diff.
-///
-/// Everything is checked before anything is written, so it never leaves
-/// half a stack approved: a rejected layer, a layer not yet pinned, and a
-/// stack whose layers don't sit on one another each stop it, saying why.
-/// The reviewer can still decide those layers one by one.
-pub(crate) fn approve_all(dir: &Path, decisions: &Path, review: &Path) -> Result<Vec<ReviewSummary>, String> {
-    let layers = layers_of(dir, review)?;
-    if let Some(r) = layers.iter().find(|l| l.verdict == Some(Verdict::Rejected)) {
-        return Err(format!("{} was rejected, so the stack can't be approved as a whole. Approve the other layers one by one if you mean to.", label(r)));
+/// Whether commit `tip` has `commit` in its history. Two object ids, so
+/// the answer never changes and is asked of git once. A git that can't
+/// say counts as yes: this is a warning, not a gate on a broken repo.
+pub(crate) fn contains(repo: &str, tip: &str, commit: &str) -> bool {
+    static KNOWN: Mutex<BTreeMap<(String, String), bool>> = Mutex::new(BTreeMap::new());
+    if !threshold_core::is_object_id(tip) || !threshold_core::is_object_id(commit) {
+        return true;
     }
-    if let Some(why) = broken_link(&layers) {
+    let key = (tip.to_string(), commit.to_string());
+    if let Some(&k) = KNOWN.lock().unwrap().get(&key) {
+        return k;
+    }
+    let code = crate::git_command().args(["-C", repo, "merge-base", "--is-ancestor", commit, tip]).output().ok().and_then(|o| o.status.code());
+    match code {
+        Some(c @ (0 | 1)) => {
+            KNOWN.lock().unwrap().insert(key, c == 0);
+            c == 0
+        }
+        _ => true,
+    }
+}
+
+/// Approve the reviews read with `review` that have no verdict yet, each
+/// with the digest of its own pinned diff: all of them, or only those in
+/// `only`.
+///
+/// One that builds on something rejected is left for the reviewer to
+/// decide once that is fixed. Everything else is checked before anything
+/// is written, so it never leaves half approved what it said it would
+/// approve: a part not yet pinned, or no longer built on what it builds
+/// on, stops it, saying why.
+pub(crate) fn approve_all(dir: &Path, decisions: &Path, review: &Path, only: Option<&[PathBuf]>) -> Result<Vec<ReviewSummary>, String> {
+    let all = members(dir, review)?;
+    if let Some(why) = apart(&all).into_iter().next() {
         return Err(why);
     }
+    let rejected = |p: &PathBuf| all.iter().any(|m| &m.review.path == p && m.review.verdict == Some(Verdict::Rejected));
     let mut plan = Vec::new();
-    // A layer the reviewer archived is theirs to bring back, not to
-    // approve in passing.
-    for l in layers.iter().filter(|l| l.verdict.is_none() && !l.archived) {
-        let Some(pin) = &l.pin else {
-            return Err(format!(
-                "{} isn't pinned yet, so there is no fixed diff to approve. Threshold pins a review a few seconds after it stops changing; try again in a moment.",
-                label(l)
-            ));
-        };
-        let repo = crate::repo_of(&l.path).ok_or_else(|| format!("{} names no repo", label(l)))?;
-        let diff = crate::diff_at(&repo, false, l.revision.as_deref(), Some(pin)).map_err(|e| format!("{}: {e}", label(l)))?;
-        plan.push((l.path.clone(), l.revision.clone(), diff));
+    // One the reviewer archived is theirs to bring back, not to approve
+    // in passing.
+    for Member { review: r, .. } in all.iter().filter(|m| m.review.verdict.is_none() && !m.review.archived && !m.on.iter().any(rejected) && only.is_none_or(|o| o.contains(&m.review.path))) {
+        let diff = if r.repos.is_empty() {
+            let Some(pin) = &r.pin else {
+                return Err(format!(
+                    "{} isn't pinned yet, so there is no fixed diff to approve. Threshold pins a review a few seconds after it stops changing; try again in a moment.",
+                    label(r)
+                ));
+            };
+            let repo = crate::repo_of(&r.path).ok_or_else(|| format!("{} names no repo", label(r)))?;
+            crate::diff_at(&repo, false, r.revision.as_deref(), Some(pin))
+        } else {
+            crate::review_diff(&r.path, r.revision.as_deref()).ok_or_else(|| format!("{} names no repo", label(r)))?
+        }
+        .map_err(|e| format!("{}: {e}", label(r)))?;
+        plan.push((r.path.clone(), r.revision.clone(), diff));
     }
     if plan.is_empty() {
-        return Err("every layer already has a verdict".into());
+        return Err("nothing here is waiting for a verdict that can be given now".into());
     }
-    let n = layers.len();
+    let n = plan.len();
     for (path, revision, diff) in plan {
         crate::record_verdict(
             decisions,
@@ -89,12 +138,30 @@ pub(crate) fn approve_all(dir: &Path, decisions: &Path, review: &Path) -> Result
             revision,
             diff.summary,
             Verdict::Approved,
-            Some(format!("Approved with the whole stack ({n} layers).")),
+            Some(format!("Approved together with the rest ({n} at once).")),
             diff.source,
             Some(diff.digest),
         )?;
     }
     Ok(threshold_core::list_reviews(dir))
+}
+
+/// What is wrong with the group in `log`, for its agent: its shape, parts
+/// that have come apart, and a whole that is missing some of them.
+pub(crate) fn group_problems(dir: &Path, log: &Path) -> Vec<String> {
+    let all = threshold_core::list_reviews(dir);
+    let Some((own, g)) = threshold_core::group_of(&all, log).filter(|(own, _)| own.path == log) else { return Vec::new() };
+    let mut out = g.problems.clone();
+    let Ok(parts) = members(dir, log) else { return out };
+    out.extend(apart(&parts));
+    if let (Some(repo), Some(pin)) = (&own.repo, &own.pin) {
+        for r in parts.iter().map(|m| &m.review).filter(|r| r.repo.as_ref() == Some(repo)) {
+            if r.pin.as_ref().is_some_and(|p| !contains(repo, &pin.head, &p.head)) {
+                out.push(format!("the group's own revision doesn't contain {} as it stands; merge it in and send the group a `revised`", label(r)));
+            }
+        }
+    }
+    out
 }
 
 /// The line a note sent from another layer was written about.
@@ -118,11 +185,11 @@ pub(crate) fn note_to_layer(dir: &Path, from: &Path, to: &Path, text: &str, abou
     if text.is_empty() {
         return Err("a note needs some text".into());
     }
-    let layers = layers_of(dir, from)?;
-    let here = layers.iter().find(|l| l.path == from).ok_or("this review is not a layer of a stack")?;
-    let there = layers.iter().find(|l| l.path == to).ok_or("that review is not a layer of this stack")?;
+    let layers: Vec<ReviewSummary> = members(dir, from)?.into_iter().map(|m| m.review).collect();
+    let here = layers.iter().find(|l| l.path == from).ok_or("this review is not part of a stack or a bundle")?;
+    let there = layers.iter().find(|l| l.path == to).ok_or("that review is not part of the same stack or bundle")?;
     if there.path == here.path {
-        return Err("that is the layer on screen; write the note here".into());
+        return Err("that is the review on screen; write the note here".into());
     }
     let mut out = format!("**From {}", label(here));
     if let Some(a) = &about {
@@ -217,7 +284,7 @@ mod tests {
         let decisions = tmp.path().join("decisions.json");
         // The middle layer was approved on its own already.
         threshold_core::append_event(&logs[1], Author::Human, None, Body::Verdict { verdict: Verdict::Approved, reason: None, digest: Some("earlier".into()), digests: Default::default() }).unwrap();
-        let list = approve_all(&dir, &decisions, &logs[2]).unwrap();
+        let list = approve_all(&dir, &decisions, &logs[2], None).unwrap();
         assert!(list.iter().all(|r| r.verdict == Some(Verdict::Approved)));
         assert_eq!(verdicts(&logs[1]).len(), 1, "a layer with a verdict keeps it");
         let a = verdicts(&logs[0]);
@@ -233,7 +300,7 @@ mod tests {
         assert_eq!(a[0].1.as_deref(), Some(sha("main...a").as_str()));
         assert_eq!(c[0].1.as_deref(), Some(sha("b...c").as_str()));
         assert_eq!(threshold_core::load_decisions(&decisions).len(), 2);
-        assert_eq!(approve_all(&dir, &decisions, &logs[0]).unwrap_err(), "every layer already has a verdict");
+        assert_eq!(approve_all(&dir, &decisions, &logs[0], None).unwrap_err(), "nothing here is waiting for a verdict that can be given now");
     }
 
     #[test]
@@ -241,15 +308,14 @@ mod tests {
         let (tmp, dir, logs) = stack();
         let decisions = tmp.path().join("decisions.json");
         threshold_core::append_event(&logs[0], Author::Human, None, Body::Verdict { verdict: Verdict::Rejected, reason: Some("no".into()), digest: None, digests: Default::default() }).unwrap();
-        let e = approve_all(&dir, &decisions, &logs[1]).unwrap_err();
-        assert!(e.contains("Layer 1 (A) was rejected"), "{e}");
+        assert!(approve_all(&dir, &decisions, &logs[1], None).is_err(), "everything builds on what was rejected");
         assert!(verdicts(&logs[1]).is_empty() && verdicts(&logs[2]).is_empty());
 
         let (tmp, dir, logs) = stack();
         let decisions = tmp.path().join("decisions.json");
         // The top layer was revised and not yet pinned again.
         threshold_core::append_event(&logs[2], Author::Agent, None, Body::Revised { to: "b...c".into(), note: None, restart: false }).unwrap();
-        let e = approve_all(&dir, &decisions, &logs[0]).unwrap_err();
+        let e = approve_all(&dir, &decisions, &logs[0], None).unwrap_err();
         assert!(e.contains("Layer 3 (C) isn't pinned yet"), "{e}");
         assert!(logs.iter().all(|l| verdicts(l).is_empty()), "nothing was approved");
         assert!(!decisions.exists() || threshold_core::load_decisions(&decisions).is_empty());
@@ -267,11 +333,85 @@ mod tests {
         git(&repo, &["commit", "-qam", "fix a"]);
         threshold_core::append_event(&logs[0], Author::Agent, None, Body::Revised { to: "main...a".into(), note: None, restart: false }).unwrap();
         pin(&repo, &logs[0], "main...a");
-        let all = threshold_core::list_reviews(&dir);
-        let why = broken_link(&threshold_core::stack_of(&all, &logs[0])).unwrap();
+        let why = apart(&members(&dir, &logs[0]).unwrap()).remove(0);
         assert!(why.starts_with("Layer 2 (B) isn't built on Layer 1 (A) as it stands"), "{why}");
-        let e = approve_all(&dir, &tmp.path().join("d.json"), &logs[0]).unwrap_err();
+        let e = approve_all(&dir, &tmp.path().join("d.json"), &logs[0], None).unwrap_err();
         assert_eq!(e, why);
+    }
+
+    /// A repo with a first part, two independent ones on it, and a last
+    /// one on a merge of both, sent as a group with its own log.
+    fn group() -> (tempfile::TempDir, PathBuf) {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("repo");
+        let dir = tmp.path().join("reviews");
+        std::fs::create_dir(&repo).unwrap();
+        std::fs::create_dir(&dir).unwrap();
+        git(&repo, &["init", "-q", "-b", "main"]);
+        git(&repo, &["config", "user.email", "t@example.com"]);
+        git(&repo, &["config", "user.name", "T"]);
+        git(&repo, &["commit", "-q", "--allow-empty", "-m", "base"]);
+        let mut part = |from: &str, name: &str| {
+            git(&repo, &["checkout", "-qb", name, from]);
+            std::fs::write(repo.join(name), name).unwrap();
+            git(&repo, &["add", "."]);
+            git(&repo, &["commit", "-qm", name]);
+            send(&repo, &dir, name, &format!("{from}...{name}"));
+        };
+        part("main", "first");
+        part("first", "left");
+        part("first", "right");
+        git(&repo, &["checkout", "-qb", "both", "left"]);
+        git(&repo, &["merge", "-q", "--no-edit", "right"]);
+        part("both", "last");
+        send(&repo, &dir, "whole", "main...last");
+        let shape: Body = serde_json::from_str(r#"{"kind":"group","stack":["first.jsonl",{"title":"Two","bundle":["left.jsonl","right.jsonl"]},"last.jsonl"]}"#).unwrap();
+        threshold_core::append_event(&dir.join("whole.jsonl"), Author::Agent, None, shape).unwrap();
+        (tmp, dir)
+    }
+
+    fn send(repo: &Path, dir: &Path, name: &str, spec: &str) {
+        let log = dir.join(format!("{name}.jsonl"));
+        let brief = Body::Brief { title: name.into(), summary: "s".into(), implications: vec![], repo: Some(repo.to_str().unwrap().into()), stack: None, layer: None, repos: Default::default() };
+        threshold_core::append_event(&log, Author::Agent, Some(spec.into()), brief).unwrap();
+        pin(repo, &log, spec);
+    }
+
+    #[test]
+    fn a_rejected_part_holds_back_only_what_builds_on_it() {
+        let (tmp, dir) = group();
+        let at = |n: &str| dir.join(format!("{n}.jsonl"));
+        assert_eq!(group_problems(&dir, &at("whole")), Vec::<String>::new());
+        threshold_core::append_event(&at("left"), Author::Human, None, Body::Verdict { verdict: Verdict::Rejected, reason: Some("no".into()), digest: None, digests: Default::default() }).unwrap();
+        approve_all(&dir, &tmp.path().join("d.json"), &at("whole"), None).unwrap();
+        let got: Vec<usize> = ["first", "left", "right", "last", "whole"].iter().map(|n| verdicts(&at(n)).len()).collect();
+        assert_eq!(got, [1, 1, 1, 0, 0], "last waits for left, and the group has no verdict of its own");
+    }
+
+    #[test]
+    fn only_the_parts_asked_for_are_approved() {
+        let (tmp, dir) = group();
+        let at = |n: &str| dir.join(format!("{n}.jsonl"));
+        approve_all(&dir, &tmp.path().join("d.json"), &at("first"), Some(&[at("left"), at("right")])).unwrap();
+        let got: Vec<usize> = ["first", "left", "right", "last"].iter().map(|n| verdicts(&at(n)).len()).collect();
+        assert_eq!(got, [0, 1, 1, 0]);
+    }
+
+    #[test]
+    fn a_part_changed_and_not_merged_on_is_said_for_each_that_misses_it() {
+        let (tmp, dir) = group();
+        let at = |n: &str| dir.join(format!("{n}.jsonl"));
+        let repo = tmp.path().join("repo");
+        git(&repo, &["checkout", "-q", "right"]);
+        std::fs::write(repo.join("right"), "fixed").unwrap();
+        git(&repo, &["commit", "-qam", "fix"]);
+        threshold_core::append_event(&at("right"), Author::Agent, None, Body::Revised { to: "first...right".into(), note: None, restart: false }).unwrap();
+        pin(&repo, &at("right"), "first...right");
+        let said = group_problems(&dir, &at("whole"));
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert!(said[0].starts_with("“last” isn't built on “right”"), "not left, which doesn't build on it: {said:?}");
+        assert!(said[1].contains("own revision doesn't contain “right”"));
+        assert!(approve_all(&dir, &tmp.path().join("d.json"), &at("whole"), None).is_err());
     }
 
     #[test]

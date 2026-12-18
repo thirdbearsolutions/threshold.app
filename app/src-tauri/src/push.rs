@@ -377,7 +377,8 @@ impl Announced {
     /// announcement, not five.
     pub fn due(&mut self, inbox: &Path, settle: std::time::Duration) -> Vec<Notice> {
         let mut due = Vec::new();
-        for r in threshold_core::list_reviews(inbox) {
+        let all = threshold_core::list_reviews(inbox);
+        for r in &all {
             if r.decided {
                 continue;
             }
@@ -391,6 +392,13 @@ impl Announced {
             if !settled {
                 continue;
             }
+            // A group arriving is one piece of news, said by the group.
+            if r.in_group.is_some() && seen == 0 {
+                self.seen.insert(name, last);
+                continue;
+            }
+            // It has nothing to decide itself, so it opens on a part.
+            let opens = r.group.as_ref().filter(|_| seen == 0).map(|g| g.reviews[0].clone()).unwrap_or_else(|| name.clone());
             let events = threshold_core::read_session(&r.path);
             // The newest thing Claude said since last time is what the
             // notification quotes.
@@ -414,7 +422,7 @@ impl Announced {
                     Body::Question { .. } => Some(e.seq),
                     _ => None,
                 };
-                due.push(Notice { title: r.title.clone(), body, review: name.clone(), thread });
+                due.push(Notice { title: r.title.clone(), body, review: opens, thread });
             }
             self.seen.insert(name, last);
         }

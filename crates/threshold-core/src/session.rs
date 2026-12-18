@@ -297,6 +297,20 @@ pub enum Body {
         state: AckState,
         of: Vec<u64>,
     },
+    /// How the reviews of a group fit together: one of `stack` (in order)
+    /// and `bundle` (any order), each a list of parts. Makes this log the
+    /// group's own. The last one in the log is the shape as it stands. See
+    /// [`crate::group`].
+    Group {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stack: Option<Vec<crate::group::Part>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bundle: Option<Vec<crate::group::Part>>,
+        /// The review this change was split from, by file name: set aside
+        /// while the group stands in for it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        split_from: Option<String>,
+    },
     /// The terminal event.
     Verdict {
         verdict: Verdict,

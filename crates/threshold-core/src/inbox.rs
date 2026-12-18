@@ -62,6 +62,13 @@ pub struct ReviewSummary {
     /// For a review across several repos, their names, in the brief's
     /// order; `repo` is then `None`. Empty for a review of one repo.
     pub repos: Vec<String>,
+    /// For a group's own log: its shape. It has no verdict of its own; it
+    /// is `decided` once every part is. See [`crate::group`].
+    pub group: Option<crate::group::Group>,
+    /// The group this review is a part of.
+    pub in_group: Option<PathBuf>,
+    /// The group this review was split into, which stands in for it.
+    pub split_into: Option<PathBuf>,
 }
 
 /// Whether an event is someone saying something in a review. Threshold's
@@ -222,7 +229,65 @@ fn summarise(path: &Path, archive: &Archive) -> ReviewSummary {
         spoken,
         // Still archived only while nothing more has been said.
         archived: archive.get(&name).is_some_and(|&at| spoken <= at),
+        group: view.iter().rev().find_map(|e| match &e.body {
+            Body::Group { stack, bundle, split_from } => crate::group::read(&name, stack.as_deref(), bundle.as_deref(), split_from.as_deref(), &|n| {
+                path.with_file_name(n).is_file()
+            }),
+            _ => None,
+        }),
+        in_group: None,
+        split_into: None,
     }
+}
+
+/// Tie each group to its parts. A review is a part of one group: the one
+/// whose log comes first, with the other told so.
+fn join_groups(reviews: &mut [ReviewSummary]) {
+    let mut groups: Vec<(PathBuf, crate::group::Group)> = reviews.iter().filter_map(|r| Some((r.path.clone(), r.group.clone()?))).collect();
+    groups.sort_by(|a, b| a.0.cmp(&b.0));
+    for (path, g) in &groups {
+        let at = |reviews: &[ReviewSummary], name: &str| reviews.iter().position(|r| r.path == path.with_file_name(name));
+        let mut decided = true;
+        let mut archived = true;
+        let mut last = 0;
+        let mut problems = Vec::new();
+        for name in &g.reviews {
+            let Some(i) = at(reviews, name) else { continue };
+            decided &= reviews[i].decided;
+            archived &= reviews[i].archived;
+            last = last.max(reviews[i].last_at_ms);
+            if reviews[i].group.is_some() {
+                problems.push(format!("`{name}` is itself a group; write its stack or bundle into this one instead"));
+            } else if let Some(other) = &reviews[i].in_group {
+                problems.push(format!("`{name}` is already a part of `{}`", other.file_name().unwrap_or_default().to_string_lossy()));
+            } else {
+                reviews[i].in_group = Some(path.clone());
+                // The group says where it sits now.
+                (reviews[i].stack, reviews[i].layer) = (None, None);
+            }
+        }
+        if let Some(i) = g.split_from.as_deref().and_then(|n| at(reviews, n)) {
+            reviews[i].split_into.get_or_insert(path.clone());
+        }
+        if let Some(i) = reviews.iter().position(|r| &r.path == path) {
+            reviews[i].decided = decided;
+            // Back in the inbox as soon as any part is.
+            reviews[i].archived &= archived;
+            reviews[i].last_at_ms = reviews[i].last_at_ms.max(last);
+            reviews[i].verdict = None;
+            if let Some(g) = &mut reviews[i].group {
+                g.problems.extend(problems);
+            }
+        }
+    }
+}
+
+/// The group `review` is the log of, or a part of, with its own entry.
+pub fn group_of<'a>(reviews: &'a [ReviewSummary], review: &Path) -> Option<(&'a ReviewSummary, &'a crate::group::Group)> {
+    let me = reviews.iter().find(|r| r.path == review)?;
+    let path = if me.group.is_some() { &me.path } else { me.in_group.as_ref()? };
+    let log = reviews.iter().find(|r| &r.path == path)?;
+    Some((log, log.group.as_ref()?))
 }
 
 /// Every review in `dir`, newest first, undecided before decided.
@@ -241,6 +306,7 @@ pub fn list(dir: &Path) -> Vec<ReviewSummary> {
         .filter(|p| p.extension().is_some_and(|x| x == "jsonl"))
         .map(|p| summarise(&p, &archive))
         .collect();
+    join_groups(&mut out);
     out.sort_by(|a, b| {
         a.decided
             .cmp(&b.decided)
@@ -329,6 +395,9 @@ pub fn waiting(dir: &Path) -> usize {
     list(dir)
         .into_iter()
         .filter(|r| !r.decided && !r.archived)
+        // A part counts with its group, and a review split into one is
+        // set aside for it.
+        .filter(|r| r.in_group.is_none() && r.split_into.is_none())
         .filter(|r| match &r.stack {
             Some(s) => stacks.insert((r.repo.clone(), s.clone())),
             None => true,
@@ -390,6 +459,36 @@ mod tests {
         delete_review(&dir, &l).unwrap();
         assert!(away.join("p.png").exists());
         assert!(std::fs::symlink_metadata(crate::session::assets_dir(&l)).is_err());
+    }
+
+    #[test]
+    fn a_group_is_one_thing_waiting_until_every_part_is_decided() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        for n in ["a", "b", "all", "g"] {
+            append(&dir.join(format!("{n}.jsonl")), Author::Agent, Some("main...x".into()), brief(n, "/r")).unwrap();
+        }
+        let shape: Body = serde_json::from_str(r#"{"kind":"group","bundle":["a.jsonl",{"review":"b.jsonl","wait_for":"Monday"}],"split_from":"all.jsonl"}"#).unwrap();
+        append(&dir.join("g.jsonl"), Author::Agent, None, shape).unwrap();
+        let by = |n: &str| list(dir).into_iter().find(|r| r.title == n).unwrap();
+        assert_eq!(waiting(dir), 1);
+        assert_eq!(by("a").in_group.unwrap(), dir.join("g.jsonl"));
+        assert_eq!(by("all").split_into.unwrap(), dir.join("g.jsonl"));
+        assert!(by("g").group.unwrap().problems.is_empty());
+        let yes = || Body::Verdict { verdict: Verdict::Approved, reason: None, digest: None, digests: Default::default() };
+        append(&dir.join("a.jsonl"), Author::Human, None, yes()).unwrap();
+        assert!(!by("g").decided);
+        append(&dir.join("b.jsonl"), Author::Human, None, yes()).unwrap();
+        assert!(by("g").decided);
+        assert_eq!(waiting(dir), 0);
+        let all = list(dir);
+        assert_eq!(group_of(&all, &dir.join("b.jsonl")).unwrap().0.title, "g");
+        assert!(group_of(&all, &dir.join("all.jsonl")).is_none());
+        // Deleted, a part is missed and the rest stays a group.
+        delete_review(dir, &dir.join("b.jsonl")).unwrap();
+        let g = by("g").group.unwrap();
+        assert_eq!(g.reviews, ["a.jsonl"]);
+        assert!(g.problems[0].contains("no review called `b.jsonl`"));
     }
 
     fn brief(title: &str, repo: &str) -> Body {
