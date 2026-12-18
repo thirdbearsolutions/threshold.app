@@ -524,8 +524,11 @@ enum VerdictArg {
 }
 
 /// Whether `log` is a group's own, which has no verdict but its parts'.
+/// With every part deleted it is an ordinary review of its own revision.
 pub(crate) fn is_group(log: &Path) -> bool {
+    // Asked of its own log first, which is all most reviews need.
     threshold_core::current_view(&threshold_core::read_session(log)).iter().any(|e| matches!(e.body, Body::Group { .. }))
+        && log.parent().is_some_and(|dir| threshold_core::list_reviews(dir).iter().any(|r| r.path == log && r.group.is_some()))
 }
 
 /// Record a verdict in the review's log and in the permanent decision log.
@@ -604,12 +607,12 @@ fn decide(app: AppHandle, summary: DiffFacts, verdict: VerdictArg, reason: Optio
     record_verdict(&decisions_path(&app), session.as_deref(), revision, summary, verdict, reason, source, digest)
 }
 
-/// Approve the reviews read with the open one that have no verdict yet,
-/// or only those in `only`. Returns the review list as it now stands. See [`stack::approve_all`].
+/// Approve the reviews read with `review` that have no verdict yet, or
+/// only those in `only`. Named rather than taken from what is open: the
+/// page of a stack with no log of its own has no review open. Returns the review list as it now stands. See [`stack::approve_all`].
 #[tauri::command]
-fn approve_stack(app: AppHandle, only: Option<Vec<PathBuf>>) -> Result<Vec<ReviewSummary>, String> {
-    let review = session_path_for(&app).ok_or("no review is open")?;
-    let out = stack::approve_all(&inbox(), &decisions_path(&app), &review, only.as_deref())?;
+fn approve_stack(app: AppHandle, review: PathBuf, only: Vec<PathBuf>) -> Result<Vec<ReviewSummary>, String> {
+    let out = stack::approve_all(&inbox(), &decisions_path(&app), &review, Some(&only))?;
     refresh_badge(&app);
     Ok(out)
 }

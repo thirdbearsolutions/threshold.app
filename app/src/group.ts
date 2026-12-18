@@ -159,6 +159,7 @@ export function links(g: Group, n: Node): ReviewSummary[] {
 
 export function tally(rs: ReviewSummary[]): string {
   const left = rs.filter((r) => !r.decided).length;
+  if (!rs.length) return "Nothing to review";
   return left ? `${left} of ${rs.length} to review` : rs.length === 1 ? "Decided" : `All ${rs.length} decided`;
 }
 

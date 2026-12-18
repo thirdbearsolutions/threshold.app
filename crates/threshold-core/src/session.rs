@@ -784,6 +784,10 @@ pub fn current_view(events: &[Event]) -> Vec<Event> {
             kept.insert(b.seq);
         }
     }
+    // And the same for how a group's parts fit together.
+    if !events.iter().any(|e| e.seq >= since && matches!(e.body, Body::Group { .. })) {
+        kept.extend(events.iter().rev().find(|e| matches!(e.body, Body::Group { .. })).map(|e| e.seq));
+    }
     events
         .iter()
         .filter(|e| {
@@ -992,7 +996,7 @@ pub fn flag_counts(events: &[Event], anchors: &[crate::anchor::Anchor], files: &
 /// new revision is genuinely new information. And keyed on what the
 /// finding was about: a `revised` event replaces the code, and a
 /// `bundle` replaces the narrative a `bundle_*` finding describes, often
-/// under the same spec string. The same problem in the replacement is
+/// under the same spec string, as a `group` does the shape. The same problem in the replacement is
 /// news the agent needs, so a finding from before it does not count.
 /// The UI retires findings by the same rule (`diagnostics.ts`).
 pub fn diagnose(
@@ -1009,7 +1013,8 @@ pub fn diagnose(
         .filter(|e| {
             e.from == Author::Agent
                 && (matches!(e.body, Body::Revised { .. })
-                    || (bundle_finding && matches!(e.body, Body::Bundle { .. })))
+                    || (bundle_finding && matches!(e.body, Body::Bundle { .. }))
+                    || (code == "group_broken" && matches!(e.body, Body::Group { .. })))
         })
         .map(|e| e.seq)
         .max()
@@ -1590,6 +1595,18 @@ mod tests {
         // Nothing but the agent's own events moves the line.
         append(&p, Author::Human, rev.clone(), Body::Note { text: "hm".into(), file: None, line: None, line_content: None, in_reply_to: None, chapter: None, flag: None }).unwrap();
         assert!(diagnose(&p, rev.clone(), "review_unpinned", "m".into(), vec![]).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_new_shape_is_checked_afresh() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("g.jsonl");
+        let shape: Body = serde_json::from_str(r#"{"kind":"group","stack":["a.jsonl"]}"#).unwrap();
+        for _ in 0..2 {
+            append(&p, Author::Agent, None, shape.clone()).unwrap();
+            assert!(diagnose(&p, None, "group_broken", "m".into(), vec![]).unwrap().is_some());
+            assert!(diagnose(&p, None, "group_broken", "m".into(), vec![]).unwrap().is_none());
+        }
     }
 
     #[test]

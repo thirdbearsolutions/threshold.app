@@ -413,6 +413,7 @@ function jumpToChapter(i: number): void {
   pushNav();
   state.activeChapter = to;
   state.view2 = "narrative";
+  state.groupNode = "";
   render();
   rememberPlace();
 }
@@ -422,6 +423,7 @@ function selectFile(i: number): void {
   pushNav();
   state.selectedFile = i;
   state.view2 = "files";
+  state.groupNode = "";
   render();
   rememberPlace();
 }
@@ -950,6 +952,7 @@ async function refreshReviews(): Promise<void> {
   render();
   void refreshSizes();
   void refreshApart();
+  void syncWholeStack();
 }
 
 // One sizing at a time: it runs git once per unpinned review, and the
@@ -3092,15 +3095,34 @@ async function enterWholeStack(g: Group): Promise<void> {
   nav.back = [];
   nav.forward = [];
   void refreshApart();
-  const bottom = g.parts[0].pin;
-  const top = g.parts[g.parts.length - 1].pin;
-  if (!bottom || !top || !back.repo) {
+  const whole = wholeRevision(g);
+  if (!whole || !back.repo) {
     render();
     return;
   }
-  // Two object ids: the same diff however the branches move.
-  state.revision = `${bottom.base}..${top.head}`;
+  state.revision = whole;
   await loadFor(back.repo);
+}
+
+/** Everything a stack with no log of its own changes, once both its ends
+ *  are pinned. Two object ids: the same diff however the branches move. */
+function wholeRevision(g: Group): string | null {
+  const bottom = g.parts[0].pin;
+  const top = g.parts[g.parts.length - 1].pin;
+  return bottom && top ? `${bottom.base}..${top.head}` : null;
+}
+
+/** Keep that page on what its layers are now: one can be pinned, or
+ *  pinned again, while it is open. */
+async function syncWholeStack(): Promise<void> {
+  const g = state.wholeStack && openGroup();
+  if (!g) return;
+  const whole = wholeRevision(g);
+  const repo = g.parts[0].repo;
+  if (!whole || !repo || whole === state.revision) return;
+  state.revision = whole;
+  state.confirmApproveAll = false;
+  await loadFor(repo, true);
 }
 
 const DOT: Record<string, string> = { ready: "✓", approved: "✓", rejected: "✗" };
@@ -3119,14 +3141,17 @@ function renderGroupOutline(g: Group): HTMLElement {
     const list = state.view2 === "narrative" ? [tocHead(), ...tocRows()] : state.view2 === "files" ? fileRows() : [];
     return list.length ? h("div", { class: "group-inside", style: `--depth: ${depth}` }, ...list) : "";
   };
-  const row = (n: GroupPart, depth: number): (HTMLElement | string)[] => {
+  const row = (n: GroupPart, depth: number, up?: GroupPart): (HTMLElement | string)[] => {
     const on = n === at;
     const st = n.review ? partState(g, n.review) : null;
     // Only the links its own status doesn't already name.
     const also = links(g, n).filter((r) => !st?.text.includes(`“${r.title}”`));
+    const status = st?.text || (n.review ? "To review" : "");
     const self = h(
       "button",
       {
+        // Said in full, since the lines and the indent can't be heard.
+        "aria-label": [n.title, n.kind === "bundle" ? `${n.parts.length} parts in any order` : n.kind === "stack" ? `${n.parts.length} parts in order` : "", up && up !== g.root ? `in ${up.title}` : "", status, also.length ? `also needs ${names(also)}` : "", n.waitFor ?? ""].filter(Boolean).join(". "),
         class: `group-row ${n.kind}${on ? " on" : ""}`,
         style: `--depth: ${depth}`,
         "aria-current": on ? "page" : undefined,
@@ -3144,7 +3169,7 @@ function renderGroupOutline(g: Group): HTMLElement {
       ),
     );
     const deeper = n.kind === "bundle" ? depth + 1 : depth;
-    return [self, on && n.review ? inside(depth) : "", ...n.parts.flatMap((c) => row(c, deeper))];
+    return [self, on && n.review ? inside(depth) : "", ...n.parts.flatMap((c) => row(c, deeper, n))];
   };
   const onRoot = at === g.root;
   return h(
@@ -3301,7 +3326,8 @@ function renderGroupActions(g: Group): HTMLElement {
       nextButton(g, null),
     );
   }
-  const why = state.apart.length ? "Some parts no longer fit together." : open.some((r) => !r.pin && !r.repos?.length) ? "Still being pinned; a few seconds." : "";
+  const why = !g.own && wholeRevision(g) !== state.revision ? "Still loading these as they stand."
+    : state.apart.some((a) => open.some((r) => r.path === a.part)) ? "Some parts no longer fit together." : open.some((r) => !r.pin && !r.repos?.length) ? "Still being pinned; a few seconds." : "";
   const cancel = () => { state.confirmApproveAll = false; render(); document.querySelector<HTMLElement>(".approve-all")?.focus(); };
   const label = open.length === 1 ? "Approve the last one" : `Approve all ${open.length}`;
   if (state.confirmApproveAll && !why) {
@@ -3337,7 +3363,7 @@ async function approveAll(parts: ReviewSummary[]): Promise<void> {
   state.error = null;
   render();
   try {
-    const list = await approveStack(parts.map((r) => r.path));
+    const list = await approveStack(state.wholeStack?.back ?? state.activeReview!, parts.map((r) => r.path));
     // The verdicts are news to no one; only the parts just decided.
     for (const r of list) if (r.decided && parts.some((p) => p.path === r.path)) state.seenEvents.set(r.path, r.spoken);
     state.reviews = list;
@@ -3383,6 +3409,8 @@ function renderInbox(): HTMLElement {
     // Nothing of a deleted review is remembered: leave it before opening
     // the next, so its place isn't saved back.
     if (wasOpen) state.activeReview = null;
+    const behind = state.wholeStack?.back === r.path;
+    const layer = openGroup()?.parts.find((x) => x.path !== r.path);
     try {
       state.reviews = await deleteReview(r.path);
     } catch (e) {
@@ -3400,7 +3428,12 @@ function renderInbox(): HTMLElement {
     if (state.place.review === r.path) state.place.review = null;
     void savePlace(state.place);
     state.confirmDelete = null;
-    if (wasOpen) {
+    // The page of a stack is held by one of its layers: another will do.
+    if (behind && layer) {
+      state.wholeStack = { back: layer.path };
+      void syncWholeStack();
+    } else if (behind) state.wholeStack = null;
+    if (wasOpen || (behind && !layer)) {
       // Nothing is left to show; open what is waiting, or start afresh.
       const next = state.reviews.find((x) => !x.archived && !x.decided) ?? state.reviews.find((x) => !x.archived);
       if (next) {
@@ -3451,7 +3484,7 @@ function renderInbox(): HTMLElement {
             entry.repo && grouping !== "project" ? h("span", { class: "review-repo", text: projectName(entry.repo) }) : "",
             h("span", { class: "review-age", text: ago(entry.last_at_ms) }),
           ),
-          g ? h("div", { class: "part-dots", "aria-hidden": "true" }, ...layers.map((r) => h("i", { class: `part-dot ${partState(g, r).kind}`, title: [r.title, partState(g, r).text].filter(Boolean).join(": ") }))) : "",
+          g ? h("div", { class: "part-dots", role: "img", "aria-label": layers.map((r) => `${r.title}: ${partState(g, r).text || "to review"}`).join("; ") }, ...layers.map((r) => h("i", { class: `part-dot ${partState(g, r).kind}`, title: [r.title, partState(g, r).text].filter(Boolean).join(": ") }))) : "",
           !entry.decided && sized.length
             ? h("div", { class: "review-size" }, ...sizeParts(sized.reduce((n, x) => n + x.added, 0), sized.reduce((n, x) => n + x.removed, 0)))
             : "",
@@ -4803,6 +4836,8 @@ function renderChatThread(rootSeq: number): HTMLElement {
 function renderActionBar(): HTMLElement {
   const g = openGroup();
   if (g && onGroupPage(g)) return renderGroupActions(g);
+  // A stack's page has no verdict of its own, whatever became of the stack.
+  if (state.wholeStack) return h("div", { class: "action-bar" });
   const me = g?.parts.find((r) => r.path === state.activeReview);
   if (state.decided) {
     // The verdict just given, before the list has caught up with it.
@@ -5420,6 +5455,9 @@ async function reopen(session: boolean, repo: string | null): Promise<void> {
     state.activeChapter = state.place.chapter[state.activeReview] ?? 0;
     const m = state.place.mode[state.activeReview];
     if (m === "files" || m === "narrative") state.view2 = m;
+    const g = openGroup();
+    if (g && onGroupPage(g)) state.view2 = "parts";
+    void refreshApart();
   }
   if (repo) await loadFor(repo);
 }

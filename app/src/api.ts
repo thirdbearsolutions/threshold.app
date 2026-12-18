@@ -86,7 +86,7 @@ export interface SessionEvent {
   at_ms: number;
   from: Author;
   revision: string | null;
-  kind: "brief" | "note" | "reply" | "revised" | "verdict" | "bundle" | "diagnostic" | "pinned" | "resolved" | "question" | "settled" | "ack";
+  kind: "brief" | "note" | "reply" | "revised" | "verdict" | "bundle" | "group" | "diagnostic" | "pinned" | "resolved" | "question" | "settled" | "ack";
   // ack: how far Claude has got with the reviewer's notes named in `of`
   state?: AckState;
   of?: number[];
@@ -271,7 +271,7 @@ export interface DiffSize { files: number; added: number; removed: number }
 export const reviewSizes = () => invoke<Record<string, DiffSize>>("review_sizes");
 /** Approve every layer of the open review's stack that has no verdict
  *  yet, each with its own pinned diff's digest. Returns the list. */
-export const approveStack = (only: string[]) => invoke<ReviewSummary[]>("approve_stack", { only });
+export const approveStack = (review: string, only: string[]) => invoke<ReviewSummary[]>("approve_stack", { review, only });
 /** A part that no longer starts from something it builds on, and why. */
 export interface Apart { part: string; text: string }
 export const apartParts = (review: string) => invoke<Apart[]>("apart_parts", { review });

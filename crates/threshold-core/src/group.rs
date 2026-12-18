@@ -239,6 +239,25 @@ pub fn read(own: &str, stack: Option<&[Part]>, bundle: Option<&[Part]>, split_fr
     Some(Group { root, split_from: split_from.map(String::from), reviews: r.reviews, builds_on, problems: r.problems })
 }
 
+impl Group {
+    /// Take a review out: one that turned out not to be usable as a part.
+    /// False when that leaves nothing.
+    pub(crate) fn leave_out(&mut self, name: &str) -> bool {
+        fn prune(n: &mut Node, name: &str) -> bool {
+            n.parts.retain_mut(|c| prune(c, name));
+            n.needs.retain(|x| x != name);
+            match &n.review {
+                Some(r) => r != name,
+                None => !n.parts.is_empty(),
+            }
+        }
+        self.reviews.retain(|r| r != name);
+        self.builds_on.remove(name);
+        self.builds_on.values_mut().for_each(|on| on.retain(|r| r != name));
+        prune(&mut self.root, name)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

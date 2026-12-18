@@ -609,6 +609,8 @@ mod tests {
                 assert_eq!(send(good), Some(0), "{checker}");
             }
             assert!(matches!(threshold_core::read_session(&log("g")).pop().unwrap().body, threshold_core::Body::Group { stack: Some(_), .. }));
+            // A group isn't a part of another, and a link isn't a part.
+            assert_eq!(run(&["append", log("old").to_str().unwrap(), r#"{"kind":"group","stack":["a.jsonl","g.jsonl"]}"#]).status.code(), Some(2));
 
             // From a part, a wait covers the group's own log and every
             // other part, and not the review it was split from.
@@ -633,6 +635,25 @@ mod tests {
             for n in ["b", "g"] {
                 assert!(matches!(threshold_core::read_session(&log(n)).pop().unwrap().body, threshold_core::Body::Revised { to, .. } if to == format!("main...{n}")), "{n}");
             }
+
+            // Linked to but not in the group, a review isn't revised.
+            assert!(run(&["append", g, r#"{"kind":"group","stack":["a.jsonl",{"review":"b.jsonl","needs":["old.jsonl"]}]}"#]).status.success());
+            assert!(run(&["read", log("old").to_str().unwrap()]).status.success());
+            git(&["branch", "-f", "old", &moved]);
+            let before = lines(&log("old")).len();
+            run(&["regroup", g]);
+            assert_eq!(lines(&log("old")).len(), before);
+
+            // With the group deleted, a wait on a part still hears it, and
+            // one on the group says so.
+            let waiting = Command::new("sh").arg(SCRIPT).args(["wait-group", log("b").to_str().unwrap(), "20"]).stdout(std::process::Stdio::piped()).spawn().unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            std::fs::remove_file(log("g")).unwrap();
+            std::fs::write(format!("{g}.cursor"), "deleted\n").unwrap();
+            assert_eq!(run(&["wait-group", g, "1"]).status.code(), Some(5));
+            let seq = lines(&log("b")).len() + 1;
+            append_line(&log("b"), &format!(r#"{{"seq":{seq},"at_ms":1,"from":"human","kind":"note","text":"still here"}}"#));
+            assert!(String::from_utf8_lossy(&waiting.wait_with_output().unwrap().stdout).contains("still here"));
         }
 
         #[test]

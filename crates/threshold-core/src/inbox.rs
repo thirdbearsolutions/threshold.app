@@ -247,16 +247,16 @@ fn join_groups(reviews: &mut [ReviewSummary]) {
     groups.sort_by(|a, b| a.0.cmp(&b.0));
     for (path, g) in &groups {
         let at = |reviews: &[ReviewSummary], name: &str| reviews.iter().position(|r| r.path == path.with_file_name(name));
+        // One put away without a verdict is not waiting for one.
         let mut decided = true;
         let mut archived = true;
+        let mut left_out = Vec::new();
         let mut last = 0;
         let mut problems = Vec::new();
         for name in &g.reviews {
             let Some(i) = at(reviews, name) else { continue };
-            decided &= reviews[i].decided;
-            archived &= reviews[i].archived;
-            last = last.max(reviews[i].last_at_ms);
             if reviews[i].group.is_some() {
+                left_out.push(name.clone());
                 problems.push(format!("`{name}` is itself a group; write its stack or bundle into this one instead"));
             } else if let Some(other) = &reviews[i].in_group {
                 problems.push(format!("`{name}` is already a part of `{}`", other.file_name().unwrap_or_default().to_string_lossy()));
@@ -265,9 +265,11 @@ fn join_groups(reviews: &mut [ReviewSummary]) {
                 // The group says where it sits now.
                 (reviews[i].stack, reviews[i].layer) = (None, None);
             }
-        }
-        if let Some(i) = g.split_from.as_deref().and_then(|n| at(reviews, n)) {
-            reviews[i].split_into.get_or_insert(path.clone());
+            if reviews[i].group.is_none() {
+                decided &= reviews[i].decided || reviews[i].archived;
+                archived &= reviews[i].archived;
+                last = last.max(reviews[i].last_at_ms);
+            }
         }
         if let Some(i) = reviews.iter().position(|r| &r.path == path) {
             reviews[i].decided = decided;
@@ -275,8 +277,18 @@ fn join_groups(reviews: &mut [ReviewSummary]) {
             reviews[i].archived &= archived;
             reviews[i].last_at_ms = reviews[i].last_at_ms.max(last);
             reviews[i].verdict = None;
+            let put_away = reviews[i].archived;
             if let Some(g) = &mut reviews[i].group {
                 g.problems.extend(problems);
+                if !left_out.iter().all(|n| g.leave_out(n)) {
+                    reviews[i].group = None;
+                    reviews[i].decided = false;
+                }
+            }
+            // Put away, the group no longer stands in for what it was
+            // split from.
+            if let Some(i) = g.split_from.as_deref().and_then(|n| at(reviews, n)).filter(|_| !put_away) {
+                reviews[i].split_into.get_or_insert(path.clone());
             }
         }
     }
@@ -489,6 +501,38 @@ mod tests {
         let g = by("g").group.unwrap();
         assert_eq!(g.reviews, ["a.jsonl"]);
         assert!(g.problems[0].contains("no review called `b.jsonl`"));
+    }
+
+    #[test]
+    fn a_group_with_odd_parts_still_settles() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let send = |n: &str, e: Body| append(&dir.join(format!("{n}.jsonl")), Author::Agent, Some("main...x".into()), e).unwrap();
+        let shape = |s: &str| serde_json::from_str::<Body>(s).unwrap();
+        for n in ["a", "b", "c", "all", "g", "inner"] {
+            send(n, brief(n, "/r"));
+        }
+        send("inner", shape(r#"{"kind":"group","stack":["c.jsonl"]}"#));
+        send("g", shape(r#"{"kind":"group","stack":["a.jsonl",{"title":"T","bundle":["inner.jsonl"]},{"review":"b.jsonl","needs":["inner.jsonl"]}],"split_from":"all.jsonl"}"#));
+        let by = |n: &str| list(dir).into_iter().find(|r| r.title == n).unwrap();
+        // A group can't be a part: it has no verdict to give.
+        let g = by("g").group.unwrap();
+        assert_eq!((g.reviews.len(), g.root.parts.len(), g.builds_on["b.jsonl"].len()), (2, 2, 1));
+        assert!(g.problems[0].contains("itself a group"));
+        // A part put away isn't waited for.
+        set_archived(dir, &dir.join("b.jsonl"), true).unwrap();
+        append(&dir.join("a.jsonl"), Author::Human, None, Body::Verdict { verdict: Verdict::Approved, reason: None, digest: None, digests: Default::default() }).unwrap();
+        assert!(by("g").decided);
+        // Sent again with a new brief, it is still a group.
+        send("g", Body::Revised { to: "main...y".into(), note: None, restart: true });
+        send("g", brief("g", "/r"));
+        assert!(by("g").group.is_some() && by("a").in_group.is_some());
+        // Put away whole, it gives back what it was split from.
+        assert!(by("all").split_into.is_some());
+        for n in ["a", "g"] {
+            set_archived(dir, &dir.join(format!("{n}.jsonl")), true).unwrap();
+        }
+        assert!(by("all").split_into.is_none());
     }
 
     fn brief(title: &str, repo: &str) -> Body {

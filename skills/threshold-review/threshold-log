@@ -310,9 +310,9 @@ group_event() {
 }
 
 # The file names of the reviews in group event $1, each once. The one it
-# was split from is not among them.
+# was split from is not among them, nor are names only under "needs".
 group_names() {
-  printf '%s' "$1" | sed 's/"split_from"[[:space:]]*:[[:space:]]*"[^"]*"//' | grep -Eo '"[^"/\\]*\.jsonl"' | tr -d '"' | awk '!seen[$0]++'
+  printf '%s' "$1" | sed -e 's/"split_from"[[:space:]]*:[[:space:]]*"[^"]*"//' -e 's/"needs"[[:space:]]*:[[:space:]]*\[[^]]*\]//g' | grep -Eo '"[^"/\\]*\.jsonl"' | tr -d '"' | awk '!seen[$0]++'
 }
 
 # The log of the group $log is in, or is.
@@ -425,6 +425,8 @@ case "$cmd" in
         [ -f "$(dirname "$log")/$n" ] && [ "$n" != "$(basename "$log")" ] || echo "$n"
       done | head -n 1)
       [ -z "$missing" ] || { echo "threshold-log: the group names $missing, which is not another review beside $log; send each part first, and name it by its file name alone; nothing was written" >&2; exit 2; }
+      inner=$(group_names "$body" | while IFS= read -r n; do [ -z "$(group_event "$(dirname "$log")/$n")" ] || echo "$n"; done | head -n 1)
+      [ -z "$inner" ] || { echo "threshold-log: $inner is a group itself; write its stack or bundle into this one in its place; nothing was written" >&2; exit 2; }
     fi
     mkdir -p "$(dirname "$log")"
     # Another writer's line is still landing: give it a moment, never
@@ -540,11 +542,14 @@ case "$cmd" in
     stack_logs > /dev/null || exit 2
     start=$(date +%s)
     while :; do
+      # The reviewer may delete this review, or the group and leave this.
+      { [ -f "$log" ] && ! deleted; } || say_deleted
+      logs=$(stack_logs 2>/dev/null) || logs="review $log"
       found=0
       old_ifs=$IFS
       IFS='
 '
-      for entry in $(stack_logs); do
+      for entry in $logs; do
         f=${entry#* }
         [ "$(unread_in "$f")" -gt 0 ] || continue
         found=1

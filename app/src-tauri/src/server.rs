@@ -466,9 +466,11 @@ fn threads_in(inbox: &std::path::Path) -> Threads {
     let mut out = Threads { threads: vec![], fresh: vec![] };
     let all = threshold_core::list_reviews(inbox);
     for r in &all {
-        if r.decided || r.archived || r.group.is_some() || r.split_into.is_some() {
+        if r.decided || r.archived {
             continue;
         }
+        // Not themselves waiting to be read, but talked about all the same.
+        let only_talk = r.group.is_some() || r.split_into.is_some();
         let Some(name) = r.path.file_name().map(|n| n.to_string_lossy().into_owned()) else { continue };
         let project = r.repo.as_deref().and_then(|p| std::path::Path::new(p).file_name()).map(|n| n.to_string_lossy().into_owned());
         // The review as last sent: a summary, flags and threads from
@@ -477,7 +479,7 @@ fn threads_in(inbox: &std::path::Path) -> Threads {
         let spoken_by_human = events.iter().any(|e| e.from == threshold_core::Author::Human);
         // Each flag once: one re-sent with every revision is still one flag.
         let flags = threshold_core::flagged(&events).iter().filter(|e| matches!(&e.body, Body::Note { in_reply_to: None, .. })).count();
-        if !spoken_by_human {
+        if !spoken_by_human && !only_talk {
             let summary = events.iter().find_map(|e| match &e.body {
                 Body::Brief { summary, .. } => Some(summary.clone()),
                 _ => None,

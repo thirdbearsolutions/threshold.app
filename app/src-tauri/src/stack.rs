@@ -63,11 +63,17 @@ pub(crate) fn apart(members: &[Member]) -> Vec<Apart> {
     let mut out = Vec::new();
     for (i, m) in members.iter().enumerate() {
         let Some(pin) = &m.review.pin else { continue };
+        // A part that has landed squashed is no longer in anyone's history,
+        // so an approved one is only missing if an older version is there.
+        let outdated = |b: &ReviewSummary, repo: &str, head: &str| {
+            b.verdict != Some(Verdict::Approved)
+                || threshold_core::read_session(&b.path).iter().any(|e| matches!(&e.body, Body::Pinned { head: old, .. } if threshold_core::is_object_id(old) && old != head && contains(repo, &pin.base, old)))
+        };
         let missing = if m.review.in_group.is_none() {
             i.checked_sub(1).map(|b| &members[b].review).filter(|b| b.pin.as_ref().is_some_and(|b| b.head != pin.base))
         } else {
             m.on.iter().filter_map(|p| members.iter().find(|x| &x.review.path == p)).map(|x| &x.review).find(|b| {
-                b.repo == m.review.repo && b.pin.as_ref().is_some_and(|b| m.review.repo.as_deref().is_some_and(|repo| !contains(repo, &pin.base, &b.head)))
+                b.repo == m.review.repo && b.pin.as_ref().is_some_and(|p| m.review.repo.as_deref().is_some_and(|repo| !contains(repo, &pin.base, &p.head) && outdated(b, repo, &p.head)))
             })
         };
         if let Some(b) = missing {
@@ -110,9 +116,6 @@ pub(crate) fn contains(repo: &str, tip: &str, commit: &str) -> bool {
 /// on, stops it, saying why.
 pub(crate) fn approve_all(dir: &Path, decisions: &Path, review: &Path, only: Option<&[PathBuf]>) -> Result<Vec<ReviewSummary>, String> {
     let all = members(dir, review)?;
-    if let Some(a) = apart(&all).into_iter().next() {
-        return Err(a.text);
-    }
     let rejected = |p: &PathBuf| all.iter().any(|m| &m.review.path == p && m.review.verdict == Some(Verdict::Rejected));
     let mut plan = Vec::new();
     // One the reviewer archived is theirs to bring back, not to approve
@@ -132,6 +135,9 @@ pub(crate) fn approve_all(dir: &Path, decisions: &Path, review: &Path, only: Opt
         }
         .map_err(|e| format!("{}: {e}", label(r)))?;
         plan.push((r.path.clone(), r.revision.clone(), diff));
+    }
+    if let Some(a) = apart(&all).into_iter().find(|a| plan.iter().any(|(p, ..)| p == &a.part)) {
+        return Err(a.text);
     }
     if plan.is_empty() {
         return Err("nothing here is waiting for a verdict that can be given now".into());
@@ -421,6 +427,26 @@ mod tests {
         assert!(said[0].starts_with("“last” isn't built on “right”"), "not left, which doesn't build on it: {said:?}");
         assert!(said[1].contains("own revision doesn't contain “right”"));
         assert!(approve_all(&dir, &tmp.path().join("d.json"), &at("whole"), None).is_err());
+    }
+
+    #[test]
+    fn a_part_that_landed_squashed_does_not_hold_up_the_rest() {
+        let (tmp, dir) = group();
+        let at = |n: &str| dir.join(format!("{n}.jsonl"));
+        let repo = tmp.path().join("repo");
+        let d = tmp.path().join("d.json");
+        approve_all(&dir, &d, &at("whole"), Some(&[at("first")])).unwrap();
+        git(&repo, &["checkout", "-q", "main"]);
+        git(&repo, &["merge", "-q", "--squash", "first"]);
+        git(&repo, &["commit", "-qm", "first, squashed"]);
+        git(&repo, &["checkout", "-q", "left"]);
+        git(&repo, &["rebase", "-q", "--onto", "main", "first", "left"]);
+        threshold_core::append_event(&at("left"), Author::Agent, None, Body::Revised { to: "main...left".into(), note: None, restart: false }).unwrap();
+        pin(&repo, &at("left"), "main...left");
+        // `last` is on the old left, which only matters for `last`.
+        assert!(approve_all(&dir, &d, &at("whole"), Some(&[at("last")])).is_err());
+        approve_all(&dir, &d, &at("whole"), Some(&[at("left"), at("right")])).unwrap();
+        assert_eq!(verdicts(&at("left")).len(), 1);
     }
 
     #[test]

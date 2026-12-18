@@ -8,7 +8,7 @@ import type { SessionEvent } from "./api";
  *  A later `revised` replaces the code, so every finding before it is
  *  about commits nobody is reviewing any more. A later `bundle` replaces
  *  the narrative, so a `bundle_*` finding before it is about a bundle
- *  nobody is reading. Either way Threshold checks the replacement, and
+ *  nobody is reading, as a later `group` replaces its shape. Either way Threshold checks the replacement, and
  *  writes a new finding if the problem is still there: a retired one is
  *  history, and showing it as current tells the reviewer a fixed bundle
  *  is still broken. */
@@ -17,7 +17,7 @@ export function isRetired(events: SessionEvent[], d: SessionEvent): boolean {
   if (d.code === "note_skipped") return skippedNotesAnswered(events, d);
   const bundleFinding = (d.code ?? "").startsWith("bundle_");
   return events.some(
-    (e) => e.seq > d.seq && e.from === "agent" && (e.kind === "revised" || (bundleFinding && e.kind === "bundle")),
+    (e) => e.seq > d.seq && e.from === "agent" && (e.kind === "revised" || (bundleFinding && e.kind === "bundle") || (d.code === "group_broken" && e.kind === "group")),
   );
 }
 
