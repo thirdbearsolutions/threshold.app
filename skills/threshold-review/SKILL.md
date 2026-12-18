@@ -619,14 +619,15 @@ it lands in the change. Then hand over the file or the folder:
 
 **When they ask for one**, the request is a `note` with `ask` on it, the
 label for what they want, and its text says what it is about. Mark it
-`working`, make the thing, and `add` it with `"in_reply_to":<seq>`; that
+`working` before anything else, a revision included, make the thing, and `add` it with `"in_reply_to":<seq>`; that
 answers the note. If you can't make it, or a sentence answers it better,
 reply and say so.
 
 **To replace one** you made, after a revision say, `add` the new version
 with `"replaces":<seq of the one before>`. It keeps its place and its
 conversation. Threshold marks anything made before the latest revision;
-renew what would now mislead, and leave the rest.
+renew what would now mislead, asked or not, and leave the rest. One you
+renew unasked needs no `in_reply_to`.
 
 **A note with `on`** is about something you made: `item` is its `seq`,
 and `file`, `line`, `content` or `at` (seconds into a video) say where.

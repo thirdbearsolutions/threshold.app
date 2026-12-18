@@ -2193,7 +2193,12 @@ function unreadIn(root: number): number {
   const key = state.activeReview;
   if (!key) return 0;
   const seen = state.place.read[key]?.[String(root)] ?? 0;
-  return threadOf(root).filter((e) => e.from === "agent" && e.seq > seen && !(e.seq === root && e.flag)).length;
+  // Something Claude made has been seen once its own page has been open.
+  const looked = (e: SessionEvent) => {
+    const made = e.kind === "item" ? itemOf(items(), e.seq) : null;
+    return !!made && (state.place.read[key]?.[itemReadKey(made)] ?? 0) >= e.seq;
+  };
+  return threadOf(root).filter((e) => e.from === "agent" && e.seq > seen && !(e.seq === root && e.flag) && !looked(e)).length;
 }
 
 function markRead(root: number): void {
