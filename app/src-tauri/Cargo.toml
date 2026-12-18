@@ -29,6 +29,8 @@ axum = { version = "0.8", default-features = false, features = ["http1", "json",
 tokio = { version = "1", features = ["net", "sync", "time", "macros", "rt"] }
 getrandom = "0.3"
 sha2 = "0.10"
+html5ever = "0.38"
+markup5ever_rcdom = "0.38"
 futures-util = { version = "0.3", default-features = false }
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 tauri-plugin-window-state = "~2.4"

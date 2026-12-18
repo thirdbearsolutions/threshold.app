@@ -4115,7 +4115,7 @@ function renderItemPage(i: Item): HTMLElement {
       { class: "item-band" },
       h("span", { text: "Made by Claude. Not part of the change." }),
       i.madeFor ? h("span", { class: "item-for", text: `Made for ${i.madeFor.slice(0, 9)}` }) : "",
-      h("button", { class: "btn ghost small", text: state.itemFull ? "Back to the review" : "Fill the window", title: state.itemFull ? "Esc" : undefined, onClick: () => { state.itemFull = !state.itemFull; render(); } }),
+      h("button", { class: "btn ghost small", text: state.itemFull ? "Back to the review" : "Fill the window", title: state.itemFull && !body.matches(".item-framed") ? "Esc" : undefined, onClick: () => { state.itemFull = !state.itemFull; render(); } }),
     ),
     i.stale
       ? h(
@@ -4146,7 +4146,7 @@ function renderItemPage(i: Item): HTMLElement {
     h("div", { class: "item-body", "data-about": i.files.length > 1 ? `item:${i.id}|${name}` : `item:${i.id}` }, body),
     h(
       "div",
-      { class: "chapter-foot" },
+      { class: "chapter-foot", "data-scroll": body.matches(".item-framed") ? scrollKey(`item-foot:${itemFileKey(seq, name)}`) : undefined },
       ...below.map((n) => renderInlineNote(n, n.on?.line != null && typeof data === "object" && !placed.has(n.seq))),
       atWhole
         ? h("div", { class: "chapter-composer" }, spotComposer(c!, true))
@@ -4238,8 +4238,8 @@ function renderItemFile(i: Item, name: string, data: ItemContent | "loading" | {
     return h(
       "div",
       { class: "item-framed" },
-      hasScript(data.text) ? h("div", { class: "commit-note muted", text: "This page has scripts, which don't run here. To run them, use Show in Finder and open it in a browser." }) : "",
-      h("div", { class: "item-frame", "data-src": page, "data-title": `${i.title}, ${name}` }),
+      kept(`script|${itemFileKey(seq, name)}`, () => hasScript(data.text)) ? h("div", { class: "commit-note muted", text: "This page has scripts, which don't run here. To run them, use Show in Finder and open it in a browser." }) : "",
+      h("div", { class: "item-frame", "data-src": page, "data-file": name, "data-plays": kept(`plays|${itemFileKey(seq, name)}`, () => /<(video|audio)\b/i.test(data.text)) ? "1" : undefined, "data-title": `${i.title}, ${name}` }),
     );
   }
 
@@ -4346,47 +4346,61 @@ function itemVideo(key: string, src: string): HTMLVideoElement {
 const pageUrl = (data: ItemContent | "loading" | { error: string }): string | null =>
   typeof data === "object" && "kind" in data && data.kind === "text" ? data.page ?? null : null;
 
-/** The frame a web page is drawn in. It stays in the document outside
- *  what render() rebuilds, since a frame that is moved loads again, and
- *  is laid over the space the page left for it. Nothing is ever sent to
- *  it or read from it. */
-let frame: HTMLIFrameElement | null = null;
-/** The part of the next page to land on, when a link named one. */
-let framePart = "";
+/** The frames web pages are drawn in, by address. They stay in the
+ *  document outside what render() rebuilds, since a frame that is moved
+ *  loads again, and the one in use is laid over the space the page left
+ *  for it. The rest wait unseen, so going back finds each as it was.
+ *  Nothing is ever sent to one or read from it. */
+const frames = new Map<string, HTMLIFrameElement>();
+let framesOf: string | null = null;
+/** The part of a page to land on, when a link named one. */
+let framePart: { item: number; file: string; part: string } | null = null;
 const frameSpace = new ResizeObserver(() => placeFrame());
+const dropFrame = (src: string): void => { frames.get(src)?.remove(); frames.delete(src); };
+const frameHasFocus = (): boolean => !!document.activeElement?.matches(".page-frame");
 function placeFrame(): void {
-  const space = document.querySelector<HTMLElement>(".item-frame");
-  if (!space) {
-    // Kept while its review is open, so coming back finds it as it was.
-    if (frame) frame.style.visibility = "hidden";
-    if (frame && frame.dataset.review !== state.activeReview) { frame.remove(); frame = null; }
-    return;
+  if (framesOf !== state.activeReview) {
+    for (const src of [...frames.keys()]) dropFrame(src);
+    framesOf = state.activeReview;
   }
-  if (frame?.dataset.src !== space.dataset.src) {
-    frame?.remove();
+  const space = document.querySelector<HTMLElement>(".item-frame");
+  const src = space?.dataset.src;
+  for (const [at, f] of [...frames]) {
+    if (at === src) continue;
+    // One that plays something would be heard from where it can't be seen.
+    if (f.dataset.plays) dropFrame(at);
+    else f.style.visibility = "hidden";
+  }
+  if (!space || !src) return;
+  let frame = frames.get(src);
+  if (!frame) {
+    const part = framePart?.item === state.item.id && framePart.file === space.dataset.file ? framePart.part : "";
+    framePart = null;
     // Empty: no script, no forms, no new windows, no origin.
-    frame = h("iframe", { class: "page-frame", sandbox: "", referrerpolicy: "no-referrer", src: space.dataset.src + framePart, "data-src": space.dataset.src, "data-review": state.activeReview ?? "" }) as HTMLIFrameElement;
+    frame = h("iframe", { class: "page-frame", sandbox: "", referrerpolicy: "no-referrer", src: src + part, "data-plays": space.dataset.plays }) as HTMLIFrameElement;
     document.body.append(frame);
-    framePart = "";
+    frames.set(src, frame);
   }
   const box = space.getBoundingClientRect();
-  frame!.title = space.dataset.title ?? "";
-  Object.assign(frame!.style, { visibility: "visible", left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px` });
+  frame.title = space.dataset.title ?? "";
+  Object.assign(frame.style, { visibility: "visible", left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px` });
 }
 
 /** Open the file a link in the page points at. */
 function followPageLink(to: { base: string; name: string; part: string | null }): void {
   const i = state.view2 === "item" ? itemOf(items(), state.item.id) : undefined;
-  if (!i || !frame?.dataset.src?.startsWith(to.base)) return;
+  const from = document.querySelector<HTMLElement>(".item-frame")?.dataset.src;
+  if (!i || !from?.startsWith(to.base)) return;
   if (!i.files.some((f) => f.name === to.name)) {
     state.error = `That link goes to ${to.name || "a folder"}, which isn't among this page's files.`;
     return render();
   }
-  framePart = to.part ? `#${to.part}` : "";
-  // The same page again, or one seen before: start it afresh.
-  frame.remove();
-  frame = null;
-  if (openItemFile(i) === to.name) render();
+  framePart = to.part ? { item: i.id, file: to.name, part: `#${to.part}` } : null;
+  // A link starts its page afresh, as one does anywhere.
+  for (const src of [...frames.keys()]) {
+    if (src.startsWith(to.base) && src !== from && decodeURIComponent(src.slice(to.base.length).split("?")[0]) === to.name) dropFrame(src);
+  }
+  if (openItemFile(i) === to.name) { dropFrame(from); render(); }
   else openItemPage(i.id, to.name);
 }
 
@@ -6447,7 +6461,11 @@ window.addEventListener("mouseup", (e) => {
 addEventListener("resize", placeFrame);
 // A click in a page's frame is never seen here, only that focus went.
 addEventListener("blur", () => {
-  if (state.askMenu && document.activeElement === frame) closeAskMenu();
+  if (state.askMenu && frameHasFocus()) closeAskMenu();
+});
+// Keys pressed in a frame stay there. Moving off it hands them back.
+document.addEventListener("mouseover", (e) => {
+  if (frameHasFocus() && !(e.target as Element).closest(".page-frame")) (document.activeElement as HTMLElement).blur();
 });
 document.addEventListener("contextmenu", onContextMenu);
 document.addEventListener("mousedown", () => { pressed = selectionNow() ?? { text: "", rects: [] }; }, true);

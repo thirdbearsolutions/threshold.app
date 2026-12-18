@@ -13,6 +13,10 @@
 //! and the path is the file's name in the item, so relative links work as
 //! they did in the agent's folder. Only the review that is open is served.
 
+use html5ever::serialize::{SerializeOpts, TraversalScope};
+use html5ever::tendril::TendrilSink;
+use html5ever::{Attribute, ParseOpts};
+use markup5ever_rcdom::{NodeData, RcDom, SerializableHandle};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 use tauri::http::{header, Request, Response, StatusCode};
@@ -57,64 +61,83 @@ fn policy(host: &str) -> String {
     )
 }
 
-/// Whether the `<link` tag `tag` starts with, up to its `>`, is plainly a
-/// stylesheet or an icon: attributes in the ordinary forms, one `rel`, and
-/// no second `<` that could be a tag of its own.
-fn is_plain_link(tag: &str) -> bool {
-    let Some((inside, _)) = tag["<link".len()..].split_once('>') else { return false };
-    if inside.contains('<') {
-        return false;
-    }
-    let mut rest = inside.trim_end().trim_end_matches('/');
-    let mut rels = 0;
-    loop {
-        let next = rest.trim_start_matches(|c: char| c.is_ascii_whitespace());
-        if next.is_empty() {
-            return rels == 1;
-        }
-        // Attributes are set apart by a space.
-        if next.len() == rest.len() {
-            return false;
-        }
-        let n = next.find(|c: char| !(c.is_ascii_alphanumeric() || c == '-')).unwrap_or(next.len());
-        let (name, after) = next.split_at(n);
-        if name.is_empty() {
-            return false;
-        }
-        let value;
-        (value, rest) = match after.strip_prefix('=') {
-            None => ("", after),
-            Some(v) => match v.chars().next() {
-                Some(q @ ('"' | '\'')) => match v[1..].split_once(q) {
-                    Some(found) => found,
-                    None => return false,
-                },
-                _ => v.split_at(v.find(|c: char| c.is_ascii_whitespace()).unwrap_or(v.len())),
-            },
-        };
-        if name.eq_ignore_ascii_case("rel") {
-            rels += 1;
-            if !["stylesheet", "icon", "shortcut icon"].contains(&value.to_ascii_lowercase().as_str()) {
-                return false;
-            }
-        }
+/// Links to the web are written as this query and the address, so that they
+/// are ours to open: the frame itself never holds one.
+const OUT: &str = "to=";
+
+fn parse(html: &str) -> RcDom {
+    let mut opts = ParseOpts::default();
+    // As the frame reads it: `<noscript>` holds ordinary elements there.
+    opts.tree_builder.scripting_enabled = false;
+    html5ever::parse_document(RcDom::default(), opts).one(html)
+}
+
+/// Whether an element has no place in the frame. Frames of its own and a
+/// page that moves by itself would be stopped anyway.
+fn is_dropped(tag: &str, attrs: &[Attribute]) -> bool {
+    let value = |name: &str| attrs.iter().find(|a| (*a.name.local).eq_ignore_ascii_case(name)).map(|a| a.value.trim().to_ascii_lowercase());
+    match tag {
+        "base" | "iframe" | "frame" | "object" | "embed" => true,
+        // `preconnect` and `dns-prefetch` open a connection whatever the
+        // policy says, and that alone tells someone the page was looked at.
+        "link" => !matches!(value("rel").as_deref(), Some("stylesheet" | "icon" | "shortcut icon")),
+        "meta" => value("http-equiv").is_some_and(|v| v == "refresh"),
+        // These could put back what is taken out below.
+        "set" | "animate" => value("attributeName").is_some_and(|v| matches!(v.rsplit(':').next(), Some("href" | "target"))),
+        _ => false,
     }
 }
 
-/// The page with every other `<link>` made into a tag that means nothing.
-/// `preconnect` and `dns-prefetch` open a connection whatever the policy
-/// says, and that alone tells someone the page was looked at.
-fn without_hints(html: &str) -> String {
-    let lower = html.to_ascii_lowercase();
-    let mut out = String::with_capacity(html.len());
-    let mut done = 0;
-    for (at, _) in lower.match_indices("<link") {
-        out.push_str(&html[done..at]);
-        out.push_str(if is_plain_link(&html[at..]) { "<" } else { "<x-" });
-        done = at + 1;
+/// Take out of a page what could open a connection or lead out of the
+/// frame. True if anything had to go.
+fn clean(dom: &RcDom) -> bool {
+    let mut changed = false;
+    let mut todo = vec![dom.document.clone()];
+    while let Some(node) = todo.pop() {
+        node.children.borrow_mut().retain(|child| {
+            let NodeData::Element { name, attrs, .. } = &child.data else { return true };
+            let keep = !is_dropped(&name.local, &attrs.borrow());
+            changed |= !keep;
+            keep
+        });
+        if let NodeData::Element { name, attrs, template_contents, .. } = &node.data {
+            let mut attrs = attrs.borrow_mut();
+            let before = attrs.len();
+            attrs.retain(|a| match &*name.local {
+                "link" => ["rel", "href", "media", "type", "sizes"].contains(&&*a.name.local),
+                // A link to a new window connects to its host when clicked,
+                // before anything is asked.
+                _ => !["target", "ping"].contains(&&*a.name.local),
+            });
+            changed |= attrs.len() != before;
+            if matches!(&*name.local, "a" | "area") {
+                for a in attrs.iter_mut().filter(|a| matches!(&*a.name.local, "href" | "xlink:href")) {
+                    let Ok(url) = tauri::Url::parse(&a.value) else { continue };
+                    if matches!(url.scheme(), "http" | "https" | "mailto") {
+                        let to: String = url.as_str().bytes().map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+                        a.value = format!("?{OUT}{to}").into();
+                        changed = true;
+                    }
+                }
+            }
+            todo.extend(template_contents.borrow().iter().cloned());
+        }
+        todo.extend(node.children.borrow().iter().cloned());
     }
-    out.push_str(&html[done..]);
-    out
+    changed
+}
+
+/// The page as it is served. Read by the rules a browser reads by, cleaned
+/// and written out, then read once more: if what was written could be read
+/// as something else, it isn't shown.
+fn cleaned(html: &str) -> Option<String> {
+    let dom = parse(html);
+    clean(&dom);
+    let mut out = Vec::new();
+    let opts = SerializeOpts { scripting_enabled: false, traversal_scope: TraversalScope::ChildrenOnly(None), ..Default::default() };
+    html5ever::serialize(&mut out, &SerializableHandle::from(dom.document.clone()), opts).ok()?;
+    let out = String::from_utf8(out).ok()?;
+    (!clean(&parse(&out))).then_some(out)
 }
 
 /// Whether the frame may go to `url`: only where Threshold sent it, or to
@@ -133,6 +156,12 @@ pub struct Link {
     part: Option<String>,
 }
 
+/// The web address a link in a page stands for.
+pub fn out(url: &tauri::Url) -> Option<tauri::Url> {
+    let to = (url.scheme() == SCHEME).then(|| url.query()?.strip_prefix(OUT))??;
+    crate::links::external_url(&decoded(&format!("/{to}"))?).ok()
+}
+
 pub fn link(url: &tauri::Url) -> Option<Link> {
     if url.scheme() != SCHEME {
         return None;
@@ -149,7 +178,7 @@ fn is_page(name: &str) -> bool {
 /// or bytes nothing draws.
 fn mime(name: &str, bytes: &[u8]) -> &'static str {
     match name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).as_deref() {
-        // Any other encoding could hide a tag from `without_hints`.
+        // Any other encoding could be read as another page than the one cleaned.
         Some("html" | "htm") if std::str::from_utf8(bytes).is_ok() => "text/html; charset=utf-8",
         Some("css") => "text/css; charset=utf-8",
         Some("svg") => "image/svg+xml",
@@ -232,12 +261,13 @@ pub fn serve(log: Option<&Path>, request: &Request<Vec<u8>>) -> Response<Vec<u8>
     let (mut status, kind, mut body, policy) = match found() {
         Some((name, bytes)) => {
             let kind = mime(&name, &bytes);
-            let bytes = match String::from_utf8(bytes) {
-                Ok(html) if kind.starts_with("text/html") => without_hints(&html).into_bytes(),
-                Ok(text) => text.into_bytes(),
-                Err(e) => e.into_bytes(),
-            };
-            (StatusCode::OK, kind, bytes, policy(&host))
+            if !kind.starts_with("text/html") {
+                (StatusCode::OK, kind, bytes, policy(&host))
+            } else if let Some(html) = std::str::from_utf8(&bytes).ok().and_then(cleaned) {
+                (StatusCode::OK, kind, html.into_bytes(), policy(&host))
+            } else {
+                (StatusCode::UNPROCESSABLE_ENTITY, "text/plain; charset=utf-8", b"This page can't be shown safely. Its source can be read under Source.".to_vec(), policy(&host))
+            }
         }
         None => (StatusCode::NOT_FOUND, "text/plain; charset=utf-8", b"This file isn't among the ones Claude handed over.".to_vec(), "sandbox; default-src 'none'".into()),
     };
@@ -268,6 +298,9 @@ pub fn serve(log: Option<&Path>, request: &Request<Vec<u8>>) -> Response<Vec<u8>
 mod tests {
     use super::*;
 
+    fn u(s: &str) -> tauri::Url {
+        tauri::Url::parse(s).unwrap()
+    }
     fn review(dir: &Path, name: &str, files: &[(&str, &[u8])]) -> std::path::PathBuf {
         let log = dir.join(name);
         let assets = threshold_core::assets_dir(&log);
@@ -295,16 +328,17 @@ mod tests {
     #[test]
     fn a_page_is_served_with_its_own_files_and_nothing_else_allowed() {
         let dir = tempfile::tempdir().unwrap();
-        let log = review(dir.path(), "a.jsonl", &[("index.html", b"<h1>hi</h1>"), ("img/a b.png", b"\x89PNG"), ("notes", b"text")]);
+        const PAGE: &[u8] = b"<html><head></head><body><h1>hi</h1></body></html>";
+        let log = review(dir.path(), "a.jsonl", &[("index.html", PAGE), ("img/a b.png", b"\x89PNG"), ("notes", b"text")]);
         let at = base(&log, 1);
         let r = get(&log, &format!("{at}index.html?x#y"), None);
-        assert_eq!((r.status().as_u16(), r.body().as_slice()), (200, b"<h1>hi</h1>".as_slice()));
+        assert_eq!((r.status().as_u16(), r.body().as_slice()), (200, PAGE));
         let csp = r.headers()["content-security-policy"].to_str().unwrap();
         assert!(csp.starts_with("sandbox; default-src 'none'; ") && !csp.contains("script") && !csp.contains("allow-") && !csp.contains("http") && !csp.contains('*'), "{csp}");
         assert!(csp.contains(&format!("img-src {} data:", at.trim_end_matches('/'))), "{csp}");
         assert_eq!(get(&log, &format!("{at}img/a%20b.png"), None).headers()["content-type"], "image/png");
         let odd = review(dir.path(), "c.jsonl", &[("a b/ü#?.HTML", b"odd")]);
-        assert_eq!(get(&odd, &address(&odd, 1, "a b/ü#?.HTML").unwrap(), None).body(), b"odd");
+        assert_eq!(get(&odd, &address(&odd, 1, "a b/ü#?.HTML").unwrap(), None).body(), b"<html><head></head><body>odd</body></html>");
         assert_eq!(address(&odd, 1, "page.html.txt"), None);
         assert_eq!(get(&log, &format!("{at}notes"), None).headers()["content-type"], "text/plain; charset=utf-8");
     }
@@ -327,28 +361,55 @@ mod tests {
     }
 
     #[test]
-    fn a_link_that_is_not_plainly_a_stylesheet_means_nothing() {
-        for kept in [
-            r#"<link rel="stylesheet" href="style.css">"#, "<LINK REL=stylesheet href=a/b.css />", r#"<link href='a.css' rel='StyleSheet' media="(min-width: 3px)">"#,
-            r#"<link rel="icon" href="i.png">"#, "<p>ünï</p><link\n  rel=\"stylesheet\"\n  href=\"s.css\"\n>",
-        ] {
-            assert_eq!(without_hints(kept), kept);
-        }
-        for gone in [
+    fn an_ordinary_page_is_served_as_it_was_written() {
+        let page = "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><link rel=\"stylesheet\" href=\"style.css\" media=\"(min-width: 3px)\"><style>a > b { color: red }</style></head><body><p>ünï &amp; <a href=\"details.html#top\">x</a></p><svg viewBox=\"0 0 1 1\"><rect width=\"1\"></rect></svg></body></html>";
+        assert_eq!(cleaned(page).unwrap(), page);
+    }
+
+    #[test]
+    fn nothing_that_connects_or_leaves_the_frame_is_served() {
+        for bad in [
             r#"<link rel="preconnect" href="https://x">"#, r#"<link rel="stylesheet preconnect" href="https://x">"#, r#"<link rel="pre&#99;onnect" href="https://x">"#,
-            r#"<link rel=preconnect rel=stylesheet href=https://x>"#, r#"<link rel=stylesheet rel=preconnect>"#, r#"<link/rel=dns-prefetch href=//x>"#, r#"<link rel = preconnect href=//x>"#,
-            r#"<link rel="stylesheet"rel="preconnect">"#, "<link rel=preconnect", "<LiNk\tReL=PreConnect href=//x>", "<link>",
+            r#"<link x= y=" rel=preconnect href=http://x/ " rel=stylesheet>"#, r#"<link/rel=dns-prefetch href=//x>"#, "<LiNk\tReL = PreConnect href=//x>",
+            r#"<noscript><link rel=preconnect href=//x></noscript>"#, r#"<template shadowrootmode=open><link rel=preconnect href=//x></template>"#, r#"<svg><foreignObject><link rel=preconnect href=//x></foreignObject></svg>"#,
+            r#"<a title="<link rel=stylesheet title='"><link rel=preconnect href=//x>'>"#, "<!--><link rel=preconnect href=//x>-->", "<svg><style><link rel=preconnect href=//x></style></svg>",
+            r#"<base target=_blank href="https://x">"#, r#"<a target=_blank href="https://x">a</a>"#, r#"<svg><a target=_blank xlink:href="https://x">a</a></svg>"#, r#"<area TARGET=x href=" ht
+tps://x">"#,
+            r#"<svg><a><set attributeName=" target" to=_blank /><animate attributeName="xlink:href" to="https://x" /></a></svg>"#, r#"<iframe src="?to=https://x"></iframe>"#, r#"<meta http-equiv=" Refresh" content="0;url=?to=https%3A%2F%2Fx">"#,
+            r#"<a ping="https://x" href="b.html">b</a>"#,
         ] {
-            assert!(without_hints(gone).to_lowercase().starts_with("<x-link"), "{gone}");
+            let out = cleaned(bad).unwrap_or_default().to_lowercase();
+            for no in ["connect", "dns-", "target", "https://x", "//x", "iframe", "ping", "refresh"] {
+                // What is only text in the page is written with `&lt;`.
+                assert!(!out.contains(no) || out.contains("&lt;link") || out.contains("title=\"<link"), "{bad} gave {out}");
+            }
         }
-        // One inside what looks like an attribute of another is found too.
-        let both = r#"<a title="<link rel=stylesheet title='"><link rel=preconnect href=//x>'>"#;
-        assert_eq!(without_hints(both).matches("<x-link").count(), 2);
+    }
+
+    #[test]
+    fn a_link_to_the_web_is_threshold_s_to_open() {
+        let at = u("threshold-page://ab-1/a/index.html");
+        for (href, to) in [("https://example.com/a?b=1&amp;c=ü#d", Some("https://example.com/a?b=1&c=%C3%BC#d")), ("mailto:a@example.com", Some("mailto:a@example.com")), ("javascript:alert(1)", None), ("file:///etc/hosts", None), ("b.html?to=x", None)] {
+            let html = cleaned(&format!("<a href=\"{href}\">x</a>")).unwrap();
+            let written = html.split("href=\"").nth(1).unwrap().split('"').next().unwrap().replace("&amp;", "&");
+            let url = at.join(&written).unwrap();
+            assert!(!may_open(&url), "{href}");
+            assert_eq!(out(&url).map(String::from).as_deref(), to, "{href}");
+        }
+    }
+
+    #[test]
+    fn a_long_or_deep_page_is_read_in_good_time() {
+        for html in ["<link ".repeat(20_000), "<!--".repeat(20_000), "<p>a</p>".repeat(20_000), "<div>".repeat(2_000)] {
+            let start = std::time::Instant::now();
+            cleaned(&html);
+            println!("{} {:?}", &html[..5], start.elapsed());
+            assert!(start.elapsed().as_secs() < 20, "{}", &html[..5]);
+        }
     }
 
     #[test]
     fn the_frame_goes_only_where_threshold_sent_it() {
-        let u = |s: &str| tauri::Url::parse(s).unwrap();
         let own = u(&address(Path::new("a.jsonl"), 1, "a/index.html").unwrap());
         assert!(may_open(&own) && may_open(&own.join("#end").unwrap()));
         let to = own.join("../b%20c.html#top").unwrap();

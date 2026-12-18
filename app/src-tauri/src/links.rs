@@ -174,6 +174,11 @@ pub fn guard<R: Runtime>() -> TauriPlugin<R> {
             if is_own_page(url, cfg!(debug_assertions)) || crate::pages::may_open(url) {
                 return true;
             }
+            // A link in that page to somewhere on the web.
+            if let Some(to) = crate::pages::out(url) {
+                forward(&to);
+                return false;
+            }
             // A link in that page to another of its files is opened by
             // Threshold, so what it says is on screen is.
             if let Some(link) = crate::pages::link(url) {

@@ -614,6 +614,7 @@ it lands in the change. Then hand over the file or the folder:
   page is drawn in a frame with no scripts and no network: give it plain
   HTML and CSS, and put its styles, images and fonts in the folder and
   link to them by relative path. Draw a chart as SVG in the page.
+  A link to the web opens in the reader's browser.
 - Every file in the folder goes, except `.DS_Store`. Leave out what can be rebuilt (`node_modules`, build output,
   caches) and anything secret. A file can be up to 20 MB.
 - Say in it what it doesn't show. A recording of the one path that

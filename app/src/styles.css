@@ -1271,8 +1271,8 @@ button.item-card:hover { border-color: var(--agent); }
 /* A web page in its frame. The page around it doesn't scroll, so the
    frame stays put and scrolls inside itself. */
 .item-page.framed { overflow: hidden; }
-.item-page.framed .item-body { flex: 1 1 0; min-height: 160px; display: flex; overflow: hidden; }
-.item-page.framed .chapter-foot { flex: 0 1 auto; max-height: 40%; overflow: auto; margin-top: 0; }
+.item-page.framed .item-body { flex: 1 1 0; min-height: 80px; display: flex; overflow: hidden; }
+.item-page.framed .chapter-foot { flex: 0 1 auto; min-height: 84px; max-height: 40%; overflow: auto; margin-top: 0; }
 .item-framed { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .item-frame { flex: 1; min-height: 0; background: #fff; }
 /* White, as a browser gives a page that sets no colours of its own. */

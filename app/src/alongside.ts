@@ -240,5 +240,12 @@ export function askedFor(text: string): string {
 
 /** Whether a web page counts on script, which its frame doesn't run. */
 export function hasScript(html: string): boolean {
-  return /<script[\s>]/i.test(html.replace(/<!--[\s\S]*?-->/g, ""));
+  let at = 0;
+  for (;;) {
+    const open = html.indexOf("<!--", at);
+    if (/<script[\s>]/i.test(html.slice(at, open < 0 ? undefined : open))) return true;
+    const close = open < 0 ? -1 : html.indexOf("-->", open + 4);
+    if (close < 0) return false;
+    at = close + 3;
+  }
 }
