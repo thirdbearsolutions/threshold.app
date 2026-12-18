@@ -2,6 +2,13 @@
 
 What changed in Threshold, newest first, for anyone deciding whether to update.
 
+## 2026-12-18
+
+### Added
+
+- Threshold upgrades itself. A downloaded copy looks for a newer release when it starts and every four hours after, downloads it in the background, and shows **Update ready · Restart**. If you don't click it, the new version is installed when you quit. If you have the 0.1.0 download, get it once more from the website; that version can't upgrade itself. Copies built with `scripts/install.sh` still update from your clone.
+- New versions come out nightly, whenever something in the app changed that day.
+
 ## 2026-12-17
 
 ### Fixed
