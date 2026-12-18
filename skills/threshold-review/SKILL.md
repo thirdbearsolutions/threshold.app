@@ -723,7 +723,8 @@ change is better shipped whole, say that and why; don't invent steps to
 have something to show.
 
 Then ask whether to build it, as a `question` (see *Asking the reviewer
-to decide*): its answer is the go-ahead. Agreeing to one point in the
+to decide*) whose `thread` is their request: its answer is the
+go-ahead. Agreeing to one point in the
 thread isn't. If planning shows the change itself should be different,
 ask that as its own question, and settle it first: the steps end at the
 change as it then stands, after its `revised`. Start building only when
