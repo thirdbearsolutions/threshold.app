@@ -356,7 +356,8 @@ export const phoneRevoke = (id: string) => invoke<PairedDevice[]>("phone_revoke"
 export const fileImage = (path: string, staged: boolean, revision: string | null, file: string, old: boolean) =>
   invoke<string>("file_image", { path, staged, revision, file, old });
 
-/** A newer build waiting beside this one (scripts/auto-install.sh). */
+/** A newer build waiting beside this one: scripts/auto-install.sh's for a
+ *  checkout, or a downloaded release, whose `commit` is its version. */
 export interface Update { commit: string; subject: string }
 export const updateReady = () => invoke<Update | null>("update_ready");
 export const restartForUpdate = () => invoke<void>("restart_for_update");

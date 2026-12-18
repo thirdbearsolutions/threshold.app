@@ -396,30 +396,32 @@ The log is `~/Library/Logs/threshold-auto-install.log`.
 
 ## Releasing
 
-The website's Download button fetches the `.dmg` from this repository's
-GitHub release for the version in `app/src-tauri/tauri.conf.json`
-(`v0.1.0` and so on). Until that release has its `.dmg`, the button
-says "Build from source" instead. To release:
+Releases make themselves. Every night the Release workflow
+(`.github/workflows/release.yml`) runs `scripts/release.sh` on a Mac
+runner. If anything the app is built from has changed since the newest
+release, it runs the tests, builds, and publishes the next version: 0.1.1,
+then 0.1.2. The number goes into the app and its release, not into a
+commit. Run the workflow by hand from the Actions tab to publish sooner.
 
-1. Set the same version in `app/src-tauri/tauri.conf.json`,
-   `app/package.json`, `Cargo.toml` and `website/js/site.js`, and merge
-   that to `main` on GitHub.
-2. That push runs the Release workflow (`.github/workflows/release.yml`).
-   On a macOS runner with Apple silicon it runs `scripts/release.sh`,
-   which builds the `.dmg` from that commit and publishes it on a new
-   release tagged there. A version is published once: if its tag is
-   elsewhere or its release already has the `.dmg`, it stops and asks for
-   a new version. The workflow can also be run by hand from the Actions
-   tab, and `scripts/release.sh` still works on a Mac, in a clean
-   checkout of that commit, with the GitHub CLI (`gh`) signed in.
-3. Vercel deploys `website/` on every push to `main`. The Download button
-   says "Build from source" until the release has its `.dmg`, and links
-   to it after that, with no redeploy.
+To choose the number, for a 0.2.0, set it in
+`app/src-tauri/tauri.conf.json`, `app/package.json` and `Cargo.toml` and
+merge that to `main`. That publishes it straight away, and the nights
+after count on from there.
 
-`scripts/release.sh --check` says whether the four versions agree and the
-website's download is this version's release (it needs node);
-`--published` also asks GitHub whether the download works; `--dry-run`
-says what publishing would do.
+The website's Download button always fetches the newest release's `.dmg`.
+A downloaded Threshold finds new releases by itself
+(`app/src-tauri/src/upgrade.rs`), downloads them in the background and
+offers **Update ready · Restart**; quitting installs a waiting one too. It
+only accepts an update signed with the key whose public half is in
+`tauri.conf.json`. The private half is the repository secret
+`TAURI_SIGNING_PRIVATE_KEY`. Without it, copies already installed can't be
+upgraded, so keep a backup. A fork that publishes its own builds needs its
+own key and its own address in `plugins.updater`. Copies built with
+`scripts/install.sh` never look at releases.
+
+`scripts/release.sh --next` prints the version that would be published,
+`--dry-run` says what publishing would do, `--check` whether the three
+files agree and the website links to the right file, and `--published` whether the download works.
 
 ## Your phone
 

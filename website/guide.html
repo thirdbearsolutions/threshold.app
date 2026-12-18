@@ -45,7 +45,7 @@
   </aside>
 
   <article class="doc">
-    <p class="kicker">Threshold v<span data-version>0.1.0</span></p>
+    <p class="kicker">Threshold<span data-version></span></p>
     <h1>The guide</h1>
     <p class="lede">How to install Threshold, read a review, talk it through with the agent, and give your verdict.</p>
 
@@ -71,6 +71,8 @@
       <li>Leave it running. It's an inbox: it's most useful when it's already open when a review arrives.</li>
       <li>Give your agent the <code>threshold-review</code> skill (<a href="#agent">chapter 3</a>). It tells the agent how to write a review.</li>
     </ol>
+    <h3>Upgrades</h3>
+    <p>A downloaded Threshold upgrades itself. It asks GitHub for a newer release when it starts and every four hours after that, and downloads one in the background. When it's ready, the header shows <b>Update ready · Restart</b>: click it and Threshold comes back on the new version, where you left it. If you don't, the new version is installed when you quit. You won't have to go through <b>Open Anyway</b> again. If you downloaded version 0.1.0, it can't do this yet: download Threshold once more. A copy you built yourself updates from your clone instead.</p>
 
     <h2 id="agent"><span class="n">03</span>Hooking up an agent</h2>
     <p>The agent's half of Threshold is the <b><code>threshold-review</code> skill</b>: a Markdown file that tells an agent when to ask for a review and how to write one, and a small script, <code>threshold-log</code>, that it runs to write to the review and read your replies. It covers the brief, the bundle, flags, reading Threshold's diagnostics, answering your notes, revising, and acting on your verdict.</p>

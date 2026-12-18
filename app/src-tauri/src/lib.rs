@@ -22,6 +22,7 @@ mod sample;
 mod skill;
 mod server;
 mod stack;
+mod upgrade;
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -1826,6 +1827,9 @@ fn start_sample(app: AppHandle) -> Result<String, String> {
 /// rather than quitting the app while somebody is using it. This is how
 /// the app hears about it, so the person can restart into it when it
 /// suits them rather than be left on an old build without knowing.
+///
+/// A downloaded copy has no checkout; it finds its newer build among the
+/// GitHub releases (upgrade.rs), and offers it the same way.
 #[derive(Serialize)]
 struct Update {
     commit: String,
@@ -1849,7 +1853,10 @@ fn staged_record() -> Option<(String, String, String)> {
 }
 
 #[tauri::command]
-fn update_ready() -> Option<Update> {
+fn update_ready(app: AppHandle) -> Option<Update> {
+    if upgrade::is_release() {
+        return upgrade::version(&app).map(|v| Update { commit: v, subject: format!("(this is {})", app.package_info().version) });
+    }
     staged_record().map(|(commit, _, subject)| Update { commit: commit.chars().take(7).collect(), subject })
 }
 
@@ -1858,6 +1865,9 @@ fn update_ready() -> Option<Update> {
 /// a reboot, say); if one is, it picks this up.
 #[tauri::command]
 fn restart_for_update(app: AppHandle) -> Result<(), String> {
+    if upgrade::is_release() {
+        return upgrade::restart(&app);
+    }
     let (_, root, _) = staged_record().ok_or("no update is waiting")?;
     std::fs::write(staged_dir().join("threshold.restart"), b"").map_err(|e| e.to_string())?;
     let script = PathBuf::from(&root).join("scripts/auto-install.sh");
@@ -1940,6 +1950,8 @@ pub fn run() {
                 .build(),
         )
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(upgrade::Waiting::default())
         .plugin(tauri_plugin_notification::init())
         // The window only ever shows Threshold's own pages; a link goes to
         // the browser.
@@ -2078,6 +2090,7 @@ pub fn run() {
             let handle = app.handle().clone();
             std::thread::spawn(move || watch(handle));
             start_phone_server(app.handle());
+            upgrade::start(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -2131,8 +2144,13 @@ pub fn run() {
             branches::cut_preview,
             branches::cut_branches
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Threshold");
+        .build(tauri::generate_context!())
+        .expect("error while running Threshold")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                upgrade::on_quit(app);
+            }
+        });
 }
 
 #[cfg(test)]
@@ -2620,7 +2638,7 @@ mod tests {
         };
         let (code, said) = check(&root);
         assert_eq!(code, Some(0), "{said}");
-        assert!(said.contains("releases/download/v"), "{said}");
+        assert!(said.contains("releases/latest/download/Threshold_aarch64.dmg"), "{said}");
 
         let tmp = tempfile::tempdir().unwrap();
         for f in ["scripts/release.sh", "app/src-tauri/tauri.conf.json", "app/package.json", "Cargo.toml", "website/js/site.js"] {
@@ -2631,10 +2649,6 @@ mod tests {
         assert_eq!(check(tmp.path()).0, Some(0));
         let site = tmp.path().join("website/js/site.js");
         let text = std::fs::read_to_string(&site).unwrap();
-        std::fs::write(&site, text.replacen("version: \"", "version: \"9", 1)).unwrap();
-        let (code, said) = check(tmp.path());
-        assert_eq!(code, Some(1));
-        assert!(said.contains("website/js/site.js says 9"), "{said}");
         // The link the page really builds, not just text in the file.
         std::fs::write(&site, text.clone() + "\nTHRESHOLD.builds[\"mac-arm64\"] = \"downloads/x.dmg\";\n").unwrap();
         let (code, said) = check(tmp.path());
@@ -2647,6 +2661,77 @@ mod tests {
         let (code, said) = check(tmp.path());
         assert_eq!(code, Some(1));
         assert!(said.contains("Cargo.toml says 7"), "{said}");
+    }
+
+    /// scripts/release.sh --next, against a stand-in for GitHub: the number
+    /// goes up, is never reused, and never goes on older code.
+    #[cfg(unix)]
+    #[test]
+    fn the_next_release_takes_a_new_number_and_never_ships_older_code() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::process::Command;
+        if Command::new("node").arg("--version").output().is_err() {
+            eprintln!("skipped: no node");
+            return;
+        }
+        let from = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("repo");
+        for f in ["scripts/release.sh", "website/js/site.js"] {
+            let to = root.join(f);
+            std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+            std::fs::copy(from.join(f), &to).unwrap();
+        }
+        std::fs::create_dir_all(root.join("app/src-tauri")).unwrap();
+        let set = |v: &str| {
+            for f in ["app/src-tauri/tauri.conf.json", "app/package.json"] {
+                std::fs::write(root.join(f), format!("{{\n  \"version\": \"{v}\"\n}}\n")).unwrap();
+            }
+            std::fs::write(root.join("Cargo.toml"), format!("version = \"{v}\"\n")).unwrap();
+        };
+        let git = |args: &[&str]| {
+            let out = Command::new("git").arg("-C").arg(&root).args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]).args(args).output().unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        };
+        let commit = || { git(&["add", "-A"]); git(&["commit", "-qm", "c"]); };
+        // `gh` answering with $TAGS, or failing.
+        let gh = tmp.path().join("gh");
+        std::fs::write(&gh, "#!/bin/sh\n[ \"$TAGS\" != down ] || exit 1\nprintf '%s\\n' $TAGS\n").unwrap();
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = format!("{}:{}", tmp.path().display(), std::env::var("PATH").unwrap());
+        let next = |tags: &str| {
+            let out = Command::new("bash").arg(root.join("scripts/release.sh")).arg("--next").env("PATH", &path).env("TAGS", tags).output().unwrap();
+            (out.status.success(), String::from_utf8_lossy(&out.stdout).trim().to_string())
+        };
+        let is = |v: &str| (true, v.to_string());
+        git_init(&root);
+        set("0.1.0");
+        commit();
+        assert_eq!(next(""), is("0.1.0"), "the first one");
+        assert!(!next("down").0, "no answer from GitHub is not `no release`");
+        git(&["tag", "v0.1.0"]);
+        assert_eq!(next("v0.1.0"), is(""), "nothing changed");
+        std::fs::write(root.join("README.md"), "x").unwrap();
+        commit();
+        assert_eq!(next("v0.1.0"), is(""), "nothing in the app changed");
+        std::fs::write(root.join("app/a.ts"), "x").unwrap();
+        commit();
+        assert_eq!(next("v0.1.0"), is("0.1.1"));
+        git(&["tag", "v0.1.9"]);
+        git(&["tag", "v0.1.10"]);
+        std::fs::write(root.join("app/a.ts"), "y").unwrap();
+        commit();
+        assert_eq!(next("v0.1.9 v0.1.10 other v0.1.0"), is("0.1.11"), "by number, not by spelling or order");
+        set("0.2.0");
+        commit();
+        assert_eq!(next("v0.1.10"), is("0.2.0"), "the number somebody chose");
+        git(&["checkout", "-q", "v0.1.0"]);
+        assert!(!next("v0.1.0 v0.1.10").0, "an old commit must not go out as a new version");
+    }
+
+    #[cfg(unix)]
+    fn git_init(root: &std::path::Path) {
+        assert!(std::process::Command::new("git").args(["init", "-q"]).arg(root).status().unwrap().success());
     }
 
     /// scripts/build-git.sh moves on from a host that lacks the tarball or

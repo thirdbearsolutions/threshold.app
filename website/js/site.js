@@ -1,7 +1,6 @@
 // Where things live. With REPO_URL null the source links say the
 // repository isn't public instead of linking to a 404.
 const THRESHOLD = {
-  version: "0.1.0",
   REPO_URL: "https://github.com/thirdbearsolutions/threshold.app",
   // Builds. A null url means no build yet: "Build from source" while the
   // repository is public, "Coming soon" otherwise.
@@ -12,12 +11,10 @@ const THRESHOLD = {
     "windows": null,
   },
 };
-// The Mac build is a file on the repository's GitHub release for this
-// version, published by scripts/release.sh, which also checks that the
-// version above matches the app's.
-THRESHOLD.builds["mac-arm64"] =
-  "https://github.com/thirdbearsolutions/threshold.app/releases/download/v" +
-  THRESHOLD.version + "/Threshold_" + THRESHOLD.version + "_aarch64.dmg";
+// The Mac build is a file on the newest GitHub release, under a name that
+// stays the same, so this follows each release (scripts/release.sh) with
+// nothing to change here.
+THRESHOLD.builds["mac-arm64"] = THRESHOLD.REPO_URL + "/releases/latest/download/Threshold_aarch64.dmg";
 
 function detectPlatform() {
   const ua = navigator.userAgent.toLowerCase();
@@ -86,24 +83,19 @@ function wireDownloads() {
       ? "You're on a phone. Threshold runs on your Mac; the phone pairs with it."
       : `Looks like you're on ${names[here]}.`;
   }
-  document.querySelectorAll("[data-version]").forEach((el) => (el.textContent = THRESHOLD.version));
 }
 
-// Until the release for this version has its .dmg, the Mac card says
-// "Build from source" rather than offering a link that 404s. Only a clear
-// "not there" from GitHub changes it; a failed or rate-limited lookup
-// leaves the link alone.
-async function checkRelease() {
-  const url = THRESHOLD.builds["mac-arm64"];
-  const m = url && /github\.com\/([^/]+\/[^/]+)\/releases\/download\/([^/]+)\/([^/]+)$/.exec(url);
-  if (!m || typeof fetch !== "function") return;
+// Names the newest version beside the download. The link works without
+// this, so a failed or rate-limited lookup just leaves the number out.
+async function showVersion() {
+  const repo = THRESHOLD.REPO_URL && THRESHOLD.REPO_URL.replace("https://github.com/", "");
+  if (!repo || typeof fetch !== "function") return;
   try {
-    const res = await fetch(`https://api.github.com/repos/${m[1]}/releases/tags/${m[2]}`);
-    const missing = res.status === 404 ||
-      (res.ok && !((await res.json()).assets || []).some((a) => a.name === m[3]));
-    if (missing) {
-      THRESHOLD.builds["mac-arm64"] = null;
-      wireDownloads();
+    const res = await fetch(`https://api.github.com/repos/${repo}/releases/latest`);
+    if (!res.ok) return;
+    const tag = (await res.json()).tag_name;
+    if (/^v[\d.]+$/.test(tag)) {
+      document.querySelectorAll("[data-version]").forEach((el) => (el.textContent = " " + tag));
     }
   } catch (e) {}
 }
@@ -111,5 +103,5 @@ async function checkRelease() {
 document.addEventListener("DOMContentLoaded", () => {
   wireDownloads();
   wireRepo();
-  checkRelease();
+  showVersion();
 });

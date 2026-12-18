@@ -1,10 +1,14 @@
-# Publishes the Mac .dmg for a new version. Runs when a push to main
+# Publishes the next version of the Mac app, when there is one: every
+# night if anything it is built from changed, at once when a push to main
 # changes the version in app/src-tauri/tauri.conf.json, or by hand
-# (Actions → Release → Run workflow). A version already published is left
-# alone, so running it again does nothing.
+# (Actions → Release → Run workflow). scripts/release.sh decides, and says
+# how. Installed copies upgrade to what this publishes, so the tests run
+# first.
 name: Release
 
 on:
+  schedule:
+    - cron: "23 8 * * *"
   push:
     branches: [main]
     paths: [app/src-tauri/tauri.conf.json]
@@ -24,24 +28,30 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - name: Already published?
-        id: published
+      - name: Anything to publish?
+        id: next
         run: |
-          if scripts/release.sh --published; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-          fi
+          version="$(scripts/release.sh --next)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-node@v4
-        if: steps.published.outputs.skip != 'true'
+        if: steps.next.outputs.version != ''
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: app/package-lock.json
 
-      - uses: Swatinem/rust-cache@v2
-        if: steps.published.outputs.skip != 'true'
+      - name: Test
+        if: steps.next.outputs.version != ''
+        run: |
+          (cd app && npm ci && npm test && npm run build)
+          scripts/build-git.sh
+          cargo test --workspace
 
       - name: Build and publish
-        if: steps.published.outputs.skip != 'true'
+        if: steps.next.outputs.version != ''
         run: scripts/release.sh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
