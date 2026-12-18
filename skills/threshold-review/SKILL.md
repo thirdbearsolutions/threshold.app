@@ -449,7 +449,7 @@ with `echo >>` to get around it: that is exactly the note that would
 then sit unanswered.
 
 If the right answer is a code change, **reply first**, saying what you
-are about to change, **then make it** — amend the commit, then announce
+are about to change, **then make it** — amend the commit or add one, then announce
 the new revision so the diff reloads under them. The reviewer sees the
 answer straight away instead of a silent wait, and Threshold reports a
 note left unanswered when a revision lands after it (`note_skipped`). The `revised`
@@ -700,7 +700,15 @@ so you know which to answer in:
   parts beside the fix alone. It writes nothing if any log has a line
   from the reviewer you haven't read; read that first. Until you
   regroup, Threshold tells the reviewer which part doesn't include the
-  latest version of what it builds on.
+  latest version of what it builds on. Then send new chapters for each
+  review it revised, as after any `revised`.
+- **Reworking a rejected part.** Change it, merge it up, and start that
+  part over as *Re-sending a review* says: `revised` with
+  `"restart":true`, a brief, chapters and flags. Then `regroup`, which
+  takes care of the others and skips the one you just sent.
+- **Two parts side by side can touch the same lines.** Settle that in
+  the branch that joins them, and say in the group's brief that whichever
+  lands second will need the same merge.
 - **Each part has its own verdict, and the group has none.** Check each
   digest against that part's own range, as in step 4. Approving several
   at once writes one verdict for each, with its own digest and the
@@ -709,6 +717,12 @@ so you know which to answer in:
   nothing else: don't ship those until it is reworked and approved. The
   parts beside it can still land. An approved part is ready once
   everything it builds on is approved and its `wait_for` has happened.
+- **Land when the user has said to**, or once every part is decided.
+  Merging one part into `main` early can change what the open reviews
+  beside it show.
+- **You're done watching** when every part has its verdict and no note is
+  waiting for an answer, in the group's log or the review it was split
+  from either. Those two get no verdict of their own.
 
 You may meet an older kind of stack, with no group log: each layer's
 brief has the same `"stack"` name and its own `"layer"` number from 1.
@@ -879,7 +893,8 @@ A review across repos can't be part of a group.
 ### 4. The verdict
 
 On **approved**, proceed, saying what you are proceeding with. On
-**rejected**, stop and treat the reason as the instruction it is. Never
+**rejected**, stop and treat the reason as the instruction it is; a
+`reply` to the verdict's `seq` can say what you'll do about it. Never
 re-submit the same diff hoping for a different answer, and never work
 around a rejection.
 

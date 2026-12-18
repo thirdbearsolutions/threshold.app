@@ -363,6 +363,10 @@ what() {
 # can't say, it has moved.
 unmoved() {
   pin=$(grep -E '"kind"[[:space:]]*:[[:space:]]*"(pinned|revised)"' "$1" | tail -n 1)
+  # Already sent and waiting to be pinned, which will take what is there.
+  case "$pin" in *'"pinned"'*) ;; *)
+    [ "$(printf '%s' "$pin" | sed -n 's/.*"to"[[:space:]]*:[[:space:]]*"\([^"\\]*\)".*/\1/p')" = "$2" ] && [ -n "$pin" ] && return 0 ;;
+  esac
   base=$(printf '%s' "$pin" | sed -n 's/.*"base":"\([0-9a-f]*\)".*/\1/p')
   head=$(printf '%s' "$pin" | sed -n 's/.*"head":"\([0-9a-f]*\)".*/\1/p')
   dir=$(brief_field "$1" repo)

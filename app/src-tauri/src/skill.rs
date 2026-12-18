@@ -538,7 +538,8 @@ mod tests {
             assert!(run(&["append", log("b").to_str().unwrap(), r#"{"kind":"revised","to":"a...b2"}"#]).status.success());
             assert!(run(&["append", log("solo").to_str().unwrap(), r#"{"kind":"brief","title":"s","summary":"s"}"#]).status.success());
             // A reviewer's note on the middle layer, not yet read.
-            append_line(&log("b"), r#"{"seq":3,"at_ms":1,"from":"human","kind":"note","text":"wait"}"#);
+            append_line(&log("b"), r#"{"seq":3,"at_ms":1,"from":"threshold","kind":"pinned","base":"0a","head":"0b","digest":"d"}"#);
+            append_line(&log("b"), r#"{"seq":4,"at_ms":1,"from":"human","kind":"note","text":"wait"}"#);
             let out = run(&["restack", log("c").to_str().unwrap(), "merged a up"]);
             assert_eq!(out.status.code(), Some(3), "{}", String::from_utf8_lossy(&out.stderr));
             assert_eq!(lines(&log("a")).len(), 1, "nothing written to any layer");
@@ -635,6 +636,11 @@ mod tests {
             for n in ["b", "g"] {
                 assert!(matches!(threshold_core::read_session(&log(n)).pop().unwrap().body, threshold_core::Body::Revised { to, .. } if to == format!("main...{n}")), "{n}");
             }
+
+            // Sent and not pinned yet, neither is sent a second time.
+            let before = (lines(&log("b")).len(), lines(&log("g")).len());
+            assert!(run(&["regroup", g, "again"]).status.success());
+            assert_eq!((lines(&log("b")).len(), lines(&log("g")).len()), before);
 
             // Linked to but not in the group, a review isn't revised.
             assert!(run(&["append", g, r#"{"kind":"group","stack":["a.jsonl",{"review":"b.jsonl","needs":["old.jsonl"]}]}"#]).status.success());
