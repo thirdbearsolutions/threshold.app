@@ -6,9 +6,14 @@ What changed in Threshold, newest first, for anyone deciding whether to update.
 
 ### Added
 
+- Stacks and bundles. Your agent can send several reviews as one change: a stack, where each part builds on the one before, or a bundle, where the parts don't depend on each other, and either inside the other. You get one inbox entry, an outline of the parts as they fit together, a page with everything as one diff, and a conversation about the whole. Rejecting a part holds back only what builds on it, and when one part is fixed, the others keep their verdicts. Stacks sent the old way are shown like this too. Reinstall the threshold-review skill so your agent can send them.
 - Threshold upgrades itself. A downloaded copy looks for a newer release when it starts and every four hours after, downloads it in the background, and shows **Update ready · Restart**. If you don't click it, the new version is installed when you quit. If you have the 0.1.0 download, get it once more from the website; that version can't upgrade itself. Copies built with `scripts/install.sh` still update from your clone.
 - New versions come out nightly, whenever something in the app changed that day.
-- **Ask for a split…**, under the chapters, asks your agent how to break the change into smaller ones: the refactor before the feature, say, or the risky part on its own. It replies with a plan, and once you agree, makes the changes and sends them back to review, as a stack or as separate reviews. Reinstall the threshold-review skill to get your agent's side of it.
+- **Ask for a split…**, under the chapters, asks your agent how to break the change into smaller ones: the refactor before the feature, say, or the risky part on its own. It replies with a plan, and once you agree, makes the changes and sends them back to review as a stack or a bundle. The review they came from is set aside in the inbox, unchanged. Reinstall the threshold-review skill to get your agent's side of it.
+
+### Changed
+
+- **Update ready** appears as soon as the new version has downloaded, instead of up to half a minute later.
 
 ### Removed
 

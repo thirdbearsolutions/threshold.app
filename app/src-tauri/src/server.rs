@@ -203,6 +203,14 @@ fn phone_title(r: &threshold_core::ReviewSummary) -> String {
     }
 }
 
+/// The same for a part of a group, which names the group it is in.
+fn part_title(all: &[threshold_core::ReviewSummary], r: &threshold_core::ReviewSummary) -> String {
+    match r.in_group.as_ref().and_then(|g| all.iter().find(|x| &x.path == g)) {
+        Some(g) => format!("{} · {}", g.title, r.title),
+        None => phone_title(r),
+    }
+}
+
 /// One row of the phone's inbox. The repo is only its last component: the
 /// phone needs to know which project, not where your home directory is.
 #[derive(Serialize)]
@@ -218,13 +226,18 @@ struct ReviewRow {
 
 async fn reviews(_: Paired, State(ctx): State<Ctx>) -> ApiResult<Vec<ReviewRow>> {
     let rows = blocking(move || {
-        Ok(threshold_core::list_reviews(&ctx.inbox)
-            .into_iter()
+        let all = threshold_core::list_reviews(&ctx.inbox);
+        Ok(all
+            .iter()
+            // The phone decides reviews, so it lists a group's parts, not
+            // the group; nor a review that a group stands in for.
+            .filter(|r| r.group.is_none() && r.split_into.is_none())
+            .cloned()
             .filter_map(|r| {
                 Some(ReviewRow {
                     name: r.path.file_name()?.to_string_lossy().into_owned(),
                     project: r.repo.as_deref().and_then(|p| std::path::Path::new(p).file_name()).map(|n| n.to_string_lossy().into_owned()),
-                    title: phone_title(&r),
+                    title: part_title(&all, &r),
                     revision: r.revision,
                     decided: r.decided,
                     archived: r.archived,
@@ -451,10 +464,13 @@ struct Threads {
 /// what it has marked seen.
 fn threads_in(inbox: &std::path::Path) -> Threads {
     let mut out = Threads { threads: vec![], fresh: vec![] };
-    for r in threshold_core::list_reviews(inbox) {
+    let all = threshold_core::list_reviews(inbox);
+    for r in &all {
         if r.decided || r.archived {
             continue;
         }
+        // Not themselves waiting to be read, but talked about all the same.
+        let only_talk = r.group.is_some() || r.split_into.is_some();
         let Some(name) = r.path.file_name().map(|n| n.to_string_lossy().into_owned()) else { continue };
         let project = r.repo.as_deref().and_then(|p| std::path::Path::new(p).file_name()).map(|n| n.to_string_lossy().into_owned());
         // The review as last sent: a summary, flags and threads from
@@ -463,12 +479,12 @@ fn threads_in(inbox: &std::path::Path) -> Threads {
         let spoken_by_human = events.iter().any(|e| e.from == threshold_core::Author::Human);
         // Each flag once: one re-sent with every revision is still one flag.
         let flags = threshold_core::flagged(&events).iter().filter(|e| matches!(&e.body, Body::Note { in_reply_to: None, .. })).count();
-        if !spoken_by_human {
+        if !spoken_by_human && !only_talk {
             let summary = events.iter().find_map(|e| match &e.body {
                 Body::Brief { summary, .. } => Some(summary.clone()),
                 _ => None,
             });
-            out.fresh.push(FreshReview { review: name.clone(), title: phone_title(&r), project: project.clone(), summary: summary.unwrap_or_default(), flags, at_ms: r.last_at_ms });
+            out.fresh.push(FreshReview { review: name.clone(), title: part_title(&all, r), project: project.clone(), summary: summary.unwrap_or_default(), flags, at_ms: r.last_at_ms });
         }
         // Numbered over the whole log, as everywhere else: Q2 stays Q2
         // after a re-send.
@@ -505,7 +521,7 @@ fn threads_in(inbox: &std::path::Path) -> Threads {
                     _ => None,
                 })
                 .collect();
-            out.threads.push(ThreadCard { review: name.clone(), title: phone_title(&r), project: project.clone(), root: root.seq, file, line, code, chapter, flag, resolved: threshold_core::resolution(&events, root.seq), question: questions.iter().find(|q| q.seq == root.seq).map(|q| q.number), messages });
+            out.threads.push(ThreadCard { review: name.clone(), title: part_title(&all, r), project: project.clone(), root: root.seq, file, line, code, chapter, flag, resolved: threshold_core::resolution(&events, root.seq), question: questions.iter().find(|q| q.seq == root.seq).map(|q| q.number), messages });
         }
     }
     out

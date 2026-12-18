@@ -377,7 +377,11 @@ impl Announced {
     /// announcement, not five.
     pub fn due(&mut self, inbox: &Path, settle: std::time::Duration) -> Vec<Notice> {
         let mut due = Vec::new();
-        for r in threshold_core::list_reviews(inbox) {
+        let all = threshold_core::list_reviews(inbox);
+        // As it stood before this pass, which may announce a group ahead
+        // of its parts.
+        let before = self.seen.clone();
+        for r in &all {
             if r.decided {
                 continue;
             }
@@ -391,6 +395,15 @@ impl Announced {
             if !settled {
                 continue;
             }
+            // A group arriving is one piece of news, said by the group. A
+            // part added to it later is news itself.
+            let group = r.in_group.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
+            if seen == 0 && group.is_some_and(|g| !before.contains_key(&g)) {
+                self.seen.insert(name, last);
+                continue;
+            }
+            // It has nothing to decide itself, so it opens on a part.
+            let first = r.group.as_ref().filter(|_| seen == 0).map(|g| g.reviews[0].clone());
             let events = threshold_core::read_session(&r.path);
             // The newest thing Claude said since last time is what the
             // notification quotes.
@@ -414,7 +427,9 @@ impl Announced {
                     Body::Question { .. } => Some(e.seq),
                     _ => None,
                 };
-                due.push(Notice { title: r.title.clone(), body, review: name.clone(), thread });
+                // A thread is one of its own log's.
+                let thread = thread.filter(|_| first.is_none());
+                due.push(Notice { title: r.title.clone(), body, review: first.unwrap_or_else(|| name.clone()), thread });
             }
             self.seen.insert(name, last);
         }
@@ -584,6 +599,27 @@ mod tests {
         threshold_core::append_event(&p, Author::Agent, None, Body::Reply { text: "more on it".into(), in_reply_to: Some(q.seq) }).unwrap();
         let n = Announced::load(data.path(), inbox.path()).due(inbox.path(), Duration::ZERO);
         assert_eq!(n[0].thread, Some(q.seq), "a reply under a question opens the question");
+    }
+
+    #[test]
+    fn a_group_is_one_announcement_and_a_part_added_later_is_another() {
+        let inbox = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let mut a = Announced::load(data.path(), inbox.path());
+        let send = |n: &str, e: Body| threshold_core::append_event(&inbox.path().join(n), Author::Agent, None, e).unwrap();
+        let shape = |s: &str| serde_json::from_str::<Body>(s).unwrap();
+        for n in ["a.jsonl", "b.jsonl", "g.jsonl"] {
+            send(n, brief());
+        }
+        send("g.jsonl", shape(r#"{"kind":"group","bundle":["a.jsonl","b.jsonl"]}"#));
+        send("g.jsonl", Body::Note { text: "look".into(), file: None, line: None, line_content: None, chapter: None, in_reply_to: None, flag: Some(threshold_core::Flag::Attention) });
+        let n = a.due(inbox.path(), Duration::ZERO);
+        assert_eq!(n.len(), 1);
+        assert_eq!((n[0].review.as_str(), n[0].thread), ("a.jsonl", None), "opens on a part, so on none of the group's threads");
+        send("c.jsonl", brief());
+        send("g.jsonl", shape(r#"{"kind":"group","bundle":["a.jsonl","b.jsonl","c.jsonl"]}"#));
+        let n = a.due(inbox.path(), Duration::ZERO);
+        assert_eq!(n.iter().map(|n| n.review.as_str()).collect::<Vec<_>>(), ["c.jsonl"]);
     }
 
     #[test]

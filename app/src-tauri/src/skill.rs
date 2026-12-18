@@ -538,7 +538,8 @@ mod tests {
             assert!(run(&["append", log("b").to_str().unwrap(), r#"{"kind":"revised","to":"a...b2"}"#]).status.success());
             assert!(run(&["append", log("solo").to_str().unwrap(), r#"{"kind":"brief","title":"s","summary":"s"}"#]).status.success());
             // A reviewer's note on the middle layer, not yet read.
-            append_line(&log("b"), r#"{"seq":3,"at_ms":1,"from":"human","kind":"note","text":"wait"}"#);
+            append_line(&log("b"), r#"{"seq":3,"at_ms":1,"from":"threshold","kind":"pinned","base":"0a","head":"0b","digest":"d"}"#);
+            append_line(&log("b"), r#"{"seq":4,"at_ms":1,"from":"human","kind":"note","text":"wait"}"#);
             let out = run(&["restack", log("c").to_str().unwrap(), "merged a up"]);
             assert_eq!(out.status.code(), Some(3), "{}", String::from_utf8_lossy(&out.stderr));
             assert_eq!(lines(&log("a")).len(), 1, "nothing written to any layer");
@@ -558,8 +559,107 @@ mod tests {
             assert_eq!(out.status.code(), Some(2));
             assert!(String::from_utf8_lossy(&out.stderr).contains("nothing was written"));
             assert_eq!(lines(&log("a")).len(), before);
-            let out = run(&["restack", log("solo").to_str().unwrap()]);
+            let out = run(&["regroup", log("solo").to_str().unwrap()]);
             assert_eq!(out.status.code(), Some(2), "a review on its own has no stack");
+        }
+
+        #[test]
+        fn a_group_is_checked_waited_on_and_revised_only_where_it_moved() {
+            let tmp = tempfile::tempdir().unwrap();
+            let repo = tmp.path().join("repo");
+            std::fs::create_dir(&repo).unwrap();
+            let git = |args: &[&str]| {
+                let out = Command::new("git").arg("-C").arg(&repo).args(["-c", "user.email=t@example.com", "-c", "user.name=T"]).args(args).output().unwrap();
+                assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+                String::from_utf8(out.stdout).unwrap().trim().to_string()
+            };
+            git(&["init", "-q", "-b", "main"]);
+            git(&["commit", "-q", "--allow-empty", "-m", "base"]);
+            let log = |n: &str| tmp.path().join(format!("{n}.jsonl"));
+            let pin = |n: &str| {
+                let seq = lines(&log(n)).len() + 1;
+                append_line(&log(n), &format!(r#"{{"seq":{seq},"at_ms":1,"from":"threshold","kind":"pinned","base":"{}","head":"{}","digest":"d"}}"#, git(&["rev-parse", "main"]), git(&["rev-parse", n])));
+                assert!(run(&["read", log(n).to_str().unwrap()]).status.success());
+            };
+            for n in ["a", "b", "g", "old"] {
+                git(&["branch", n, "main"]);
+                let brief = format!(r#"{{"kind":"brief","revision":"main...{n}","title":"{n}","summary":"s","repo":"{}"}}"#, repo.display());
+                assert!(run(&["append", log(n).to_str().unwrap(), &brief]).status.success());
+                pin(n);
+            }
+            let g = log("g");
+            let g = g.to_str().unwrap();
+            let paths = [
+                (std::env::var_os("PATH").unwrap(), "node"),
+                (path_without(tmp.path(), &["node"]).into_os_string(), "python"),
+                (path_without(tmp.path(), &["node", "python", "osascript"]).into_os_string(), "shell"),
+            ];
+            let good = r#"{"kind":"group","stack":["a.jsonl",{"title":"More","bundle":[{"review":"b.jsonl","wait_for":"a day","needs":["a.jsonl"]}]}],"split_from":"old.jsonl"}"#;
+            for (path, checker) in &paths {
+                let send = |e: &str| Command::new("sh").arg(SCRIPT).args(["append", g, e]).env("PATH", path).output().unwrap().status.code();
+                for e in [
+                    r#"{"kind":"group"}"#,
+                    r#"{"kind":"group","stack":[]}"#,
+                    r#"{"kind":"group","stack":"a.jsonl"}"#,
+                    r#"{"kind":"group","bundle":["a.jsonl",{"review":"b.jsonl","needs":"a.jsonl"}]}"#,
+                    r#"{"kind":"group","bundle":["a.jsonl","gone.jsonl"]}"#,
+                    r#"{"kind":"group","bundle":["a.jsonl","g.jsonl"]}"#,
+                ] {
+                    assert_eq!(send(e), Some(2), "{checker}: {e}");
+                }
+                assert_eq!(send(good), Some(0), "{checker}");
+            }
+            assert!(matches!(threshold_core::read_session(&log("g")).pop().unwrap().body, threshold_core::Body::Group { stack: Some(_), .. }));
+            // A group isn't a part of another, and a link isn't a part.
+            assert_eq!(run(&["append", log("old").to_str().unwrap(), r#"{"kind":"group","stack":["a.jsonl","g.jsonl"]}"#]).status.code(), Some(2));
+
+            // From a part, a wait covers the group's own log and every
+            // other part, and not the review it was split from.
+            append_line(&log("old"), r#"{"seq":3,"at_ms":1,"from":"human","kind":"note","text":"old"}"#);
+            assert_eq!(run(&["wait-group", log("b").to_str().unwrap(), "1"]).status.code(), Some(124));
+            append_line(&log("a"), r#"{"seq":3,"at_ms":1,"from":"human","kind":"note","text":"on a"}"#);
+            append_line(&log("g"), r#"{"seq":6,"at_ms":1,"from":"human","kind":"note","text":"on all"}"#);
+            let out = run(&["wait-group", log("b").to_str().unwrap(), "5"]);
+            let text = String::from_utf8_lossy(&out.stdout).into_owned();
+            assert!(text.contains(&format!("== {g} (group)")) && text.contains("a.jsonl (part)") && text.contains("on all"), "{text}");
+
+            // One part moves, and the whole with it; the other keeps its verdict.
+            let tree = git(&["rev-parse", "main^{tree}"]);
+            let moved = git(&["commit-tree", &tree, "-p", "main", "-m", "more"]);
+            for n in ["b", "g"] {
+                git(&["branch", "-f", n, &moved]);
+            }
+            let before = lines(&log("a")).len();
+            let out = run(&["regroup", g, "fixed b"]);
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            assert_eq!(lines(&log("a")).len(), before, "a hasn't moved");
+            for n in ["b", "g"] {
+                assert!(matches!(threshold_core::read_session(&log(n)).pop().unwrap().body, threshold_core::Body::Revised { to, .. } if to == format!("main...{n}")), "{n}");
+            }
+
+            // Sent and not pinned yet, neither is sent a second time.
+            let before = (lines(&log("b")).len(), lines(&log("g")).len());
+            assert!(run(&["regroup", g, "again"]).status.success());
+            assert_eq!((lines(&log("b")).len(), lines(&log("g")).len()), before);
+
+            // Linked to but not in the group, a review isn't revised.
+            assert!(run(&["append", g, r#"{"kind":"group","stack":["a.jsonl",{"review":"b.jsonl","needs":["old.jsonl"]}]}"#]).status.success());
+            assert!(run(&["read", log("old").to_str().unwrap()]).status.success());
+            git(&["branch", "-f", "old", &moved]);
+            let before = lines(&log("old")).len();
+            run(&["regroup", g]);
+            assert_eq!(lines(&log("old")).len(), before);
+
+            // With the group deleted, a wait on a part still hears it, and
+            // one on the group says so.
+            let waiting = Command::new("sh").arg(SCRIPT).args(["wait-group", log("b").to_str().unwrap(), "20"]).stdout(std::process::Stdio::piped()).spawn().unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            std::fs::remove_file(log("g")).unwrap();
+            std::fs::write(format!("{g}.cursor"), "deleted\n").unwrap();
+            assert_eq!(run(&["wait-group", g, "1"]).status.code(), Some(5));
+            let seq = lines(&log("b")).len() + 1;
+            append_line(&log("b"), &format!(r#"{{"seq":{seq},"at_ms":1,"from":"human","kind":"note","text":"still here"}}"#));
+            assert!(String::from_utf8_lossy(&waiting.wait_with_output().unwrap().stdout).contains("still here"));
         }
 
         #[test]

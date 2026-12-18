@@ -523,6 +523,14 @@ enum VerdictArg {
     Rejected,
 }
 
+/// Whether `log` is a group's own, which has no verdict but its parts'.
+/// With every part deleted it is an ordinary review of its own revision.
+pub(crate) fn is_group(log: &Path) -> bool {
+    // Asked of its own log first, which is all most reviews need.
+    threshold_core::current_view(&threshold_core::read_session(log)).iter().any(|e| matches!(e.body, Body::Group { .. }))
+        && log.parent().is_some_and(|dir| threshold_core::list_reviews(dir).iter().any(|r| r.path == log && r.group.is_some()))
+}
+
 /// Record a verdict in the review's log and in the permanent decision log.
 ///
 /// Shared by the desktop and the phone, so a verdict means the same thing
@@ -537,6 +545,9 @@ pub(crate) fn record_verdict(
     source: Option<String>,
     digest: Option<String>,
 ) -> Result<Vec<Decision>, String> {
+    if session.is_some_and(is_group) {
+        return Err("this is a group of reviews: decide each of its parts".into());
+    }
     // The verdict is the terminal event of the conversation, so it is
     // appended to the session log alongside the permanent decision log.
     // An agent watching the log therefore needs to watch only one thing
@@ -596,14 +607,21 @@ fn decide(app: AppHandle, summary: DiffFacts, verdict: VerdictArg, reason: Optio
     record_verdict(&decisions_path(&app), session.as_deref(), revision, summary, verdict, reason, source, digest)
 }
 
-/// Approve every layer of the open review's stack that has no verdict
-/// yet. Returns the review list as it now stands. See [`stack::approve_all`].
+/// Approve the reviews read with `review` that have no verdict yet, or
+/// only those in `only`. Named rather than taken from what is open: the
+/// page of a stack with no log of its own has no review open. Returns the review list as it now stands. See [`stack::approve_all`].
 #[tauri::command]
-fn approve_stack(app: AppHandle) -> Result<Vec<ReviewSummary>, String> {
-    let review = session_path_for(&app).ok_or("no review is open")?;
-    let out = stack::approve_all(&inbox(), &decisions_path(&app), &review)?;
+fn approve_stack(app: AppHandle, review: PathBuf, only: Vec<PathBuf>) -> Result<Vec<ReviewSummary>, String> {
+    let out = stack::approve_all(&inbox(), &decisions_path(&app), &review, Some(&only))?;
     refresh_badge(&app);
     Ok(out)
+}
+
+/// Parts read with `review` that no longer start from what they build on.
+/// Off the UI thread: it asks git about commits it hasn't seen before.
+#[tauri::command(async)]
+fn apart_parts(review: PathBuf) -> Vec<stack::Apart> {
+    stack::members(&inbox(), &review).map(|m| stack::apart(&m)).unwrap_or_default()
 }
 
 /// Send a note written while reading one layer of a stack to another
@@ -817,23 +835,30 @@ const SETTLE: Duration = Duration::from_secs(3);
 /// may have changed underneath its fingerprint.
 fn check_inbox(dir: &Path, checked: &mut HashMap<PathBuf, usize>, settle: Duration) -> bool {
     let mut any = false;
-    for r in threshold_core::list_reviews(dir) {
+    let reviews = threshold_core::list_reviews(dir);
+    for r in &reviews {
+        // A group is checked again whenever one of its parts moves, once
+        // all of them have settled: what it says is about them too.
+        let events = r.events + reviews.iter().filter(|p| p.in_group.as_ref() == Some(&r.path)).map(|p| p.events).sum::<usize>();
         // Decided: nobody is waiting on the answer. Empty: the agent has
         // created the file and not yet written the brief, and reporting
         // `repo_missing` for that would be a false alarm.
-        if r.decided || r.events == 0 || checked.get(&r.path) == Some(&r.events) {
+        if r.decided || r.events == 0 || checked.get(&r.path) == Some(&events) {
             continue;
         }
-        let Ok(modified) = std::fs::metadata(&r.path).and_then(|m| m.modified()) else {
-            continue;
-        };
-        if modified.elapsed().unwrap_or_default() < settle {
+        let still = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).is_ok_and(|m| m.elapsed().unwrap_or_default() >= settle);
+        // A part moved: its agent is likely at work on the others too, and
+        // is told only if they are left not fitting together. With the
+        // group itself to be pinned, at once.
+        let settle = if r.pin.is_some() { settle * 20 } else { settle };
+        let settled = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).is_ok_and(|m| m.elapsed().unwrap_or_default() >= settle);
+        if !still(&r.path) || (r.group.is_some() && reviews.iter().any(|p| p.in_group.as_ref() == Some(&r.path) && !settled(&p.path))) {
             continue;
         }
         run_checks(&r.path, threshold_core::current_revision(&threshold_core::read_session(&r.path)));
         // Counted after the checks, so what they just wrote does not read
         // as the agent having changed something.
-        checked.insert(r.path.clone(), threshold_core::read_session(&r.path).len());
+        checked.insert(r.path.clone(), threshold_core::read_session(&r.path).len() + events - r.events);
         any = true;
     }
     any
@@ -882,6 +907,18 @@ pub(crate) fn run_checks(path: &PathBuf, revision: Option<String>) {
         );
     }
     let parts = threshold_core::current_repos(&events);
+    if is_group(path) {
+        // Pinned first, so what it contains can be compared with its parts.
+        if parts.is_empty() {
+            if let Some(repo) = threshold_core::current_repo(&events) {
+                ensure_pinned(path, &repo, revision.clone());
+            }
+        }
+        let wrong = path.parent().map(|dir| stack::group_problems(dir, path)).unwrap_or_default();
+        if !wrong.is_empty() {
+            let _ = threshold_core::diagnose(path, revision.clone(), "group_broken", "The parts of this group don't fit together as it says. The reviewer sees this too.".into(), wrong);
+        }
+    }
     let files = if parts.is_empty() {
         match single_repo_files(path, &events, revision.clone()) {
             Some(f) => f,
@@ -2100,6 +2137,7 @@ pub fn run() {
             list_decisions,
             decide,
             approve_stack,
+            apart_parts,
             note_to_layer,
             session_events,
             load_bundle,

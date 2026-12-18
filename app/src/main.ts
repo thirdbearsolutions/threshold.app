@@ -5,14 +5,15 @@
 import type { BundlePayload, Pairing, PhoneStatus, UiPlace, Update, Chapter, ChapterState, Decision, DiffFile, DiffSize, HunkRef, LineAnchor, Mark, NotificationTarget, Pin, Place, ReviewSummary, DiffFacts, SessionEvent, Verdict } from "./api";
 import { attachmentsLabel, brokenLabel, isVideo, stepIndex } from "./media";
 import { pinState, reposLabel, shortName, type RepoView } from "./repos";
-import { activeReview, chapterStates, decide, hasSession, loadPlace, savePlace, initialRepo, initialRevision, lineAnchors, listDecisions, listReviews, fileText, loadBundle, loadDiff, markChapter, nativeNotifications, notify, openReview, phonePairing, phoneRevoke, phoneStatus, pickRepoFolder, postNote, reviewRepo, reviewSizes, sessionEvents, setArchived, deleteReview, fileImage, updateReady, restartForUpdate, approveStack, noteToLayer, type About, skillStatus, installSkill, revealSkill, startSample, isSample, openExternal, resolveThread, answerQuestion, saveAttachment, attachmentImage, citeCommits, citeCode, commitView, githubRemote, githubIssue, type CommitView, type Attachment, type SkillStatus } from "./api";
+import { activeReview, chapterStates, decide, hasSession, loadPlace, savePlace, initialRepo, initialRevision, lineAnchors, listDecisions, listReviews, fileText, loadBundle, loadDiff, markChapter, nativeNotifications, notify, openReview, phonePairing, phoneRevoke, phoneStatus, pickRepoFolder, postNote, reviewRepo, reviewSizes, sessionEvents, setArchived, deleteReview, fileImage, updateReady, restartForUpdate, approveStack, apartParts, type Apart, noteToLayer, type About, skillStatus, installSkill, revealSkill, startSample, isSample, openExternal, resolveThread, answerQuestion, saveAttachment, attachmentImage, citeCommits, citeCode, commitView, githubRemote, githubIssue, type CommitView, type Attachment, type SkillStatus } from "./api";
 import { splitRequest } from "./split";
 import { listen } from "@tauri-apps/api/event";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { gapsAround, layout, open as openGap, sizeOf, spanOf, STEP, type Gap, type Opened } from "./context";
 import { DraftMemory } from "./drafts";
 import { ACK_MARK, ackOf, openThreads, pendingText, unseenDue, repeatedFlags, resolutionOf, splitAtRestart } from "./threads";
-import { apart, arrange, collapseStacks, firstToRead, layerLabel, layersOf, numberingProblems, projectName, projectsIn, rejectedBelow, type InboxView } from "./inbox";
+import { arrange, collapseStacks, firstToRead, layerLabel, numberingProblems, projectName, projectsIn, setAside, type InboxView } from "./inbox";
+import { conditions, edges, groupFor, leaves, links, names, nextPart, partState, partsAbove, partsOn, pathTo, readable, tally, type Group, type Node as GroupPart } from "./group";
 import { countRefs, fileRun, hunkRows, pathOf, runsOf, type FileRun, type HunkEntry } from "./outline";
 import { ScrollMemory } from "./scroll";
 import { changesOf, isMarkdown, proseText, renderMarkdown, renderProse, renderProseInline, resolveRepoPath } from "./markdown";
@@ -27,6 +28,10 @@ import { runTour, tourRunning, type TourStep } from "./tour";
 import { isRetired } from "./diagnostics";
 import { excerpt, grouped, matchRanges, pieces, search, step as stepHit, type Hit, type Searchable } from "./search";
 import { qName, questionsOf, type Question } from "./questions";
+
+/** What the reading pane shows: the files, the narrative, or on a group's
+ *  own page its parts. */
+type Page = "files" | "narrative" | "parts";
 
 const state = {
   repoPath: null as string | null,
@@ -88,7 +93,11 @@ const state = {
   // accounts for it. null when it has not sent one for this revision.
   bundle: null as BundlePayload | null,
   // "files" is the ground truth and stays one click away at all times.
-  view2: "files" as "files" | "narrative",
+  view2: "files" as Page,
+  // On a group's own page: which stack or bundle in it, "" for the whole.
+  groupNode: "",
+  // Parts of the open group that no longer sit on what they build on.
+  apart: [] as Apart[],
   // The inbox. Present whether or not any agent is running.
   reviews: [] as ReviewSummary[],
   // Diff size of each waiting review, by path. Arrives after the list.
@@ -193,7 +202,8 @@ async function loadFor(path: string, keepPlace = false): Promise<void> {
     // Open on the narrative when there is one — it is the better first
     // read — but only when it accounts for the whole diff. A partial
     // narrative must not be the first thing seen.
-    if (!state.bundle) state.view2 = "files";
+    if (state.view2 === "parts") { /* a group opens on its parts, whatever its diff says */ }
+    else if (!state.bundle) state.view2 = "files";
     // Only when the reviewer has not already chosen for this review: a
     // saved choice is theirs, and overriding it on every open is why a
     // restart used to put them back on the narrative.
@@ -273,7 +283,10 @@ function persistUi(): void {
   ui.view = state.view;
   ui.show_inbox = state.showInbox;
   ui.deleted_open = state.deletedOpen;
-  ui.folder = !state.activeReview && state.repoPath ? { repo: state.repoPath, staged: state.staged, revision: state.revision } : null;
+  // The page of a stack that has no log of its own isn't a folder: it
+  // comes back through one of its layers.
+  ui.stack = state.wholeStack?.back ?? null;
+  ui.folder = !state.activeReview && !state.wholeStack && state.repoPath ? { repo: state.repoPath, staged: state.staged, revision: state.revision } : null;
   const review = state.activeReview;
   if (review) {
     const file = fileKey(state.files[state.selectedFile]);
@@ -303,7 +316,8 @@ function scrollKey(region: string): string {
 }
 
 /** The key of the review pane's reading surface at a location. */
-function readingKey(loc: { view2: "files" | "narrative"; chapter: number; file: number }): string {
+function readingKey(loc: { view2: Page; chapter: number; file: number; node?: string }): string {
+  if (loc.view2 === "parts") return scrollKey(`parts:${loc.node ?? state.groupNode}`);
   return scrollKey(loc.view2 === "narrative" ? `narrative:${loc.chapter}` : `files:${fileKey(state.files[loc.file]) ?? ""}`);
 }
 
@@ -331,9 +345,10 @@ function fileKey(f: DiffFile | undefined): string | null {
 
 /** A place in the review pane: enough to put the reader back exactly. */
 interface Loc {
-  view2: "files" | "narrative";
+  view2: Page;
   chapter: number;
   file: number;
+  node: string;
   scroll: number;
 }
 
@@ -343,12 +358,12 @@ interface Loc {
 const nav = { back: [] as Loc[], forward: [] as Loc[] };
 
 function here(): Loc {
-  const loc = { view2: state.view2, chapter: state.activeChapter, file: state.selectedFile };
+  const loc = { view2: state.view2, chapter: state.activeChapter, file: state.selectedFile, node: state.groupNode };
   return { ...loc, scroll: scroll.get(readingKey(loc)) };
 }
 
 function samePage(a: Loc, b: Loc): boolean {
-  return a.view2 === b.view2 && (a.view2 === "narrative" ? a.chapter === b.chapter : a.file === b.file);
+  return a.view2 === b.view2 && (a.view2 === "parts" ? a.node === b.node : a.view2 === "narrative" ? a.chapter === b.chapter : a.file === b.file);
 }
 
 /** Record where the reader is before taking them somewhere else. */
@@ -366,6 +381,7 @@ function showLoc(loc: Loc): void {
   state.view2 = loc.view2;
   state.activeChapter = loc.chapter;
   state.selectedFile = loc.file;
+  state.groupNode = loc.node;
   scroll.land(readingKey(loc), loc.scroll);
   render();
   rememberPlace();
@@ -397,6 +413,7 @@ function jumpToChapter(i: number): void {
   pushNav();
   state.activeChapter = to;
   state.view2 = "narrative";
+  state.groupNode = "";
   render();
   rememberPlace();
 }
@@ -406,18 +423,21 @@ function selectFile(i: number): void {
   pushNav();
   state.selectedFile = i;
   state.view2 = "files";
+  state.groupNode = "";
   render();
   rememberPlace();
 }
 
-function setView(v: "files" | "narrative"): void {
+function setView(v: Page): void {
   if (state.view2 === v) return;
   pushNav();
   state.view2 = v;
+  // A group's diff is all of it, so its page is the whole's again.
+  state.groupNode = "";
   // Saved only here, where the reviewer chose it. A review with no
   // narrative opens on Files because it has to; saving that as a choice
   // would keep it there after Claude sends one.
-  if (state.activeReview) state.place.mode[state.activeReview] = v;
+  if (state.activeReview && v !== "parts") state.place.mode[state.activeReview] = v;
   render();
   rememberPlace();
 }
@@ -824,8 +844,13 @@ function renderLightbox(): HTMLElement | "" {
 
 /** Reviews waiting on a decision. Archived ones have been put away. */
 function waitingCount(): number {
-  // A stack waiting is one thing waiting, as the list shows it.
-  return collapseStacks(state.reviews.filter((r) => !r.archived)).filter((r) => !r.decided).length;
+  // A group waiting is one thing waiting, as the list shows it, and what
+  // it was split from isn't waiting at all.
+  return collapseStacks(state.reviews.filter((r) => !r.archived)).filter((r) => !r.decided && !setAside(r)).length;
+}
+
+function titleOf(path: string): string {
+  return state.reviews.find((r) => r.path === path)?.title ?? "another review";
 }
 
 function currentReviewTitle(): string {
@@ -926,6 +951,8 @@ async function refreshReviews(): Promise<void> {
   state.reviews = await listReviews();
   render();
   void refreshSizes();
+  void refreshApart();
+  void syncWholeStack();
 }
 
 // One sizing at a time: it runs git once per unpinned review, and the
@@ -958,8 +985,19 @@ function sizeParts(added: number, removed: number): HTMLElement[] {
   ];
 }
 
-/** Switch the whole review context: conversation, repo, revision, diff. */
-async function selectReview(r: ReviewSummary): Promise<void> {
+/** Ask which parts of the open group have come apart. */
+async function refreshApart(): Promise<void> {
+  const at = state.wholeStack?.back ?? state.activeReview;
+  const got = at && openGroup() ? await apartParts(at).catch(() => []) : [];
+  // Moved on while git was being asked.
+  if (at !== (state.wholeStack?.back ?? state.activeReview) || JSON.stringify(got) === JSON.stringify(state.apart)) return;
+  state.apart = got;
+  render();
+}
+
+/** Switch the whole review context: conversation, repo, revision, diff.
+ *  `node` is which stack or bundle to open a group's log on. */
+async function selectReview(r: ReviewSummary, node = ""): Promise<void> {
   // The find bar searched the review being left: it closes with it, and
   // puts back the Markdown files it switched there.
   if (find.open) {
@@ -988,6 +1026,11 @@ async function selectReview(r: ReviewSummary): Promise<void> {
   state.activeChapter = state.place.chapter[r.path] ?? 0;
   const savedMode = state.place.mode[r.path];
   if (savedMode === "files" || savedMode === "narrative") state.view2 = savedMode;
+  if (r.group) state.view2 = "parts";
+  else if (state.view2 === "parts") state.view2 = "files";
+  state.groupNode = node;
+  state.apart = [];
+  void refreshApart();
   // Reviews navigates between reviews; the contents navigates within one.
   // Both open at once leaves the diff — the evidence — as the narrowest
   // column on screen. Entering a review is going a level down, so the
@@ -1310,7 +1353,7 @@ let spied = "";
  *  than rendering: it runs on every scroll frame. */
 function spy(): void {
   const pane = document.querySelector<HTMLElement>(".reading .diff-view");
-  const nav = document.querySelector<HTMLElement>(".main-col > .toc, .main-col > .file-list");
+  const nav = document.querySelector<HTMLElement>(".main-col > .group-outline, .main-col > .toc, .main-col > .file-list");
   if (!pane || !nav) return;
   const box = pane.getBoundingClientRect();
   const atBottom = pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 2;
@@ -1344,7 +1387,11 @@ function spy(): void {
 }
 
 function renderFileList(): HTMLElement {
-  const rows = state.files.map((f, i) => {
+  return h("div", { class: "file-list", "data-scroll": scrollKey("file-list") }, ...fileRows());
+}
+
+function fileRows(): (HTMLElement | string)[] {
+  return state.files.flatMap((f, i) => {
     const path = f.old_path && f.new_path && f.old_path !== f.new_path ? `${f.old_path} → ${f.new_path}` : (f.new_path ?? f.old_path ?? "");
     // Name first, directory demoted beneath: a truncated full path makes
     // two files in the same directory indistinguishable, which is the
@@ -1378,7 +1425,6 @@ function renderFileList(): HTMLElement {
       active && (state.view2 === "files" || !state.session) ? renderOutline([fileRun(f)], false) : "",
     ];
   });
-  return h("div", { class: "file-list", "data-scroll": scrollKey("file-list") }, ...rows.flat());
 }
 
 /** A thread where it was written. Compact on purpose — enough to see
@@ -2289,7 +2335,7 @@ function renderComposer(): HTMLElement {
   return h(
     "div",
     { class: "composer-row" },
-    composer(key, noteTargetFor(key) ? `For ${layerLabel(noteTargetFor(key)!)}: about this line. Enter to send, Esc to cancel.` : "Ask about this line, or say what should change. Enter to send, Esc to cancel.", 2, () => {
+    composer(key, noteTargetFor(key) ? `For ${targetLabel(noteTargetFor(key)!)}: about this line. Enter to send, Esc to cancel.` : "Ask about this line, or say what should change. Enter to send, Esc to cancel.", 2, () => {
       state.composing = null;
       void submitNote(key, { file: at.file, line: at.line, content: at.content });
     }, cancel),
@@ -2880,32 +2926,55 @@ function cancelDelete(): void {
  *  wrote it — a crashed or closed session leaves a review you can still
  *  open, read in full, and decide. Or archive, when it does not need a
  *  decision at all. How it is arranged is inbox.ts. */
-// ---- Stacks ------------------------------------------------------------
+// ---- Reviews read together ---------------------------------------------
 //
-// A stack of PRs arrives as one review per layer (inbox.ts). Here: the
-// strip of layers over the reading pane, the whole stack as one diff, a
-// note written on one layer for another, and approving every layer at once.
+// A group of reviews, in stacks and bundles, or a stack of layers; both
+// are one model (group.ts). Here: the outline beside the reading pane, the
+// group's own page, a note written on one part for another, and approving
+// several at once.
 
-/** The layers of the open review's stack, bottom first; [] for a review
- *  on its own. */
-function stackLayers(): ReviewSummary[] {
-  return layersOf(state.reviews, state.wholeStack?.back ?? state.activeReview);
+/** The group the open review is in, or is. */
+function openGroup(): Group | null {
+  return groupFor(state.reviews, state.wholeStack?.back ?? state.activeReview);
 }
 
-/** The other layer a composer's note goes to, or null for this one. */
+/** Whether the page open is the group's own rather than a part's. */
+function onGroupPage(g: Group): boolean {
+  return !!state.wholeStack || (!!g.own && g.own.path === state.activeReview);
+}
+
+/** The node on screen, under every node it is in. */
+function trail(g: Group): GroupPart[] {
+  const at = onGroupPage(g) ? (n: GroupPart) => n.id === state.groupNode : (n: GroupPart) => n.review?.path === state.activeReview;
+  const p = pathTo(g.root, at);
+  return p.length ? p : [g.root];
+}
+
+/** The other reviews a note written here can go to, and this one. */
+function noteTargets(): ReviewSummary[] {
+  const g = openGroup();
+  return g ? [...(g.own ? [g.own] : []), ...g.parts] : [];
+}
+
+/** How a note's target is named: the group as a whole, or a part. */
+function targetLabel(r: ReviewSummary): string {
+  return r.group ? `All of “${r.title}”` : layerLabel(r);
+}
+
+/** The other part a composer's note goes to, or null for this one. */
 function noteTargetFor(key: string): ReviewSummary | null {
   const to = state.noteTargets[key];
-  return to && to !== state.activeReview ? stackLayers().find((r) => r.path === to) ?? null : null;
+  return to && to !== state.activeReview ? noteTargets().find((r) => r.path === to) ?? null : null;
 }
 
-/** Under a composer in a stack: which layer the note is for. */
+/** Under a composer in a group: which part the note is for. */
 function layerPicker(key: string): HTMLElement | "" {
-  const layers = stackLayers();
+  const layers = noteTargets();
   if (layers.length < 2 || !state.activeReview) return "";
   const to = noteTargetFor(key)?.path ?? state.activeReview;
   return h(
     "label",
-    { class: "layer-picker", title: "Write this on another layer of the stack. It goes into that layer's conversation, as a note on that layer, saying it was written here and about which line." },
+    { class: "layer-picker", title: "Write this on another part instead. It goes into that part's conversation, saying it was written here and about which line." },
     h("span", { text: "For" }),
     h(
       "select",
@@ -2920,14 +2989,14 @@ function layerPicker(key: string): HTMLElement | "" {
           render();
         },
       },
-      ...layers.map((r) => h("option", { value: r.path, text: r.path === state.activeReview ? `${layerLabel(r)} (this one)` : layerLabel(r), selected: r.path === to })),
+      ...layers.map((r) => h("option", { value: r.path, text: r.path === state.activeReview ? `${targetLabel(r)} (this one)` : targetLabel(r), selected: r.path === to })),
     ),
   );
 }
 
 /** Send what a composer holds: to this layer as usual, or to the other
  *  layer the reviewer picked for it. */
-async function submitNote(key: string, at: { file?: string | null; line?: number | null; content?: string | null } = {}): Promise<void> {
+async function submitNote(key: string, at: { file?: string | null; line?: number | null; content?: string | null; chapter?: string | null } = {}): Promise<void> {
   const to = noteTargetFor(key);
   if (!to) {
     await send(key, at);
@@ -2937,7 +3006,7 @@ async function submitNote(key: string, at: { file?: string | null; line?: number
   // note to another layer; never dropped without a word.
   await savingImages.get(imageKey(key));
   if ((pendingImages.get(imageKey(key)) ?? []).length) {
-    state.error = "Images stay with the layer on screen. Send them here, or remove them to send the note to another layer.";
+    state.error = "Images stay with the review on screen. Send them here, or remove them to send the note to another part.";
     render();
     return;
   }
@@ -2956,7 +3025,7 @@ async function submitNote(key: string, at: { file?: string | null; line?: number
     if (sent) state.seenEvents.set(sent.path, sent.spoken);
     state.reviews = list;
     delete state.noteTargets[key];
-    notice(`Sent to ${layerLabel(to)}`, to.path);
+    notice(`Sent to ${targetLabel(to)}`, to.path);
   } catch (e) {
     drafts.putBack(key, taken);
     state.error = String(e);
@@ -2975,27 +3044,36 @@ function notice(text: string, path: string | null = null): void {
   }, 5000);
 }
 
-/** The first layer's base and the last layer's head, once both are
- *  pinned: the whole stack as one diff. */
-function wholeStackEnds(layers: ReviewSummary[]): { base: string; head: string } | null {
-  const bottom = layers[0]?.pin;
-  const top = layers[layers.length - 1]?.pin;
-  return bottom && top ? { base: bottom.base, head: top.head } : null;
+/** Open a part, or the group's page on one of its stacks or bundles,
+ *  keeping the keyboard in the outline if it was there. */
+async function openNode(g: Group, n: GroupPart): Promise<void> {
+  const inOutline = !!document.activeElement?.closest(".group-outline");
+  if (n.review) await selectReview(n.review);
+  else if (!g.own) await enterWholeStack(g);
+  else if (g.own.path !== state.activeReview) await selectReview(g.own, n.id);
+  else if (state.groupNode !== n.id || state.view2 !== "parts") {
+    pushNav();
+    state.groupNode = n.id;
+    state.view2 = "parts";
+    render();
+  }
+  if (inOutline) document.querySelector<HTMLElement>(".group-row.on")?.focus();
 }
 
-/** Read where the stack ends up: one diff from the bottom layer's base to
- *  the top layer's head. Read-only, like a repo opened by hand: verdicts
- *  and notes belong to the layers, and the strip leads back to them. */
-async function enterWholeStack(): Promise<void> {
-  const layers = stackLayers();
-  const ends = wholeStackEnds(layers);
-  const back = state.activeReview;
-  const repo = state.repoPath;
-  if (!ends || !back || !repo) return;
+/** The page of a stack that has no log of its own: its layers, and once
+ *  they are pinned, one diff from the bottom layer's base to the top
+ *  layer's head. Verdicts and notes belong to the layers. */
+async function enterWholeStack(g: Group): Promise<void> {
+  if (state.wholeStack && g.parts.some((r) => r.path === state.wholeStack!.back)) {
+    if (state.view2 !== "parts") setView("parts");
+    return;
+  }
+  const back = g.parts.find((r) => r.path === state.activeReview) ?? firstToRead(g.parts);
   if (find.open) closeFind();
   rememberPlace();
-  state.wholeStack = { back };
+  state.wholeStack = { back: back.path };
   state.activeReview = null;
+  state.showInbox = false;
   state.session = false;
   state.events = [];
   state.history = [];
@@ -3004,181 +3082,292 @@ async function enterWholeStack(): Promise<void> {
   state.chatThread = null;
   state.openThread = null;
   state.splitAsk = null;
+  state.commitView = null;
+  state.codeView = null;
   state.confirmApproveAll = false;
-  state.view2 = "files";
+  state.decided = null;
+  state.view2 = "parts";
+  state.groupNode = "";
+  state.apart = [];
   state.staged = false;
-  // Two object ids: the same diff however the branches move.
-  state.revision = `${ends.base}..${ends.head}`;
-  await loadFor(repo);
-}
-
-/** Back to the layer the whole stack was opened from. */
-async function leaveWholeStack(): Promise<void> {
-  const r = state.reviews.find((x) => x.path === state.wholeStack?.back);
-  if (r) await selectReview(r);
-  else {
-    state.wholeStack = null;
+  state.files = [];
+  state.summary = null;
+  nav.back = [];
+  nav.forward = [];
+  void refreshApart();
+  const whole = wholeRevision(g);
+  if (!whole || !back.repo) {
     render();
+    return;
   }
+  state.revision = whole;
+  await loadFor(back.repo);
 }
 
-/** A verdict's mark on a layer, and what a layer is built on. */
-function stepMark(r: ReviewSummary, layers: ReviewSummary[]): { cls: string; mark: string; why: string } {
-  if (r.verdict === "approved") return { cls: " approved", mark: "✓", why: "approved" };
-  if (r.verdict === "rejected") return { cls: " rejected", mark: "✗", why: "rejected" };
-  const below = rejectedBelow(layers, r.path);
-  if (below) return { cls: " on-rejected", mark: "!", why: `built on layer ${below.layer}, which you rejected` };
-  return { cls: "", mark: "", why: "no verdict yet" };
+/** Everything a stack with no log of its own changes, once both its ends
+ *  are pinned. Two object ids: the same diff however the branches move. */
+function wholeRevision(g: Group): string | null {
+  const bottom = g.parts[0].pin;
+  const top = g.parts[g.parts.length - 1].pin;
+  return bottom && top ? `${bottom.base}..${top.head}` : null;
 }
 
-/** The layers in order, each a way to open it. */
-function renderStackSteps(layers: ReviewSummary[], current: string | null): HTMLElement {
+/** Keep that page on what its layers are now: one can be pinned, or
+ *  pinned again, while it is open. */
+async function syncWholeStack(): Promise<void> {
+  const g = state.wholeStack && openGroup();
+  if (!g) return;
+  const whole = wholeRevision(g);
+  const repo = g.parts[0].repo;
+  if (!whole || !repo || whole === state.revision) return;
+  state.revision = whole;
+  state.confirmApproveAll = false;
+  await loadFor(repo, true);
+}
+
+const DOT: Record<string, string> = { ready: "✓", approved: "✓", rejected: "✗" };
+const statusDot = (g: Group, r: ReviewSummary, id?: string) => {
+  const st = partState(g, r);
+  return h("span", { class: `part-dot big ${st.kind}`, "data-dot": id, text: DOT[st.kind] ?? "" });
+};
+const toneOf = (kind: string) => (kind === "rejected" || kind === "held" ? " bad" : kind === "ready" ? " ok" : "");
+
+/** The parts in order, drawn as they fit together, with the open part's
+ *  chapters or files unfolded inside it. */
+function renderGroupOutline(g: Group): HTMLElement {
+  const at = trail(g).at(-1)!;
+  // What the page on screen holds, under its own row.
+  const inside = (depth = 0) => {
+    const list = state.view2 === "narrative" ? [tocHead(), ...tocRows()] : state.view2 === "files" ? fileRows() : [];
+    return list.length ? h("div", { class: "group-inside", style: `--depth: ${depth}` }, ...list) : "";
+  };
+  const row = (n: GroupPart, depth: number, up?: GroupPart): (HTMLElement | string)[] => {
+    const on = n === at;
+    const st = n.review ? partState(g, n.review) : null;
+    // Only the links its own status doesn't already name.
+    const also = links(g, n).filter((r) => !st?.text.includes(`“${r.title}”`));
+    const status = st?.text || (n.review ? "To review" : "");
+    const self = h(
+      "button",
+      {
+        // Said in full, since the lines and the indent can't be heard.
+        "aria-label": [n.title, n.kind === "bundle" ? `${n.parts.length} parts in any order` : n.kind === "stack" ? `${n.parts.length} parts in order` : "", up && up !== g.root ? `in ${up.title}` : "", status, also.length ? `also needs ${names(also)}` : "", n.waitFor ?? ""].filter(Boolean).join(". "),
+        class: `group-row ${n.kind}${on ? " on" : ""}`,
+        style: `--depth: ${depth}`,
+        "aria-current": on ? "page" : undefined,
+        title: n.kind === "bundle" ? `${n.title}: these don't depend on each other` : undefined,
+        onClick: () => { if (on && n.review && state.view2 !== "parts") jumpWithin(state.view2 === "narrative" ? ".chapter-head" : `[data-run="0"]`); else void openNode(g, n); },
+      },
+      n.review ? statusDot(g, n.review, n.id) : h("span", { class: "part-dot fork", "data-dot": n.id }),
+      h(
+        "span",
+        { class: "group-row-text" },
+        h("span", { class: "group-row-title", text: n.kind === "bundle" ? "In any order" : n.title }),
+        st?.text ? h("span", { class: `group-row-note${toneOf(st.kind)}`, text: st.text }) : "",
+        also.length ? h("span", { class: "group-row-note link", text: `Also needs ${names(also)}` }) : "",
+        n.waitFor ? h("span", { class: "group-row-note link", text: n.waitFor }) : "",
+      ),
+    );
+    const deeper = n.kind === "bundle" ? depth + 1 : depth;
+    return [self, on && n.review ? inside(depth) : "", ...n.parts.flatMap((c) => row(c, deeper, n))];
+  };
+  const onRoot = at === g.root;
   return h(
-    "ol",
-    { class: "stack-steps" },
-    ...layers.map((r) => {
-      const m = stepMark(r, layers);
-      return h(
-        "li",
-        {},
-        h(
-          "button",
-          {
-            class: `stack-step${r.path === current ? " current" : ""}${m.cls}`,
-            title: `${layerLabel(r)}${r.revision ? ` (${r.revision})` : ""}: ${m.why}`,
-            "aria-current": r.path === current ? "page" : undefined,
-            onClick: () => { if (r.path !== current) void openLayer(r); },
-          },
-          h("span", { class: "stack-step-n", text: String(r.layer ?? "?") }),
-          h("span", { class: "stack-step-title", text: r.title }),
-          m.mark ? h("span", { class: "stack-step-mark", text: m.mark }) : "",
-        ),
-      );
-    }),
+    "nav",
+    { class: "group-outline", "aria-label": g.title },
+    h(
+      "div",
+      { class: "group-scroll", "data-scroll": `${g.own?.path ?? g.parts[0].path}|outline` },
+      h(
+        "button",
+        { class: `group-row root${onRoot ? " on" : ""}`, "aria-current": onRoot ? "page" : undefined, onClick: () => void openNode(g, g.root) },
+        h("span", { class: "group-row-text" }, h("span", { class: "group-row-title", text: g.title }), h("span", { class: "group-row-note", text: tally(g, g.parts) })),
+      ),
+      onRoot ? inside() : "",
+      h("div", { class: "group-tree" }, ...g.root.parts.flatMap((c) => row(c, 0))),
+    ),
+    splitFoot(),
   );
 }
 
-/** Open another layer, keeping the keyboard where it was: on the strip
- *  over the code, or on the stack's layers in the list. */
-async function openLayer(r: ReviewSummary): Promise<void> {
-  const inList = !!document.activeElement?.closest(".inbox");
-  const onStrip = !!document.activeElement?.closest(".stack-bar");
-  await selectReview(r);
-  if (inList) state.showInbox = true;
-  render();
-  if (inList || onStrip) document.querySelector<HTMLElement>(`${inList ? ".inbox" : ".stack-bar"} .stack-step.current`)?.focus();
+/** Join the outline's dots. Measured from what was just laid out, since a
+ *  title can wrap and a part can be unfolded. */
+function drawOutlineLines(): void {
+  const tree = document.querySelector<HTMLElement>(".group-tree");
+  const g = tree && openGroup();
+  if (!tree || !g) return;
+  tree.querySelector("svg")?.remove();
+  const box = tree.getBoundingClientRect();
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("width", String(box.width));
+  svg.setAttribute("height", String(box.height));
+  svg.setAttribute("aria-hidden", "true");
+  const dot = (id: string) => {
+    const b = tree.querySelector(`[data-dot="${id}"]`)?.getBoundingClientRect();
+    return b && { x: b.x + b.width / 2 - box.x, y: b.y + b.height / 2 - box.y, r: b.height / 2 };
+  };
+  for (const [from, to] of edges(g.root)) {
+    const a = dot(from);
+    const b = dot(to);
+    if (!a || !b) continue;
+    const line = document.createElementNS(ns, "path");
+    line.setAttribute("d", Math.abs(a.x - b.x) < 1 ? `M${a.x} ${a.y + a.r}V${b.y - b.r}` : `M${a.x} ${a.y + a.r}V${b.y - 8}Q${a.x} ${b.y} ${a.x + 8} ${b.y}H${b.x - b.r}`);
+    svg.append(line);
+  }
+  tree.prepend(svg);
 }
 
-/** Over the reading pane of a layer, or of the whole stack: every layer,
- *  the way to the next and previous, the whole stack as one diff, and
- *  what one layer says about another. */
-function renderStackBar(): HTMLElement | "" {
-  const layers = stackLayers();
-  if (!layers.length) return "";
-  const at = state.wholeStack ? -1 : layers.findIndex((r) => r.path === state.activeReview);
-  const prev = at > 0 ? layers[at - 1] : null;
-  const next = at >= 0 && at < layers.length - 1 ? layers[at + 1] : null;
-  const ends = wholeStackEnds(layers);
-  const me = at >= 0 ? layers[at] : null;
-  const below = me ? rejectedBelow(layers, me.path) : null;
+/** Where you are: the group, each stack or bundle on the way, the part. */
+function crumbTitle(): HTMLElement[] {
+  const g = openGroup();
+  if (!g) return [h("span", { class: "crumb-title", text: currentReviewTitle() })];
+  const path = trail(g);
+  return path.flatMap((n, i) =>
+    i === path.length - 1
+      ? [h("span", { class: "crumb-title", text: n.title })]
+      : [h("button", { class: "crumb-up", text: n.title, onClick: () => void openNode(g, n) }), h("span", { class: "crumb-sep", text: "›" })],
+  );
+}
+
+/** Over the reading pane: that this review was split, or what is wrong
+ *  with the part or the group on screen. */
+function renderGroupNotes(g: Group | null): HTMLElement | "" {
+  const me = state.reviews.find((r) => r.path === state.activeReview);
+  const into = me?.split_into ? state.reviews.find((r) => r.path === me.split_into) : undefined;
   const notes: HTMLElement[] = [];
-  if (below) notes.push(h("div", { class: "stack-note bad", text: `This layer is built on ${layerLabel(below)}, which you rejected. What you approve here may change once that is fixed.` }));
-  for (const { below: b, above: a } of apart(layers)) {
-    notes.push(h("div", { class: "stack-note", text: `Layer ${a.layer} isn't built on layer ${b.layer} as it stands: layer ${b.layer} has changed and wasn't merged up, so layer ${a.layer} shows code that is no longer underneath it. Ask Claude to merge it up and restack.` }));
+  if (into) notes.push(h("div", { class: "group-note" }, "Split into ", h("button", { class: "linkish", text: `“${into.title}”`, onClick: () => void selectReview(into) }), ". This review is set aside while you use that one."));
+  if (g) {
+    const whole = onGroupPage(g);
+    for (const a of state.apart) if (whole || a.part === state.activeReview) notes.push(h("div", { class: "group-note warn", text: `${a.text} Claude has to merge it in and send it again.` }));
+    if (whole) for (const p of g.own ? g.problems : numberingProblems(g.parts)) notes.push(h("div", { class: "group-note warn", text: g.own ? `Sent wrong: ${p}.` : `The layers are numbered oddly: ${p}.` }));
   }
-  for (const p of numberingProblems(layers)) notes.push(h("div", { class: "stack-note", text: `The layers are numbered oddly: ${p}.` }));
+  return notes.length ? h("div", { class: "group-notes" }, ...notes) : "";
+}
+
+/** A group's own page, or that of a stack or bundle in it: why it is one,
+ *  and its parts. */
+function renderGroupPage(g: Group): HTMLElement {
+  const n = trail(g).at(-1)!;
+  const brief = n === g.root ? state.events.find((e) => e.kind === "brief") : undefined;
+  const item = (c: GroupPart): (HTMLElement | string)[] => {
+    const st = c.review ? partState(g, c.review) : null;
+    const size = c.review && state.sizes[c.review.path];
+    return [
+      // What stands between the part above and this one.
+      c.waitFor ? h("div", { class: "group-between", text: c.waitFor }) : "",
+      h(
+        "button",
+        { class: "group-item", onClick: () => void openNode(g, c) },
+        c.review ? statusDot(g, c.review) : h("span", { class: "part-dot fork" }),
+        h("span", { class: "group-item-text" }, h("span", { class: "group-item-title", text: c.title }), c.summary ? h("span", { class: "group-item-why", text: c.summary }) : "", size && !c.review!.decided ? h("span", { class: "review-size" }, ...sizeParts(size.added, size.removed)) : ""),
+        h("span", { class: `group-item-state${st ? toneOf(st.kind) : ""}`, text: c.review ? st!.text || (c.review.archived ? "Archived" : "To review") : `${leaves(c).length} parts · ${tally(g, leaves(c))}` }),
+      ),
+    ];
+  };
   return h(
     "div",
-    { class: "stack-bar" },
-    h(
+    { class: "diff-view group-page", "data-scroll": readingKey({ view2: "parts", chapter: 0, file: 0 }) },
+    h("h1", { text: n.title }),
+    brief?.summary ? prose(brief.summary, "group-why") : n.summary ? prose(n.summary, "group-why") : "",
+    n.kind === "bundle" ? h("p", { class: "group-order", text: "These don't depend on each other. Review and land them in any order." }) : "",
+    n.waitFor ? h("p", { class: "group-order link", text: `Before this lands: ${n.waitFor}` }) : "",
+    h("div", { class: "group-items" }, ...n.parts.flatMap(item)),
+  );
+}
+
+/** Under a part, before its verdict: what it sits on, and what a
+ *  rejection would hold back. */
+function partRelations(g: Group, me: ReviewSummary): HTMLElement[] {
+  const st = partState(g, me);
+  const on = partsOn(g, me);
+  const above = partsAbove(g, me);
+  const out: HTMLElement[] = [];
+  if (st.kind === "held") out.push(h("p", { class: "part-note bad", text: `${st.text}. This may change once that is fixed.` }));
+  else if (on.length) out.push(h("p", { class: "part-note", text: `Builds on ${names(on)}.` }));
+  for (const c of conditions(g, me)) out.push(h("p", { class: "part-note link", text: `Before this lands: ${c}` }));
+  if (above.length) out.push(h("p", { class: "part-note", text: `Rejecting this also holds back ${names(above)}.` }));
+  return out;
+}
+
+function nextButton(g: Group, from: string | null): HTMLElement | "" {
+  const next = nextPart(g, from);
+  return next ? h("button", { class: "btn", text: `Next: ${next.title}`, onClick: () => void selectReview(next) }) : "";
+}
+
+/** Under a part with a verdict: where that leaves it, and what's next. */
+function renderPartDecided(g: Group, me: ReviewSummary): HTMLElement {
+  const st = partState(g, me);
+  const above = partsAbove(g, me);
+  return h(
+    "div",
+    { class: "action-bar" },
+    h("p", { class: `part-note strong${toneOf(st.kind)}`, text: `${st.text}.` }),
+    ...(st.kind === "rejected" ? [] : conditions(g, me).map((c) => h("p", { class: "part-note link", text: `Before this lands: ${c}` }))),
+    st.kind === "rejected" && above.length ? h("p", { class: "part-note", text: `Holds back ${names(above)}.` }) : "",
+    nextButton(g, me.path) || h("button", { class: "btn", text: `Back to “${g.title}”`, onClick: () => void openNode(g, g.root) }),
+  );
+}
+
+/** Under a group's page: start reading, or approve what's left of it,
+ *  each part against its own pinned diff, after saying which. */
+function renderGroupActions(g: Group): HTMLElement {
+  const n = trail(g).at(-1)!;
+  const all = leaves(n);
+  const open = readable(g, all);
+  const ready = all.filter((r) => partState(g, r).kind === "ready").length;
+  const held = all.filter((r) => partState(g, r).kind === "held").length;
+  if (!open.length) {
+    return h(
       "div",
-      { class: "stack-row" },
-      h("span", { class: "stack-name", title: `${layers.length} reviews sent as one stack, read bottom up. Each layer has its own narrative, conversation and verdict.` }, h("span", { class: "stack-glyph", text: "☰" }), layers[0].stack ?? ""),
-      h("button", { class: "btn ghost small stack-prev", text: "‹", title: prev ? `Layer below: ${layerLabel(prev)}` : "This is the bottom layer", disabled: !prev, onClick: () => { if (prev) void openLayer(prev); } }),
-      renderStackSteps(layers, me?.path ?? null),
-      h("button", { class: "btn ghost small stack-next", text: "›", title: next ? `Layer above: ${layerLabel(next)}` : me ? "This is the top layer" : "", disabled: !next, onClick: () => { if (next) void openLayer(next); } }),
-      h("button", {
-        class: `toggle-btn stack-whole${state.wholeStack ? " active" : ""}`,
-        text: "Whole stack",
-        title: state.wholeStack
-          ? "Back to the layer you were reading"
-          : ends
-            ? `Everything the stack changes in one diff: layer ${layers[0].layer}'s base to layer ${layers[layers.length - 1].layer}'s head`
-            : "Ready once the bottom and top layers are pinned, a few seconds after they arrive",
-        disabled: !state.wholeStack && !ends,
-        onClick: () => void (state.wholeStack ? leaveWholeStack() : enterWholeStack()),
-      }),
-    ),
-    ...notes,
-  );
-}
-
-/** Under the whole stack's diff, in place of a verdict. */
-function renderWholeStackFoot(): HTMLElement {
-  const back = state.reviews.find((r) => r.path === state.wholeStack?.back);
-  return h(
-    "div",
-    { class: "stack-foot" },
-    h("p", { class: "muted", text: "This is where the whole stack ends up. Each layer is approved or rejected on its own page." }),
-    back ? h("button", { class: "btn small", text: `Back to ${layerLabel(back)}`, onClick: () => void leaveWholeStack() }) : "",
-  );
-}
-
-/** Approve every layer still waiting, each against its own pinned diff,
- *  after saying which. Offered on any layer of a stack with more than
- *  one layer waiting, or one waiting besides this one. */
-function renderApproveAll(): HTMLElement | "" {
-  const layers = stackLayers();
-  // A layer put away is the reviewer's to bring back, not to approve in passing.
-  const waiting = layers.filter((r) => !r.decided && !r.archived && !(r.path === state.activeReview && state.decided));
-  if (layers.length < 2 || !waiting.length || (waiting.length === 1 && waiting[0].path === state.activeReview)) return "";
-  const rejected = layers.find((r) => r.verdict === "rejected");
-  const split = apart(layers)[0];
-  const why = rejected
-    ? `Layer ${rejected.layer} was rejected.`
-    : split
-      ? `Layer ${split.above.layer} isn't built on layer ${split.below.layer} as it stands.`
-      : waiting.some((r) => !r.pin)
-        ? `Layer ${waiting.find((r) => !r.pin)!.layer} isn't pinned yet.`
-        : "";
-  const askBtn = h("button", {
-    class: "btn small approve-all",
-    text: `Approve all ${waiting.length} waiting layer${waiting.length === 1 ? "" : "s"}…`,
-    disabled: state.submitting || !!why,
-    title: why ? `${why} The stack can't be approved as a whole; decide the layers one by one.` : "Approve every layer that has no verdict yet. Each verdict names that layer's own pinned diff.",
-    onClick: () => { state.confirmApproveAll = true; render(); document.querySelector<HTMLElement>(".approve-all-cancel")?.focus(); },
-  });
-  if (!state.confirmApproveAll || why) return h("div", { class: "approve-all-row" }, askBtn, why ? h("span", { class: "approve-all-why muted", text: why }) : "");
+      { class: "action-bar" },
+      h("p", { class: `part-note strong${ready === all.length ? " ok" : ""}`, text: `${ready} of ${all.length} ready to land.` }),
+      held ? h("p", { class: "part-note bad", text: `${held} held back by a rejection.` }) : "",
+      nextButton(g, null),
+    );
+  }
+  const why = !g.own && wholeRevision(g) !== state.revision ? "Still loading these as they stand."
+    : state.apart.some((a) => open.some((r) => r.path === a.part)) ? "Some parts no longer fit together." : open.some((r) => !r.pin && !r.repos?.length) ? "Still being pinned; a few seconds." : "";
   const cancel = () => { state.confirmApproveAll = false; render(); document.querySelector<HTMLElement>(".approve-all")?.focus(); };
+  const label = open.length === 1 ? "Approve the last one" : `Approve all ${open.length}`;
+  if (state.confirmApproveAll && !why) {
+    return h(
+      "div",
+      { class: "action-bar approve-all-confirm", role: "group", "aria-label": label, onKeyDown: (e) => { if ((e as KeyboardEvent).key === "Escape") { e.preventDefault(); e.stopPropagation(); cancel(); } } },
+      h("p", { text: `Approve ${open.length === 1 ? "this" : `these ${open.length}`}, as they stand now?` }),
+      h("ul", {}, ...open.map((r) => h("li", { text: layerLabel(r) }))),
+      h(
+        "div",
+        { class: "action-row" },
+        h("button", { class: "btn approve-all-cancel", text: "Cancel", onClick: cancel }),
+        h("button", { class: "btn primary", text: label, disabled: state.submitting, onClick: () => void approveAll(open) }),
+      ),
+    );
+  }
   return h(
     "div",
-    { class: "approve-all-confirm", role: "group", "aria-label": "Approve every layer", onKeyDown: (e) => { if ((e as KeyboardEvent).key === "Escape") { e.preventDefault(); e.stopPropagation(); cancel(); } } },
-    h("p", { text: `Approve ${waiting.length === 1 ? "this layer" : `these ${waiting.length} layers`}, each as it is pinned now:` }),
-    h("ul", {}, ...waiting.map((r) => h("li", { text: layerLabel(r) }))),
+    { class: "action-bar" },
+    h("p", { class: "part-note", text: `${tally(g, all)}.${held ? ` ${held} held back by a rejection.` : ""}` }),
+    why ? h("p", { class: "part-note link", text: `${why} Read them one by one, or wait to approve them together.` }) : "",
     h(
       "div",
-      { class: "approve-all-actions" },
-      h("button", { class: "btn small primary", text: waiting.length === 1 ? "Approve it" : `Approve ${waiting.length} layers`, disabled: state.submitting, onClick: () => void approveAll() }),
-      h("button", { class: "btn small ghost approve-all-cancel", text: "Cancel", onClick: cancel }),
+      { class: "action-row" },
+      h("button", { class: "btn", text: "Start", title: `Opens “${open[0].title}”`, onClick: () => void selectReview(open[0]) }),
+      h("button", { class: "btn primary approve-all", text: `${label}…`, disabled: state.submitting || !!why, onClick: () => { state.confirmApproveAll = true; render(); document.querySelector<HTMLElement>(".approve-all-cancel")?.focus(); } }),
     ),
   );
 }
 
-async function approveAll(): Promise<void> {
+async function approveAll(parts: ReviewSummary[]): Promise<void> {
   state.submitting = true;
   state.error = null;
   render();
   try {
-    const before = stackLayers();
-    const list = await approveStack();
-    // The verdicts are news to no one; only the layers just decided.
-    for (const r of list) if (before.some((l) => l.path === r.path && !l.decided) && r.decided) state.seenEvents.set(r.path, r.spoken);
+    const list = await approveStack(state.wholeStack?.back ?? state.activeReview!, parts.map((r) => r.path));
+    // The verdicts are news to no one; only the parts just decided.
+    for (const r of list) if (r.decided && parts.some((p) => p.path === r.path)) state.seenEvents.set(r.path, r.spoken);
     state.reviews = list;
     state.confirmApproveAll = false;
-    const me = list.find((r) => r.path === state.activeReview);
-    if (me?.verdict) state.decided = me.verdict;
-    if (state.session) state.events = visibleEvents(await sessionEvents());
-    notice("Every layer of the stack is approved");
   } catch (e) {
     state.error = String(e);
   } finally {
@@ -3220,6 +3409,8 @@ function renderInbox(): HTMLElement {
     // Nothing of a deleted review is remembered: leave it before opening
     // the next, so its place isn't saved back.
     if (wasOpen) state.activeReview = null;
+    const behind = state.wholeStack?.back === r.path;
+    const layer = openGroup()?.parts.find((x) => x.path !== r.path);
     try {
       state.reviews = await deleteReview(r.path);
     } catch (e) {
@@ -3237,7 +3428,12 @@ function renderInbox(): HTMLElement {
     if (state.place.review === r.path) state.place.review = null;
     void savePlace(state.place);
     state.confirmDelete = null;
-    if (wasOpen) {
+    // The page of a stack is held by one of its layers: another will do.
+    if (behind && layer) {
+      state.wholeStack = { back: layer.path };
+      void syncWholeStack();
+    } else if (behind) state.wholeStack = null;
+    if (wasOpen || (behind && !layer)) {
       // Nothing is left to show; open what is waiting, or start afresh.
       const next = state.reviews.find((x) => !x.archived && !x.decided) ?? state.reviews.find((x) => !x.archived);
       if (next) {
@@ -3265,41 +3461,41 @@ function renderInbox(): HTMLElement {
       ),
     );
 
-  // A stack: one row standing for every layer, opening on the layer to
-  // read next, with the layers in order under it, each with its verdict.
+  // A group or a stack: one row standing for every part, a dot for each,
+  // opening on its own page.
   const stackRow = (entry: ReviewSummary) => {
     const layers = entry.layers ?? [];
-    const open = firstToRead(layers);
+    const g = groupFor(state.reviews, entry.path);
     const waiting = layers.filter((r) => !r.decided);
-    const sized = waiting.map((r) => state.sizes[r.path]).filter(Boolean);
-    const here = layers.some((r) => r.path === state.activeReview);
+    const sized = entry.group && state.sizes[entry.path] ? [state.sizes[entry.path]] : waiting.map((r) => state.sizes[r.path]).filter(Boolean);
+    const here = !!g && openGroup()?.root.title === g.title && openGroup()?.parts[0]?.path === g.parts[0]?.path;
     return [
       h(
         "div",
         { class: `review-row stack-entry${here ? " active" : ""}${entry.decided ? " decided" : ""}` },
         h(
           "button",
-          { class: "review-open", title: `Opens ${layerLabel(open)}`, onClick: () => void selectReview(open) },
-          h("div", { class: "review-title" }, h("span", { class: "stack-glyph", text: "☰" }), entry.title),
+          { class: "review-open", onClick: () => void (g ? openNode(g, g.root) : selectReview(entry)) },
+          h("div", { class: "review-title", text: entry.title }),
           h(
             "div",
             { class: "review-meta" },
-            h("span", { class: "review-layers", text: `${layers.length} layer${layers.length === 1 ? "" : "s"}` }),
+            h("span", { class: "review-layers", text: g ? tally(g, layers) : "Nothing to review" }),
             entry.repo && grouping !== "project" ? h("span", { class: "review-repo", text: projectName(entry.repo) }) : "",
             h("span", { class: "review-age", text: ago(entry.last_at_ms) }),
           ),
-          sized.length
-            ? h("div", { class: "review-size", title: "The layers still waiting, added up" }, ...sizeParts(sized.reduce((n, x) => n + x.added, 0), sized.reduce((n, x) => n + x.removed, 0)))
+          g ? h("div", { class: "part-dots", role: "img", "aria-label": layers.map((r) => `${r.title}: ${partState(g, r).text || "to review"}`).join("; ") }, ...layers.map((r) => h("i", { class: `part-dot ${partState(g, r).kind}`, title: [r.title, partState(g, r).text].filter(Boolean).join(": ") }))) : "",
+          !entry.decided && sized.length
+            ? h("div", { class: "review-size" }, ...sizeParts(sized.reduce((n, x) => n + x.added, 0), sized.reduce((n, x) => n + x.removed, 0)))
             : "",
         ),
         h("button", {
           class: "review-archive",
           text: "Archive",
-          title: "Put every layer away without approving or rejecting. A layer comes back if Claude says anything more in it.",
-          onClick: () => void (async () => { for (const r of layers) await archive(r, true); })(),
+          title: "Put every part away without approving or rejecting. It comes back if Claude says anything more.",
+          onClick: () => void (async () => { for (const r of entry.group ? [...layers, entry] : layers) await archive(r, true); })(),
         }),
       ),
-      renderStackSteps(layers, state.activeReview),
     ];
   };
 
@@ -3308,12 +3504,13 @@ function renderInbox(): HTMLElement {
   const row = (r: ReviewSummary): (HTMLElement | string)[] => r.layers ? stackRow(r) : [
     h(
       "div",
-      { class: `review-row${state.activeReview === r.path ? " active" : ""}${r.decided ? " decided" : ""}${r.archived ? " archived" : ""}` },
+      { class: `review-row${state.activeReview === r.path ? " active" : ""}${r.decided || setAside(r) ? " decided" : ""}${r.archived ? " archived" : ""}` },
       h(
         "button",
         { class: "review-open", title: r.path, onClick: () => void selectReview(r) },
-        // A layer listed on its own (archived) says which stack it is of.
-        h("div", { class: "review-title", text: r.stack && r.layer ? `${r.stack} · ${layerLabel(r)}` : r.title }),
+        // A part listed on its own (archived) says what it is a part of.
+        h("div", { class: "review-title", text: r.in_group ? `${titleOf(r.in_group)} · ${r.title}` : r.stack && r.layer ? `${r.stack} · ${layerLabel(r)}` : r.title }),
+        setAside(r) ? h("div", { class: "review-split", text: `Split into “${titleOf(r.split_into!)}”` }) : "",
         h(
           "div",
           { class: "review-meta" },
@@ -3428,8 +3625,10 @@ function renderInbox(): HTMLElement {
  *  Back is how a jump stops being a commitment: follow a thread to its
  *  line in chapter one, then return to the exact spot in chapter four. */
 function renderModeBar(): HTMLElement | string {
-  if (!state.session) return "";
-  const cov = state.bundle?.coverage;
+  const g = openGroup();
+  const onGroup = !!g && onGroupPage(g);
+  if (!state.session && !onGroup) return "";
+  const cov = state.view2 === "parts" ? undefined : state.bundle?.coverage;
   const complete = !!cov && cov.unbundled.length === 0 && cov.phantom.length === 0;
   return h(
     "div",
@@ -3440,7 +3639,21 @@ function renderModeBar(): HTMLElement | string {
       h("button", { class: "btn ghost small nav-btn", text: "←", title: "Back (⌘[)", disabled: !nav.back.length, onClick: navBack }),
       h("button", { class: "btn ghost small nav-btn", text: "→", title: "Forward (⌘])", disabled: !nav.forward.length, onClick: navForward }),
     ),
-    state.bundle
+    onGroup
+      ? h(
+          "div",
+          { class: "toggle-group" },
+          h("button", { class: `toggle-btn${state.view2 === "parts" ? " active" : ""}`, text: "Parts", onClick: () => setView("parts") }),
+          h("button", {
+            class: `toggle-btn${state.view2 !== "parts" ? " active" : ""}`,
+            text: "Everything together",
+            title: state.files.length ? "Every part's changes as one diff" : "Ready once the parts are pinned, a few seconds after they arrive",
+            disabled: !state.files.length,
+            onClick: () => { if (state.view2 === "parts") setView(state.bundle ? "narrative" : "files"); },
+          }),
+        )
+      : "",
+    state.bundle && state.view2 !== "parts"
       ? h(
           "div",
           { class: "toggle-group" },
@@ -3472,22 +3685,34 @@ function renderBrief(): HTMLElement | string {
 function renderToc(): HTMLElement | string {
   const chapters = state.bundle?.chapters ?? [];
   if (!chapters.length) return "";
-  const read = state.chapterStates.filter((c) => c.mark === "ok").length;
   const concerns = state.chapterStates.filter((c) => c.mark === "concern").length;
 
   return h(
     "nav",
     { class: "toc" },
-    h(
+    tocHead(),
+    h("div", { class: "toc-list", "data-scroll": scrollKey("toc-list") }, ...tocRows()),
+    concerns ? h("div", { class: "toc-concerns", text: `${concerns} flagged` }) : "",
+    splitFoot(),
+  );
+}
+
+/** How far into the chapters, and what is open. */
+function tocHead(): HTMLElement {
+  const chapters = state.bundle?.chapters ?? [];
+  const read = state.chapterStates.filter((c) => c.mark === "ok").length;
+  return h(
       "div",
       { class: "toc-head" },
       h("span", { class: "toc-progress", text: `${read} of ${chapters.length} read` }),
       openCount() ? h("button", { class: "toc-open-count", text: `${openCount()} open`, title: `${openCount()} thread${openCount() === 1 ? "" : "s"} you have not resolved. Opens the first.`, onClick: openFirstOpenThread }) : "",
       h("span", { class: "toc-keys", text: "[ ]" , title: "Step between chapters" }),
-    ),
-    h(
-      "div",
-      { class: "toc-list", "data-scroll": scrollKey("toc-list") },
+  );
+}
+
+function tocRows(): (HTMLElement | string)[] {
+  const chapters = state.bundle?.chapters ?? [];
+  return [
       ...chapters.flatMap((ch, i) => {
         const st = state.chapterStates[i];
         const runs = runsOf(ch.hunks, state.files);
@@ -3524,7 +3749,7 @@ function renderToc(): HTMLElement | string {
         // hunks at once would bury the chapters, which are the way through.
         return [row, active ? renderOutline(runs, true) : ""];
       }),
-      state.bundle && state.bundle.coverage.unbundled.length
+      ...(state.bundle && state.bundle.coverage.unbundled.length
         ? [
             h(
               "button",
@@ -3542,19 +3767,18 @@ function renderToc(): HTMLElement | string {
             ),
             state.activeChapter === chapters.length ? renderOutline(runsOf(state.bundle.coverage.unbundled, state.files), true) : "",
           ]
-        : "",
-    ),
-    concerns
-      ? h("div", { class: "toc-concerns", text: `${concerns} flagged` })
-      : "",
-    canAskSplit()
-      ? h(
-          "div",
-          { class: "toc-foot" },
-          h("button", { class: "btn ghost small ask-split", text: "Ask for a split…", title: "Ask Claude how to break this into smaller changes", onClick: openSplit }),
-        )
-      : "",
-  );
+        : []),
+  ];
+}
+
+function splitFoot(): HTMLElement | "" {
+  return canAskSplit()
+    ? h(
+        "div",
+        { class: "toc-foot" },
+        h("button", { class: "btn ghost small ask-split", text: "Ask for a split…", title: "Ask Claude how to break this into smaller changes", onClick: openSplit }),
+      )
+    : "";
 }
 
 /** Keep Tab inside a dialog: from its last control to its first, and
@@ -3575,7 +3799,9 @@ const splitKey = () => `split|${state.activeReview ?? ""}`;
  *  knows of those, and drops one that a revision has reopened. */
 function canAskSplit(): boolean {
   const at = state.activeReview;
-  return !!at && !isSample(at) && !state.decided && !state.reviews.find((r) => r.path === at)?.decided;
+  const r = state.reviews.find((x) => x.path === at);
+  // A group is split already; ask on the part that's still too big.
+  return !!at && !isSample(at) && !state.decided && !r?.decided && !r?.group;
 }
 const splitOpen = () => state.splitAsk != null && state.splitAsk === state.activeReview && canAskSplit();
 
@@ -3609,11 +3835,10 @@ async function sendSplit(): Promise<void> {
   render();
 }
 
-/** What the request is about: in a stack, the layer on screen, whatever
+/** What the request is about: in a group, the part on screen, whatever
  *  the message box's "For" says. */
 function splitSubject(): string {
-  const layer = stackLayers().length > 1 ? stackLayers().find((r) => r.path === state.activeReview) : undefined;
-  return layer ? `${layerLabel(layer)} (this layer only)` : currentReviewTitle();
+  return openGroup() ? `${currentReviewTitle()} (this part only)` : currentReviewTitle();
 }
 
 /** Asking the agent to split the change. Threshold only sends a message:
@@ -3721,7 +3946,11 @@ function jumpToAnchor(note: SessionEvent): void {
   const before = nav.back.length;
   if (note.chapter) {
     const i = (state.bundle?.chapters ?? []).findIndex((c) => c.title === note.chapter);
-    if (i >= 0) jumpToChapter(i);
+    if (i >= 0) return jumpToChapter(i);
+    // On a group, a note about one stack or bundle in it.
+    const g = openGroup();
+    const node = g && pathTo(g.root, (n) => !n.review && n.title === note.chapter).pop();
+    if (g && node) void openNode(g, node);
     return;
   }
   const at = placeOf(note);
@@ -4480,6 +4709,9 @@ function renderChannel(): HTMLElement {
     }
   }
 
+  const g = openGroup();
+  const inside = g && onGroupPage(g) && state.view2 === "parts" && state.groupNode ? trail(g).at(-1)!.title : null;
+  const about = noteTargetFor("global") ? targetLabel(noteTargetFor("global")!) : inside ? `“${inside}”` : !g ? "the whole change" : onGroupPage(g) ? `“${g.title}”` : "this part";
   const nextUnread = () => {
     const first = unreadRoots[0];
     if (first) openChatThread(first.seq);
@@ -4491,7 +4723,7 @@ function renderChannel(): HTMLElement {
     h(
       "div",
       { class: "chat-head" },
-      h("span", { class: "thread-title", text: "Conversation" }),
+      h("span", { class: "thread-title", text: !g ? "Conversation" : onGroupPage(g) ? `Conversation about “${g.title}”` : "Conversation about this part" }),
       h(
         "span",
         { class: "chat-head-meta" },
@@ -4504,13 +4736,16 @@ function renderChannel(): HTMLElement {
       "div",
       { class: "chat-scroll", "data-scroll": scrollKey("channel"), "data-stick": "bottom" },
       state.history.length ? renderEarlier(state.history) : "",
+      g?.splitFrom && onGroupPage(g)
+        ? h("div", { class: "split-from" }, "Split from ", h("button", { class: "linkish", text: `“${g.splitFrom.title}”`, onClick: () => void selectReview(g.splitFrom!) }), ". That review is set aside while you use this one.")
+        : "",
       ...items,
       conversations.length ? "" : h("div", { class: "thread-empty", text: "No conversations yet. Click a line or a chapter's Comment to start one, or write below about the change as a whole." }),
     ),
     h(
       "div",
       { class: "chat-foot" },
-      composer("global", noteTargetFor("global") ? `Message Claude about ${layerLabel(noteTargetFor("global")!)}…` : "Message Claude about the whole change…", 2, () => void submitNote("global"), () => (document.activeElement as HTMLElement | null)?.blur()),
+      composer("global", `Message Claude about ${about}…`, 2, () => void submitNote("global", inside ? { chapter: inside } : {}), () => (document.activeElement as HTMLElement | null)?.blur()),
       layerPicker("global"),
     ),
   );
@@ -4599,15 +4834,21 @@ function renderChatThread(rootSeq: number): HTMLElement {
 }
 
 function renderActionBar(): HTMLElement {
-  if (state.wholeStack) return renderWholeStackFoot();
+  const g = openGroup();
+  if (g && onGroupPage(g)) return renderGroupActions(g);
+  // A stack's page has no verdict of its own, whatever became of the stack.
+  if (state.wholeStack) return h("div", { class: "action-bar" });
+  const me = g?.parts.find((r) => r.path === state.activeReview);
   if (state.decided) {
-    const verdict = h("div", { class: `decided decided-${state.decided}`, text: state.decided === "approved" ? "Approved" : "Rejected" });
-    const all = renderApproveAll();
-    return all ? h("div", { class: "decided-wrap" }, verdict, all) : verdict;
+    // The verdict just given, before the list has caught up with it.
+    const now = g && me ? groupFor(state.reviews.map((r) => (r.path === me.path ? { ...r, decided: true, verdict: state.decided } : r)), me.path) : null;
+    if (now && me) return renderPartDecided(now, now.parts.find((r) => r.path === me.path)!);
+    return h("div", { class: `decided decided-${state.decided}`, text: state.decided === "approved" ? "Approved" : "Rejected" });
   }
   return h(
     "div",
     { class: "action-bar" },
+    ...(g && me ? partRelations(g, me) : []),
     // Counted, not enforced: approving with a question left open is the
     // reviewer's call, and they should make it knowing the number.
     openQuestionList().length
@@ -4628,7 +4869,6 @@ function renderActionBar(): HTMLElement {
       h("button", { class: "btn danger", text: "Reject", disabled: state.submitting, onClick: () => { if (state.reason.trim()) void submitDecision("rejected"); else { state.error = "A rejection needs a reason."; render(); } } }),
       h("button", { class: "btn primary", text: "Approve", disabled: state.submitting, onClick: () => void submitDecision("approved") }),
     ),
-    renderApproveAll(),
   );
 }
 
@@ -4828,25 +5068,17 @@ function render(): void {
     "header",
     { class: "bar" },
     h("div", { class: "brand" }, h("span", { class: "brand-mark" }), h("span", { class: "brand-name", text: "Threshold" })),
-    state.activeReview
+    state.activeReview || state.wholeStack
       ? h(
           "div",
           { class: "crumb" },
-          h("span", { class: "crumb-title", text: currentReviewTitle() }),
+          ...crumbTitle(),
           state.repoPath ? h("span", { class: "crumb-repo", text: state.repos.length ? reposLabel(state.repos.map((r) => r.name)) : state.repoPath.split("/").pop() ?? "" }) : "",
           crumbSize(),
         )
-      : state.wholeStack
-        ? h(
-            "div",
-            { class: "crumb" },
-            h("span", { class: "crumb-title", text: `${stackLayers()[0]?.stack ?? "Stack"} · the whole stack` }),
-            state.repoPath ? h("span", { class: "crumb-repo", text: state.repos.length ? reposLabel(state.repos.map((r) => r.name)) : state.repoPath.split("/").pop() ?? "" }) : "",
-            crumbSize(),
-          )
-        : state.repoPath
-          ? h("div", { class: "crumb" }, h("div", { class: "repo-path muted", text: state.repoPath }), crumbSize())
-          : "",
+      : state.repoPath
+        ? h("div", { class: "crumb" }, h("div", { class: "repo-path muted", text: state.repoPath }), crumbSize())
+        : "",
     // Working tree, staged and the revision field are for reading a repo
     // yourself (File ▸ Open Folder…). Inside an agent's review they would
     // only swap out the diff the review is about.
@@ -4905,11 +5137,13 @@ function render(): void {
   );
 
   let body: HTMLElement;
+  const group = openGroup();
+  const partsPage = !!group && onGroupPage(group) && state.view2 === "parts";
   if (state.view === "history") {
     body = renderHistory();
   } else if (state.view === "phone") {
     body = renderPhone();
-  } else if (!state.repoPath) {
+  } else if (!state.repoPath && !partsPage) {
     // An empty screen is a place to say what to do next. Which thing to
     // say depends on whether anything is actually waiting.
     // Until a real review has ever arrived, that is how to get one.
@@ -4923,7 +5157,7 @@ function render(): void {
             ? h("div", {}, h("p", { text: `${waiting} review${waiting === 1 ? "" : "s"} waiting on you.` }), h("p", { class: "muted", text: "Pick one on the left." }))
             : h("div", {}, h("p", { text: "Nothing waiting." }), h("p", { class: "muted", text: "Your agent puts reviews in ~/.threshold/reviews." })),
         );
-  } else if (!state.summary || state.files.length === 0) {
+  } else if ((!state.summary || state.files.length === 0) && !partsPage) {
     const what = state.revision ? `changes in ${state.revision}` : state.staged ? "staged changes" : "working-tree changes";
     body = h("div", { class: "empty-state muted", text: state.loading ? "Loading…" : `No ${what}.` });
   } else {
@@ -4938,7 +5172,7 @@ function render(): void {
       // rail would be 340px of empty column. It is dropped entirely and
       // the same two things become a footer under the diff, which is the
       // shape this screen had before an agent was ever involved.
-      state.session
+      state.session || group
         ? h(
             "div",
             { class: "layout" },
@@ -4949,8 +5183,9 @@ function render(): void {
               // The navigator swaps with the view: files have a file
               // list, the narrative has a table of contents. Same slot,
               // same job — know where you are, jump somewhere else.
-              state.view2 === "narrative" ? renderToc() : renderFileList(),
-              h("div", { class: "reading" }, renderStackBar(), renderDrift(), renderModeBar(), state.view2 === "narrative" ? renderNarrative() : renderDiffView()),
+              // In a group, both unfold inside its outline.
+              group ? renderGroupOutline(group) : state.view2 === "narrative" ? renderToc() : renderFileList(),
+              h("div", { class: "reading" }, renderGroupNotes(group), renderDrift(), renderModeBar(), partsPage ? renderGroupPage(group) : state.view2 === "narrative" ? renderNarrative() : renderDiffView()),
               // Inside the review pane, so it covers the code and not the
               // conversation beside it.
               renderThreadModal(),
@@ -4959,16 +5194,17 @@ function render(): void {
             h(
               "div",
               { class: "rail" },
-              renderChat(),
-              renderFacts(state.summary),
+              state.session ? renderChat() : h("div", { class: "chat" }, h("div", { class: "chat-scroll" }, h("div", { class: "thread-empty", text: "Each part has its own conversation. Open one to write to Claude about it." }))),
+              // Of everything together, so only while that is on screen.
+              state.summary && !partsPage ? renderFacts(state.summary) : "",
               renderActionBar(),
             ),
           )
         : h(
             "div",
             { class: "solo" },
-            h("div", { class: "main-col" }, renderFind(), renderFileList(), h("div", { class: "reading" }, renderStackBar(), renderDrift(), renderDiffView())),
-            h("div", { class: "footer" }, renderFacts(state.summary), renderActionBar()),
+            h("div", { class: "main-col" }, renderFind(), renderFileList(), h("div", { class: "reading" }, renderDrift(), renderDiffView())),
+            h("div", { class: "footer" }, state.summary ? renderFacts(state.summary) : "", renderActionBar()),
           ),
     );
   }
@@ -5009,6 +5245,7 @@ function render(): void {
       if (pane) scroll.record(pane);
     }
   }
+  drawOutlineLines();
   if (cardFor && !cardFor.isConnected) hideCard();
   scroll.restore(regions());
   drafts.restore(fields());
@@ -5044,6 +5281,7 @@ async function init(): Promise<void> {
   };
   void checkUpdate();
   setInterval(() => void checkUpdate(), 30_000);
+  void listen("update-ready", () => void checkUpdate());
   state.place = await loadPlace();
   state.place.read ??= {};
   await initNotifications();
@@ -5073,7 +5311,8 @@ async function init(): Promise<void> {
         if (!knew.has(r.path)) {
           // Brand new, provided it is not simply the first time we have
           // looked: an empty log gets a title once its brief lands.
-          if (r.spoken > 0) toast("New review", r.title, { review: r.path, thread: null });
+          // A group says so once, for all its parts.
+          if (r.spoken > 0 && !(r.in_group && !knew.has(r.in_group))) toast("New review", r.group ? `${r.title} (${r.group.reviews.length} parts)` : r.title, { review: r.path, thread: null });
         } else if (before != null && r.spoken > before && r.path !== state.activeReview) {
           // Updated while you were elsewhere. The open review is covered
           // by session-changed, which can say what actually arrived.
@@ -5194,6 +5433,12 @@ async function init(): Promise<void> {
 /** Put back whatever was being read: the review named at launch, else a
  *  folder opened by hand if that was last, else the last review. */
 async function reopen(session: boolean, repo: string | null): Promise<void> {
+  const layer = state.reviews.find((r) => r.path === state.place.ui?.stack);
+  const stack = layer && groupFor(state.reviews, layer.path);
+  if (!session && !repo && stack && !stack.own) {
+    await enterWholeStack(stack);
+    return;
+  }
   const folder = state.place.ui?.folder;
   if (!session && !repo && folder?.repo) {
     state.staged = folder.staged;
@@ -5210,11 +5455,15 @@ async function reopen(session: boolean, repo: string | null): Promise<void> {
     state.activeChapter = state.place.chapter[state.activeReview] ?? 0;
     const m = state.place.mode[state.activeReview];
     if (m === "files" || m === "narrative") state.view2 = m;
+    const g = openGroup();
+    if (g && onGroupPage(g)) state.view2 = "parts";
+    void refreshApart();
   }
   if (repo) await loadFor(repo);
 }
 
 let spyFrame = 0;
+window.addEventListener("resize", () => drawOutlineLines());
 
 // Scrolling is continuous; writing on every pixel is not. Persist once
 // things have settled instead.

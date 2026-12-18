@@ -86,7 +86,7 @@ export interface SessionEvent {
   at_ms: number;
   from: Author;
   revision: string | null;
-  kind: "brief" | "note" | "reply" | "revised" | "verdict" | "bundle" | "diagnostic" | "pinned" | "resolved" | "question" | "settled" | "ack";
+  kind: "brief" | "note" | "reply" | "revised" | "verdict" | "bundle" | "group" | "diagnostic" | "pinned" | "resolved" | "question" | "settled" | "ack";
   // ack: how far Claude has got with the reviewer's notes named in `of`
   state?: AckState;
   of?: number[];
@@ -154,6 +154,24 @@ export interface BundlePayload { chapters: Chapter[]; coverage: Coverage }
 export const loadBundle = (path: string, staged: boolean, revision: string | null) =>
   invoke<BundlePayload | null>("load_bundle", { path, staged, revision });
 
+/** A part of a group as the backend resolved it; file names, not paths. */
+export interface GroupNode {
+  kind: "review" | "stack" | "bundle";
+  review: string | null;
+  title: string | null;
+  summary: string | null;
+  wait_for: string | null;
+  needs: string[];
+  parts: GroupNode[];
+}
+export interface GroupShape {
+  root: GroupNode;
+  split_from: string | null;
+  reviews: string[];
+  builds_on: Record<string, string[]>;
+  problems: string[];
+}
+
 export interface ReviewSummary {
   path: string;
   title: string;
@@ -176,6 +194,12 @@ export interface ReviewSummary {
   pin?: Pin | null;
   /** For a review across several repos, their names; `repo` is then null. */
   repos?: string[];
+  /** For a group's own log, its shape: see group.ts. */
+  group?: GroupShape | null;
+  /** The log of the group this review is a part of. */
+  in_group?: string | null;
+  /** The log of the group this review was split into. */
+  split_into?: string | null;
   /** Filled in by the inbox for the one entry that stands for a stack:
    *  its layers, bottom first. Never sent by the backend. */
   layers?: ReviewSummary[];
@@ -208,6 +232,9 @@ export interface UiPlace {
   show_inbox?: boolean;
   deleted_open?: boolean;
   /** A repo opened by hand rather than a review, with how it was diffed. */
+  /** A layer of the stack whose page was open, when the stack has no log
+   *  of its own to reopen. */
+  stack?: string | null;
   folder?: { repo: string; staged: boolean; revision: string } | null;
   /** Per review: the file selected in the files view, by path. */
   file?: Record<string, string>;
@@ -244,7 +271,10 @@ export interface DiffSize { files: number; added: number; removed: number }
 export const reviewSizes = () => invoke<Record<string, DiffSize>>("review_sizes");
 /** Approve every layer of the open review's stack that has no verdict
  *  yet, each with its own pinned diff's digest. Returns the list. */
-export const approveStack = () => invoke<ReviewSummary[]>("approve_stack");
+export const approveStack = (review: string, only: string[]) => invoke<ReviewSummary[]>("approve_stack", { review, only });
+/** A part that no longer starts from something it builds on, and why. */
+export interface Apart { part: string; text: string }
+export const apartParts = (review: string) => invoke<Apart[]>("apart_parts", { review });
 /** Where a note written on one layer of a stack is about, when it is
  *  about a line. */
 export interface About { file: string; line: number; content: string | null }

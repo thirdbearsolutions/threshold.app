@@ -49,9 +49,10 @@ function latest(reviews: ReviewSummary[]): number {
   return Math.max(...reviews.map((r) => r.last_at_ms));
 }
 
-/** Waiting before decided, then newest first. */
+/** Waiting, then set aside, then decided; newest first in each. */
 function waitingFirst(a: ReviewSummary, b: ReviewSummary): number {
-  return Number(a.decided) - Number(b.decided) || newestFirst(a, b);
+  const rank = (r: ReviewSummary) => (r.decided ? 2 : setAside(r) ? 1 : 0);
+  return rank(a) - rank(b) || newestFirst(a, b);
 }
 
 /** The projects in a view, with how many reviews each has there, by name. */
@@ -100,10 +101,12 @@ export function arrange(reviews: ReviewSummary[], view: InboxView, grouping: Gro
   if (view === "archived") {
     return shown.length ? [{ key: "archived", title: `Archived · ${shown.length}`, reviews: [...shown].sort(newestFirst) }] : [];
   }
-  const waiting = shown.filter((r) => !r.decided).sort(newestFirst);
+  const waiting = shown.filter((r) => !r.decided && !setAside(r)).sort(newestFirst);
+  const aside = shown.filter(setAside).sort(newestFirst);
   const decided = shown.filter((r) => r.decided).sort(newestFirst);
   const out: Section[] = [];
   if (waiting.length) out.push({ key: "waiting", title: `Waiting · ${waiting.length}`, reviews: waiting });
+  if (aside.length) out.push({ key: "aside", title: "Set aside", reviews: aside });
   if (decided.length) out.push({ key: "decided", title: "Decided", reviews: decided });
   return out;
 }
@@ -115,9 +118,8 @@ export function arrange(reviews: ReviewSummary[], view: InboxView, grouping: Gro
 // own `layer`, from 1 at the bottom. Every layer is still a whole review,
 // with its own pin, narrative, flags, threads and verdict. What is here is
 // what only exists across layers: which reviews make one stack, the one
-// entry that stands for it in the list, and what one layer says about
-// another (a rejected layer beneath, a layer that no longer sits on the
-// one below).
+// entry that stands for it in the list. A group (group.ts) has a log of
+// its own instead, and folds into one entry the same way.
 
 /** One stack is one name in one repo: the same name in two repos is two. */
 function stackKey(r: ReviewSummary): string | null {
@@ -145,27 +147,6 @@ export function layerLabel(r: ReviewSummary): string {
   return r.layer ? `Layer ${r.layer} · ${r.title}` : r.title;
 }
 
-/** The lowest rejected layer under `path`: what the layer on screen is
- *  built on and the reviewer has already turned down. */
-export function rejectedBelow(layers: ReviewSummary[], path: string): ReviewSummary | null {
-  const i = layers.findIndex((r) => r.path === path);
-  return layers.slice(0, Math.max(0, i)).find((r) => r.verdict === "rejected") ?? null;
-}
-
-/** Where a layer no longer sits on the one below it: its pinned base is
- *  not the lower layer's pinned head. That is a lower layer changed and
- *  not merged up, so the upper one is being read against old code.
- *  Layers not yet pinned say nothing either way. */
-export function apart(layers: ReviewSummary[]): { below: ReviewSummary; above: ReviewSummary }[] {
-  const out: { below: ReviewSummary; above: ReviewSummary }[] = [];
-  for (let i = 1; i < layers.length; i++) {
-    const below = layers[i - 1];
-    const above = layers[i];
-    if (below.pin && above.pin && above.pin.base !== below.pin.head) out.push({ below, above });
-  }
-  return out;
-}
-
 /** Layer numbers given to more than one review, or missing between 1 and
  *  the top: a stack the agent numbered wrong reads in the wrong order. */
 export function numberingProblems(layers: ReviewSummary[]): string[] {
@@ -187,30 +168,42 @@ export function firstToRead(layers: ReviewSummary[]): ReviewSummary {
   return layers.find((r) => !r.decided) ?? layers[0];
 }
 
-/** The inbox's list with each stack's layers folded into one entry that
- *  stands for the stack: titled with the stack's name, waiting while any
- *  layer is, as recent as its newest layer, and opening on the layer to
- *  read next. Its layers ride along in `layers`. */
+/** Whether a group stands in for this review, which was split into it. */
+export function setAside(r: ReviewSummary): boolean {
+  return !!r.split_into && !r.decided;
+}
+
+/** The inbox's list with each group's parts, or stack's layers, folded
+ *  into one entry that stands for them all: waiting while any is, as
+ *  recent as its newest, with them riding along in `layers`. */
 export function collapseStacks(reviews: ReviewSummary[]): ReviewSummary[] {
-  const groups = new Map<string, ReviewSummary[]>();
+  const stacks = new Map<string, ReviewSummary[]>();
   const out: ReviewSummary[] = [];
+  const logs = new Set(reviews.filter((r) => r.group).map((r) => r.path));
   for (const r of reviews) {
+    if (r.in_group && logs.has(r.in_group)) continue;
+    if (r.group) {
+      const dir = r.path.slice(0, r.path.lastIndexOf("/") + 1);
+      const layers = r.group.reviews.flatMap((n) => reviews.find((x) => x.path === dir + n) ?? []);
+      out.push({ ...r, layers, last_at_ms: Math.max(r.last_at_ms, ...layers.map((l) => l.last_at_ms)) });
+      continue;
+    }
     const key = stackKey(r);
     if (!key) {
       out.push(r);
       continue;
     }
-    const g = groups.get(key);
+    const g = stacks.get(key);
     if (g) g.push(r);
     else {
       const layers = [r];
-      groups.set(key, layers);
+      stacks.set(key, layers);
       // Holds the stack's place; filled in below, once every layer is in.
       out.push({ ...r, layers });
     }
   }
   return out.map((entry) => {
-    if (!entry.layers) return entry;
+    if (!entry.layers || entry.group) return entry;
     const layers = [...entry.layers].sort(byLayer);
     const open = firstToRead(layers);
     return {

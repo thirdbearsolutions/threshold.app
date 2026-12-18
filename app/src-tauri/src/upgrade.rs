@@ -13,7 +13,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 const FIRST_CHECK: Duration = Duration::from_secs(10);
@@ -82,6 +82,8 @@ async fn fetch(app: &AppHandle) -> tauri_plugin_updater::Result<()> {
     }
     let bytes = update.download(|_, _| {}, || {}).await?;
     *app.state::<Waiting>().0.lock().unwrap() = Some((update, bytes));
+    // Offered at once, not on the window's next look.
+    let _ = app.emit("update-ready", ());
     Ok(())
 }
 
