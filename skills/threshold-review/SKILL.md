@@ -235,28 +235,15 @@ skim this" is a real chapter and does that job honestly.
 
 Chapters may overlap when a hunk genuinely serves two purposes.
 
-**Keep generated files with the change that produces them.** Anything a
-tool writes from other files in the change belongs in the chapter whose
-source change makes it, not in a "mechanical" or "regenerated" chapter
-at the end. That covers more than build output:
+**Generated files** (a built bundle, an API client made from a schema,
+snapshots) go wherever they read best: beside the change that makes them
+when they help explain it, otherwise in a chapter that says what
+generated them and that they can be skimmed.
 
-- a built bundle or minified asset, from its source;
-- an API client, SDK or schema dump (`openapi.json`, a `generated/`
-  folder, Kotlin, Swift or TypeScript models), from the API or schema
-  change it describes, which is often in the first chapter;
-- protobuf, GraphQL or ORM stubs and types, from their `.proto`,
-  `.graphql` or model change;
-- snapshots and golden files, from the code whose output they record.
-
-To find them, look for a `generated` path, a "do not edit" header, or a
-repo script or CI check that regenerates files and fails when they
-differ. Ask of each: which chapter's change makes the generator write
-this? Put it there. Otherwise, once the reviewer cuts the review into
-branches, every branch from the source change's chapter up to the one
-before the generated files fails that check or ships old output. When one rebuild
-serves several chapters, it can only go in one of them, so say in that
-chapter's summary that the output is ahead of or behind the branches
-around it.
+**Chapters are an order to read in, nothing more.** They aren't units to
+build, merge or deploy, so arrange them only for the reader. Breaking the
+change into smaller ones is a separate question: see *Splitting a
+change*.
 
 **Split a hunk when it holds two unrelated changes.** git joins changes
 that sit within a few lines of each other into one hunk, so a new helper
@@ -375,7 +362,7 @@ Threshold reporting on a revision you pushed), and prints it the way
 `read` does. A line that arrived before the wait started counts, so it
 returns at once. Your own writes never wake it.
 
-**Run one wait at a time.** `wait` counts lines as read as soon as it
+**Run one wait per log.** `wait` counts lines as read as soon as it
 prints them, so its output is the only place they appear. When a
 background wait finishes, read its output; that is what arrived.
 
@@ -636,7 +623,7 @@ A stack is a change split into layers, each a branch on the one below
 (a backend PR, then the frontend on top of it, then the feature on top
 of that). **Send one review per layer, and name the stack on every
 layer's brief**: the same `"stack"` (a short name for the whole change,
-one line, no quotes or backslashes) and the layer's own `"layer"`, a
+one line, no double quotes or backslashes) and the layer's own `"layer"`, a
 whole number from 1 at the bottom. Each layer's revision runs from the
 layer below to this one, so each review shows only its own layer:
 
@@ -655,7 +642,8 @@ log to answer in:
 ```bash
 ~/.claude/skills/threshold-review/threshold-log wait-stack ~/.threshold/reviews/2026-09-10-143005-shop-1-backend.jsonl
 ```
- Threshold
+
+Threshold
 lists the stack as one entry named after `stack`, with the layers in
 order under it; each layer still has its own narrative, flags,
 conversation and verdict, and the every-hunk check runs per layer. The
@@ -686,6 +674,116 @@ exactly (no spaces at either end), or the layers are listed apart.
   with the whole stack (N layers)."; a layer the reviewer archived is
   left undecided. A rejected layer means the layers above it are
   built on something rejected: stop and ask before shipping any of them.
+
+### Splitting a change
+
+The reviewer can ask you to break the change up. **Ask for a split…**
+sends a note that opens "**Can this be split into smaller changes?**",
+with anything they added under it; they may also just ask in a thread.
+
+**Start from why they want it split.** The reason decides what the parts
+are, and there are many:
+
+- it's too much to read at once, or holds two ideas;
+- a refactor or a rename hides the change that matters;
+- one part is risky, or undecided, and the rest could land now;
+- different people should review, or own, different parts;
+- it has to go out in stages, with old and new running side by side.
+
+If they said why, plan for that. If not, go by what makes this change
+hard to take as one, and say what you assumed.
+
+**Think in changes, not in pieces of the diff.** Ask how you would have
+built this as a series. Don't start from the hunks, the files or the
+chapters. The diff shows only where the code ended up; a good series may
+pass through code it never shows:
+
+- a first change that only reshapes the old code, so the next is small;
+- a plain version first, which a later change rewrites half of;
+- a stopgap that keeps things working until a later change removes it.
+
+Normally the series ends at the change under review. If part of it should
+be dropped, or done differently, propose that too.
+
+**Parts needn't be in a line.** Some build on each other: a refactor,
+then the feature on top. Some don't touch each other: three fixes that
+happen to share a branch. Often it's both, one part first and the rest
+fanning out from it. Say which in the plan, and don't invent an order for
+parts that have none: independent parts can be reviewed and landed in any
+order.
+
+**First, reply with a plan, in the thread, and make no branches.** Trying
+things out in a scratch folder is fine. Give the changes in order: what
+each one is, why it stands on its own, and anything the reviewer needs to
+know to choose, such as code that is only there for now, or what must
+happen before the next can ship. Keep it as short as the change allows.
+If it's better left whole, say that and why; don't invent parts to have
+something to show.
+
+Then ask whether to go ahead, as a `question` (see *Asking the reviewer
+to decide*) whose `thread` is their request: its answer is the go-ahead.
+Agreeing to one point in the thread isn't. If planning shows the change
+itself should be different, ask that as its own question, and settle it
+first. Start building only when both are answered.
+
+**Once they agree, build it with your own git:**
+
+1. Take the review's two commits from its log: `base` and `head` on the
+   latest `"kind":"pinned"` line (per repo, under `repos`, when there are
+   several). Don't use `HEAD` for either; where you are about to work it
+   names something else. With no `pinned` line, resolve the review's own
+   branch names to commits.
+   Leave the reviewed branch and the checkout alone: work in a separate
+   `git worktree`. Start each branch at the part it
+   builds on, or at `base` if it builds on none.
+2. Write each change and commit it, with the tests that belong to it.
+   Build it and run the tests on its branch before starting the next. If
+   one isn't meant to pass on its own, the plan should have said so.
+3. Check that the parts together end where you agreed. With independent
+   parts, merge them all into a scratch branch first, and run the tests
+   there. If they should add up to the change under review, this must
+   print nothing and exit 0:
+
+   ```bash
+   git diff --exit-code <head from the pinned line> <last or merged branch>
+   ```
+
+4. Send one review per part, in new logs. Parts that build on each other
+   go as a stack (see *Sending a stack*), with a name no other review of
+   this repo uses. An independent part goes as a review of its own, from
+   `base`, with no `stack`; say in its brief which review it was split
+   from and what its siblings are, because Threshold doesn't group them.
+   Where parts fan out from a shared first one, send that one and then
+   each of the others with the first one's branch as its base.
+   Every review's `repo` is the main checkout, not your worktree, and its
+   revision names branches, not `HEAD`, so the reviews outlive the
+   worktree. Each is a review of its own diff, with its own brief,
+   chapters and flags. Say in its summary if some of it is only there for
+   now, and which later change replaces it; otherwise the reviewer spends
+   their time on code that is meant to go.
+5. Reply in the thread that asked: name the new reviews, and say what you
+   built and tested, and how.
+
+Don't push, open pull requests or deploy any of it on the strength of
+the plan; the new reviews' verdicts decide that. Keep watching the first
+review as well as the new ones: a `wait-stack` for a stack, and a `wait`
+for each review on its own. (If the first review is itself a layer, the
+`wait-stack` on its own stack already covers it.) From then on the change
+ships as the split or as the first review, never both. If it ships as the
+split, the first review needs no verdict and the reviewer can archive it;
+tell them so. If the verdicts
+don't make clear which, ask.
+
+If a note on one part changes where they end up, together they no
+longer match the first review. Say so there, and what differs.
+
+- **Someone else's PR.** Suggest the split, for the reviewer to take
+  back to its author. Build nothing: it isn't your change to rewrite.
+- **A layer of a stack.** Split that layer only, and say in the plan how
+  the layers above will move onto the last part.
+- **A review across several repos.** A layer is in one repo, so keep each
+  part in one repo, send one stack per repo, and say the order across
+  them.
 
 ### One change across several repos
 
@@ -738,8 +836,7 @@ git -C /abs/web diff main...sign-out | shasum -a 256    # must equal digests.web
 
 A repo missing from `digests`, or one that doesn't match, means the
 approval isn't about what you would ship there: don't proceed; re-push.
-A review across repos can't be a layer of a stack, and the reviewer
-can't cut it into branches.
+A review across repos can't be a layer of a stack.
 
 ### 4. The verdict
 
@@ -763,39 +860,6 @@ so the approval is not about what is in the tree. Re-push rather than
 proceed. A verdict with no `digest` at all came from a review that could
 not be pinned; treat it as covering only what the log says was reviewed
 (a verdict with `digests` is a review across repos: check those).
-
-**If the reviewer cut the chapters into branches.** Threshold can turn a
-review's chapters into a stack of branches in the repo, one per chapter,
-each on the one before:
-`threshold/<log name without .jsonl>/01-<chapter title>`, `02-…`, and so
-on, the title in lower case with dashes and shortened to 40 characters
-(at a whole word where it can), so match a branch to its chapter by its number. Branch
-N holds the pinned base plus exactly chapters 1 to N, and the last is
-the reviewed change. Nothing about this is written to the log,
-so you only know if the reviewer tells you; list them with
-`git branch --list 'threshold/<log name>/*'`. Threshold won't cut a
-review again while any branch is under that prefix, so what's listed is
-one stack. When asked to check or open PRs from them:
-
-- Branch 01 sits on the pinned base, which is the merge base of your
-  range and not necessarily `main`'s tip; each commit message says which
-  commit the stack starts from. Open each PR against the branch before it.
-- Build and test each branch in order. The cut is textual: a chapter can
-  need code a later one adds, and a generated file (a built bundle, an
-  API client generated from a schema) in a later chapter than its source leaves the
-  earlier branches with the old output; one rebuild that serves several
-  chapters is ahead of the source on some branch whichever chapter holds
-  it. Rebuild it on each branch, or tell the reviewer which branches carry
-  output that doesn't match their source.
-- Read each commit message: a "Not cut cleanly" section there says what
-  Threshold couldn't split, such as a lockfile spread across chapters.
-- A chapter with nothing of its own gets an empty commit; GitHub won't
-  open a PR for it, so say so rather than inventing a change.
-- In a bundle, a run of removed lines sits at one line, so `lines` can't
-  split it between chapters; give it to one chapter whole.
-
-Don't rename or rewrite these branches without asking; the reviewer
-read exactly what is on them.
 
 ## Gotchas
 

@@ -10,7 +10,6 @@
 //! reported rather than hidden. The verdict is appended to the review's
 //! session log, which the agent is already watching.
 
-mod branches;
 mod cite;
 mod icon;
 mod links;
@@ -2140,9 +2139,7 @@ pub fn run() {
             cite::commit_view,
             cite::github_remote,
             cite::github_issue,
-            cite::cite_code,
-            branches::cut_preview,
-            branches::cut_branches
+            cite::cite_code
         ])
         .build(tauri::generate_context!())
         .expect("error while running Threshold")
