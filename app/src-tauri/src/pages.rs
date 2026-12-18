@@ -530,7 +530,9 @@ tps://x">"#,
             r#"<style>a::before{content:"</style ><link rel=preconnect>"}</style>"#, "<plaintext><link rel=preconnect>", "<title><link rel=preconnect></title>", "<a<link rel=preconnect>", "<p a<link='1' b>",
         ] {
             let out = cleaned(bad).to_lowercase();
-            for tag in out.split('<').skip(1).map(|t| t.split('>').next().unwrap()) {
+            // Only a letter, `/`, `!` or `?` after a `<` begins a tag.
+            let begins = |t: &&str| t.starts_with(|c: char| c.is_ascii_alphabetic() || "/!?".contains(c));
+            for tag in out.split('<').skip(1).filter(begins).map(|t| t.split('>').next().unwrap()) {
                 for no in ["connect", "dns-", "target=", "//x", "iframe", "ping", "refresh", "show="] {
                     assert!(!tag.contains(no) || tag.contains("title="), "{bad} gave {out}");
                 }
