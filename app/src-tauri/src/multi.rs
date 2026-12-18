@@ -247,7 +247,7 @@ mod tests {
         assert_eq!(crate::file_text_at(&repo, false, Some(&spec), pin.as_ref(), &inner).unwrap(), ["one", "from the api"]);
 
         // The reviewer's line note names its repo in the log.
-        let note = crate::NoteArgs { text: "why?".into(), file: Some("web/a.txt".into()), line: Some(2), line_content: Some("from the web".into()), chapter: None, in_reply_to: None, attachments: vec![] };
+        let note = crate::NoteArgs { text: "why?".into(), file: Some("web/a.txt".into()), line: Some(2), line_content: Some("from the web".into()), chapter: None, in_reply_to: None, attachments: vec![], on: None, ask: None };
         let events = crate::append_note(&log, rev.clone(), note).unwrap();
         let raw = std::fs::read_to_string(&log).unwrap();
         let written: serde_json::Value = serde_json::from_str(raw.lines().last().unwrap()).unwrap();

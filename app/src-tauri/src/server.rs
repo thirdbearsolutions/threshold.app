@@ -492,6 +492,8 @@ fn threads_in(inbox: &std::path::Path) -> Threads {
         let open_questions: Vec<u64> = questions.iter().filter(|q| q.settled.is_none()).map(|q| q.seq).collect();
         for root in &events {
             let (file, line, code, chapter, flag) = match &root.body {
+                // About something Claude made: named where a chapter would be.
+                Body::Note { in_reply_to: None, .. } if root.on.is_some() => (None, None, root.on.as_ref().and_then(|o| o.content.clone()), spot_label(&events, root.on.as_ref()), None),
                 Body::Note { in_reply_to: None, file, line, line_content, chapter, flag, .. } => (file.clone(), *line, line_content.clone(), chapter.clone(), *flag),
                 // A top-level message from Claude is a thread of its own.
                 Body::Reply { in_reply_to: None, .. } if root.from == threshold_core::Author::Agent => (None, None, None, None, None),
@@ -514,6 +516,7 @@ fn threads_in(inbox: &std::path::Path) -> Threads {
                         let text = match (text.trim().is_empty(), pics.is_empty()) { (_, true) => text.clone(), (true, false) => pics, (false, false) => format!("{text}\n\n{pics}") };
                         Some(Message { seq: e.seq, from: e.from, text, at_ms: e.at_ms })
                     }
+                    Body::Item { title, .. } => Some(Message { seq: e.seq, from: e.from, text: format!("Made “{title}” (open it on the Mac)"), at_ms: e.at_ms }),
                     Body::Question { .. } => {
                         let n = questions.iter().find(|q| q.seq == e.seq).map_or(0, |q| q.number);
                         Some(Message { seq: e.seq, from: e.from, text: question_text(n, &e.body), at_ms: e.at_ms })
@@ -787,6 +790,27 @@ pub fn router(ctx: Ctx) -> Router {
 pub async fn serve(ctx: Ctx, port: u16) -> std::io::Result<()> {
     let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
     axum::serve(listener, router(ctx)).await
+}
+
+/// Where a note on an item is, for the phone: its title, then the file
+/// and line, or the moment in a video.
+fn spot_label(events: &[Event], on: Option<&threshold_core::Spot>) -> Option<String> {
+    let on = on?;
+    let title = events.iter().find(|e| e.seq == on.item).and_then(|e| match &e.body {
+        Body::Item { title, .. } => Some(title.as_str()),
+        _ => None,
+    });
+    let mut out = title.unwrap_or("Something Claude made").to_string();
+    if let Some(f) = &on.file {
+        out.push_str(&format!(" › {f}"));
+    }
+    if let Some(l) = on.line {
+        out.push_str(&format!(":{l}"));
+    }
+    if let Some(at) = on.at {
+        out.push_str(&format!(" at {}:{:02}", at as u64 / 60, at as u64 % 60));
+    }
+    Some(out)
 }
 
 /// What the phone says in place of a message's images and videos, which

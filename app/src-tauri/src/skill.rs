@@ -804,6 +804,72 @@ mod tests {
         }
 
         #[test]
+        fn add_hands_over_a_folder_as_it_is_and_every_checker_agrees() {
+            let tmp = tempfile::tempdir().unwrap();
+            let lab = tmp.path().join("my lab");
+            std::fs::create_dir_all(lab.join("out")).unwrap();
+            for (name, text) in [("run.sh", "echo hi\n"), ("README.md", "# What I found\n"), ("out/times & more.csv", "n,ms\n1,2\n"), (".DS_Store", "x"), ("empty", "")] {
+                std::fs::write(lab.join(name), text).unwrap();
+            }
+            let src = lab.to_str().unwrap();
+            let paths = [
+                (std::env::var_os("PATH").unwrap(), "node"),
+                (path_without(tmp.path(), &["node"]).into_os_string(), "python"),
+                (path_without(tmp.path(), &["node", "python", "osascript"]).into_os_string(), "shell"),
+            ];
+            for (i, (path, checker)) in paths.iter().enumerate() {
+                let dir = tmp.path().join("re views");
+                std::fs::create_dir_all(&dir).unwrap();
+                let log = dir.join(format!("r{i}.jsonl"));
+                let l = log.to_str().unwrap();
+                let run = |args: &[&str]| {
+                    let out = Command::new("sh").arg(SCRIPT).args(args).env("PATH", path).output().unwrap();
+                    (out.status.code(), String::from_utf8_lossy(&out.stderr).into_owned())
+                };
+                assert_eq!(run(&["append", l, r#"{"kind":"brief","title":"T","summary":"s"}"#]).0, Some(0));
+                let (code, err) = run(&["add", l, src, r#"{"title":"Is {it} \"slow\"?","label":"Lab","chapter":"One"}"#]);
+                assert_eq!(code, Some(0), "{checker}: {err}");
+                assert_eq!(run(&["add", l, src, r#" {"title":"Again","replaces":2} "#, "./run.sh"]).0, Some(0), "{checker}");
+                assert_eq!(run(&["add", l, &format!("{src}/run.sh"), r#"{"title":"One file"}"#]).0, Some(0), "{checker}");
+                let bad = [
+                    "{}", r#"{"title":3}"#, r#"{"title":" "}"#, r#"{"title":"a\nb"}"#, r#"{"title":"x","label":3}"#, r#"{"title":"x","replaces":1}"#,
+                    r#"{"title":"x","in_reply_to":"2"}"#, r#"{"title":"x","files":[]}"#, r#"{"title":"x","title":"y"}"#, "title",
+                ];
+                for b in bad {
+                    assert_eq!(run(&["add", l, src, b]).0, Some(2), "{checker}: {b}");
+                }
+                assert_eq!(run(&["add", l, src, r#"{"title":"x"}"#, "gone.md"]).0, Some(2), "{checker}");
+                assert_eq!(run(&["add", l, "/no/such", r#"{"title":"x"}"#]).0, Some(2), "{checker}");
+                let (code, err) = run(&["append", l, r#"{"kind":"item","title":"x","files":[]}"#]);
+                assert!(code == Some(2) && err.contains(" add "), "{checker}: {err}");
+
+                let events = threshold_core::read_session(&log);
+                assert_eq!(events.len(), 4, "{checker}");
+                let files = |n: usize| match &events[n].body {
+                    threshold_core::Body::Item { files, .. } => files.iter().map(|f| f.name.clone()).collect::<Vec<_>>(),
+                    b => panic!("{b:?}"),
+                };
+                assert_eq!(files(1), ["README.md", "empty", "out/times & more.csv", "run.sh"], "{checker}: opens on the README");
+                assert_eq!(files(2)[0], "run.sh", "{checker}: or on the one named");
+                assert_eq!(files(3), ["run.sh"], "{checker}");
+                assert!(matches!(&events[1].body, threshold_core::Body::Item { title, label: Some(l), chapter: Some(c), .. } if title == r#"Is {it} "slow"?"# && l == "Lab" && c == "One"));
+                assert_eq!(threshold_core::items(&events).len(), 2, "{checker}");
+                assert!(matches!(crate::read_item(&log, 2, "out/times & more.csv"), Ok(crate::ItemContent::Text { text }) if text == "n,ms\n1,2\n"), "{checker}");
+                let out = crate::unpack_item(&log, 2).unwrap();
+                assert_eq!(std::fs::read_to_string(out.join("out/times & more.csv")).unwrap(), "n,ms\n1,2\n");
+            }
+            // A link could lead anywhere, so it is refused.
+            let log = tmp.path().join("r.jsonl");
+            std::os::unix::fs::symlink("/etc/hosts", lab.join("hosts")).unwrap();
+            let out = run(&["add", log.to_str().unwrap(), src, r#"{"title":"x"}"#]);
+            assert!(out.status.code() == Some(2) && String::from_utf8_lossy(&out.stderr).contains("link"));
+            assert!(!log.exists());
+            std::fs::remove_file(lab.join("hosts")).unwrap();
+            std::fs::write(lab.join("two\nlines"), "x").unwrap();
+            assert_eq!(run(&["add", log.to_str().unwrap(), src, r#"{"title":"x"}"#]).status.code(), Some(2));
+        }
+
+        #[test]
         fn attach_then_append_works_under_a_folder_with_a_space_in_its_name() {
             let tmp = tempfile::tempdir().unwrap();
             let dir = tmp.path().join("my reviews");

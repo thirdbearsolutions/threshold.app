@@ -1371,10 +1371,96 @@ fn post_note(
     chapter: Option<String>,
     in_reply_to: Option<u64>,
     attachments: Option<Vec<threshold_core::Attachment>>,
+    on: Option<threshold_core::Spot>,
+    ask: Option<String>,
 ) -> Result<Vec<Event>, String> {
     let path = session_path_for(&app).ok_or("this review has no session log to post into")?;
     let revision = app.state::<SessionState>().revision.lock().unwrap().clone();
-    append_note(&path, revision, NoteArgs { text, file, line, line_content, chapter, in_reply_to, attachments: attachments.unwrap_or_default() })
+    append_note(&path, revision, NoteArgs { text, file, line, line_content, chapter, in_reply_to, attachments: attachments.unwrap_or_default(), on, ask })
+}
+
+/// One file of an item, as Threshold can show it.
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub(crate) enum ItemContent {
+    Text { text: String },
+    /// An image or a video, as a data: URL.
+    Media { url: String },
+    /// Nothing Threshold can draw.
+    Other,
+}
+
+/// A file of something Claude made to go alongside the change.
+#[tauri::command]
+fn item_content(app: AppHandle, item: u64, name: String) -> Result<ItemContent, String> {
+    let log = session_path_for(&app).ok_or("this review has no session log")?;
+    read_item(&log, item, &name)
+}
+
+pub(crate) fn read_item(log: &Path, item: u64, name: &str) -> Result<ItemContent, String> {
+    use base64::Engine;
+    let path = threshold_core::item_file(log, &threshold_core::read_session(log), item, name)?;
+    if std::fs::metadata(&path).map_err(|e| format!("reading {name}: {e}"))?.len() > threshold_core::MAX_ATTACHMENT_BYTES as u64 {
+        return Ok(ItemContent::Other);
+    }
+    let bytes = std::fs::read(&path).map_err(|e| format!("reading {name}: {e}"))?;
+    let url = |mime: &str| ItemContent::Media { url: format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(&bytes)) };
+    // By what the file is, not by what it is called.
+    if let Some(mime) = threshold_core::sniff_media(&bytes) {
+        return Ok(url(mime));
+    }
+    // Drawn as an image, where nothing in it can run.
+    if name.to_ascii_lowercase().ends_with(".svg") && std::str::from_utf8(&bytes).is_ok() {
+        return Ok(url("image/svg+xml"));
+    }
+    Ok(match String::from_utf8(bytes) {
+        Ok(text) if !text.contains('\0') => ItemContent::Text { text },
+        _ => ItemContent::Other,
+    })
+}
+
+/// Put an item's files in a folder under their own names and show one in
+/// Finder: the way to what Threshold can't draw, and to running a lab.
+#[tauri::command]
+fn reveal_item(app: AppHandle, item: u64, name: String) -> Result<(), String> {
+    let log = session_path_for(&app).ok_or("this review has no session log")?;
+    let dir = unpack_item(&log, item)?;
+    Command::new("open").arg("-R").arg(dir.join(&name)).spawn().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub(crate) fn unpack_item(log: &Path, item: u64) -> Result<PathBuf, String> {
+    let events = threshold_core::read_session(log);
+    let Some(Body::Item { files, .. }) = events.iter().find(|e| e.seq == item).map(|e| &e.body) else {
+        return Err("there is nothing like that in this review".into());
+    };
+    let dir = threshold_core::assets_dir(log).join(format!("item-{item}"));
+    for f in files {
+        let from = threshold_core::item_file(log, &events, item, &f.name)?;
+        if !threshold_core::is_inside_name(&f.name) {
+            return Err(format!("{} is not a name a file can have here", f.name));
+        }
+        let to = dir.join(&f.name);
+        if to.exists() {
+            continue;
+        }
+        std::fs::create_dir_all(to.parent().unwrap_or(&dir)).map_err(|e| format!("making a folder for {}: {e}", f.name))?;
+        std::fs::copy(&from, &to).map_err(|e| format!("copying {}: {e}", f.name))?;
+    }
+    Ok(dir)
+}
+
+/// The reviewer's mark on an item: progress, as on a chapter.
+#[tauri::command]
+fn mark_item(app: AppHandle, item: u64, mark: MarkArg) -> Result<Vec<Event>, String> {
+    let path = session_path_for(&app).ok_or("this review has no session log")?;
+    let revision = app.state::<SessionState>().revision.lock().unwrap().clone();
+    if !threshold_core::read_session(&path).iter().any(|e| e.seq == item && matches!(e.body, Body::Item { .. })) {
+        return Err("there is nothing like that in this review".into());
+    }
+    threshold_core::append_event(&path, Author::Human, revision, Body::ItemMark { item, mark: mark.into() })
+        .map_err(|e| format!("writing to the session log: {e}"))?;
+    Ok(threshold_core::read_session(&path))
 }
 
 /// Save an image the reviewer dropped or pasted into a composer, into
@@ -1442,16 +1528,27 @@ pub(crate) struct NoteArgs {
     /// Images saved with `save_attachment`, each in this review's assets.
     #[serde(default)]
     pub attachments: Vec<threshold_core::Attachment>,
+    /// Where in an item this was written, when it was.
+    #[serde(default)]
+    pub on: Option<threshold_core::Spot>,
+    /// What the agent is being asked to make, when it is.
+    #[serde(default)]
+    pub ask: Option<String>,
 }
 
 pub(crate) fn append_note(path: &Path, revision: Option<String>, note: NoteArgs) -> Result<Vec<Event>, String> {
-    let NoteArgs { text, file, line, line_content, chapter, in_reply_to, attachments } = note;
+    let NoteArgs { text, file, line, line_content, chapter, in_reply_to, attachments, on, ask } = note;
     // A picture can say it all, but a note still needs something to show.
     if text.trim().is_empty() && attachments.is_empty() {
         return Err("a note needs some text".into());
     }
     if let Some(a) = attachments.iter().find(|a| !threshold_core::is_attachment_of(path, &a.path)) {
         return Err(format!("{} is not in this review's attachments folder", a.path));
+    }
+    if let Some(on) = &on {
+        if !threshold_core::read_session(path).iter().any(|e| e.seq == on.item && matches!(e.body, Body::Item { .. })) {
+            return Err("what this is about is not in this review".into());
+        }
     }
     threshold_core::append_in_repos(
         path,
@@ -1460,7 +1557,7 @@ pub(crate) fn append_note(path: &Path, revision: Option<String>, note: NoteArgs)
         // The reviewer never sets a flag: it marks what Claude wanted
         // looked at, and a human note is already the thing being looked at.
         Body::Note { text, file, line, line_content, chapter, in_reply_to, flag: None },
-        attachments,
+        threshold_core::Extras { attachments, on, ask },
         // In a review across repos, a line note names its repo.
         &multi::parts_of(path),
     )
@@ -1476,6 +1573,16 @@ pub(crate) enum MarkArg {
     Clear,
 }
 
+impl From<MarkArg> for Mark {
+    fn from(m: MarkArg) -> Mark {
+        match m {
+            MarkArg::Ok => Mark::Ok,
+            MarkArg::Concern => Mark::Concern,
+            MarkArg::Clear => Mark::Clear,
+        }
+    }
+}
+
 /// Record that the reviewer has been through a chapter.
 ///
 /// Deliberately separate from `decide`: this is progress, not a verdict.
@@ -1487,12 +1594,7 @@ fn mark_chapter(app: AppHandle, chapter: String, mark: MarkArg) -> Result<Vec<Ev
 }
 
 pub(crate) fn append_mark(path: &Path, revision: Option<String>, chapter: String, mark: MarkArg) -> Result<Vec<Event>, String> {
-    let mark = match mark {
-        MarkArg::Ok => Mark::Ok,
-        MarkArg::Concern => Mark::Concern,
-        MarkArg::Clear => Mark::Clear,
-    };
-    threshold_core::append_event(path, Author::Human, revision, Body::ChapterMark { chapter, mark })
+    threshold_core::append_event(path, Author::Human, revision, Body::ChapterMark { chapter, mark: mark.into() })
         .map_err(|e| format!("writing to the session log: {e}"))?;
     Ok(threshold_core::read_session(path))
 }
@@ -2157,6 +2259,9 @@ pub fn run() {
             resolve_thread,
             save_attachment,
             attachment_image,
+            item_content,
+            reveal_item,
+            mark_item,
             answer_question,
             line_anchors,
             file_text,
@@ -2198,7 +2303,7 @@ mod tests {
         let png = b"\x89PNG\r\n\x1a\nimage";
         let mine = threshold_core::save_attachment(&log, png, "image/png").unwrap();
         let theirs = threshold_core::save_attachment(&other, png, "image/png").unwrap();
-        let note = |text: &str, attachments: Vec<threshold_core::Attachment>| crate::NoteArgs { text: text.into(), file: None, line: None, line_content: None, chapter: None, in_reply_to: None, attachments };
+        let note = |text: &str, attachments: Vec<threshold_core::Attachment>| crate::NoteArgs { text: text.into(), file: None, line: None, line_content: None, chapter: None, in_reply_to: None, attachments, on: None, ask: None };
         assert!(crate::append_note(&log, None, note("see", vec![theirs.clone()])).is_err(), "another review's image");
         assert!(crate::append_note(&log, None, note("", vec![])).is_err(), "nothing at all");
         let events = crate::append_note(&log, None, note("", vec![mine.clone()])).unwrap();
