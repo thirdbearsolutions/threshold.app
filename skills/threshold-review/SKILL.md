@@ -235,28 +235,15 @@ skim this" is a real chapter and does that job honestly.
 
 Chapters may overlap when a hunk genuinely serves two purposes.
 
-**Keep generated files with the change that produces them.** Anything a
-tool writes from other files in the change belongs in the chapter whose
-source change makes it, not in a "mechanical" or "regenerated" chapter
-at the end. That covers more than build output:
+**Generated files** (a built bundle, an API client made from a schema,
+snapshots) go wherever they read best: beside the change that makes them
+when they help explain it, otherwise in a chapter that says what
+generated them and that they can be skimmed.
 
-- a built bundle or minified asset, from its source;
-- an API client, SDK or schema dump (`openapi.json`, a `generated/`
-  folder, Kotlin, Swift or TypeScript models), from the API or schema
-  change it describes, which is often in the first chapter;
-- protobuf, GraphQL or ORM stubs and types, from their `.proto`,
-  `.graphql` or model change;
-- snapshots and golden files, from the code whose output they record.
-
-To find them, look for a `generated` path, a "do not edit" header, or a
-repo script or CI check that regenerates files and fails when they
-differ. Ask of each: which chapter's change makes the generator write
-this? Put it there. Otherwise, once the reviewer cuts the review into
-branches, every branch from the source change's chapter up to the one
-before the generated files fails that check or ships old output. When one rebuild
-serves several chapters, it can only go in one of them, so say in that
-chapter's summary that the output is ahead of or behind the branches
-around it.
+**Chapters are an order to read in, nothing more.** They aren't units to
+build, merge or deploy, so arrange them only for the reader. How the
+change could ship in steps is a separate question, with a different
+answer: see *Splitting a change into steps*.
 
 **Split a hunk when it holds two unrelated changes.** git joins changes
 that sit within a few lines of each other into one hunk, so a new helper
@@ -687,6 +674,94 @@ exactly (no spaces at either end), or the layers are listed apart.
   left undecided. A rejected layer means the layers above it are
   built on something rejected: stop and ask before shipping any of them.
 
+### Splitting a change into steps
+
+The reviewer can ask how the change could ship in pieces. **Ask for a
+split…** sends a note that opens "**Can this be split into steps?**",
+with anything they added under it; they may also just ask in a thread.
+
+**A split is a sequence of deployable steps, not a way of sorting the
+diff.** Don't start from the chapters, the files or the hunk list. Only
+the end is fixed: after the last step, the code is exactly the change
+under review. On the way there:
+
+- a step can hold code that is nowhere in the reviewed diff: a shim, a
+  flag, the old and new paths side by side;
+- a later step can rewrite or delete what an earlier one added, even
+  half of it;
+- every step can be deployed by itself and left running: it builds, its
+  tests pass, and it works with the data, clients and jobs that exist at
+  that moment.
+
+So start from the system as it runs today. What is the first thing you
+could ship and safely leave for a week? What does that make possible
+next?
+
+For example, a change replaces `orders.customer_email` with a
+`customer_id`. The diff drops one column, adds the other, and changes
+the writer, the readers and the tests. Sorted by hunk, "the migration"
+would go first and break every reader. As steps:
+
+1. Add `customer_id`, empty. Write **both** columns on every order, and
+   backfill the old rows. Readers still use the email.
+2. Move the readers to `customer_id`. Both columns are still written, so
+   this can be rolled back.
+3. Stop writing `customer_email` and drop it, deleting the double write
+   step 1 added.
+
+The double write is in none of the reviewed diff. It is written for step
+1 and deleted in step 3, and without it there is no safe split.
+
+**First, reply with a plan, in the thread, and make nothing.** For each
+step, in order: what it does, what in it is temporary and which step
+removes it, why it is safe deployed alone, and what has to happen before
+the next (a backfill finishing, old clients gone). If the change is
+better shipped whole, say that and why; don't invent steps to have
+something to show. Then talk it through until the reviewer agrees.
+Agreeing to one point isn't agreeing to the plan: if unsure, ask.
+
+**Once they agree, build it with your own git:**
+
+1. Leave the reviewed branch and the checkout alone: work in a separate
+   `git worktree`. Start the first step's branch at the review's base,
+   `git merge-base main HEAD` for `main...HEAD`, and each later branch
+   at the one before.
+2. Write each step's code and commit it. Build it and run the tests on
+   that branch, before starting the next.
+3. Check that the last step ends at the reviewed change. This must print
+   nothing and exit 0:
+
+   ```bash
+   git diff --exit-code <reviewed head> <last step's branch>
+   ```
+
+4. Send the steps as a new stack, one layer per step, in new logs (see
+   *Sending a stack*). Each layer is a review of that step's own diff,
+   with its own brief, chapters and flags. Its brief says why the step
+   can be deployed by itself, what is temporary in it, and which later
+   step replaces it; otherwise the reviewer spends their time on code
+   that is meant to go.
+5. Reply in the thread that asked: name the stack, and say which steps
+   you built and tested, and how.
+
+Don't push, open pull requests or deploy any of it on the strength of
+the plan; the layers' verdicts decide that. Keep watching the first
+review as well as the stack, with a `wait` on its log beside the
+`wait-stack`. From then on the change ships as the stack or as the first
+review, never both: if the verdicts don't make clear which, ask.
+
+If a note on a layer changes where the stack ends up, the last step no
+longer matches the first review. Say so there, and what differs.
+
+- **Someone else's PR.** Suggest the steps, for the reviewer to take
+  back to its author. Build nothing: it isn't your change to rewrite.
+- **A layer of a stack.** Plan steps for that layer only, and say in the
+  plan how the layers above will move onto its last step.
+- **A review across several repos.** A layer is in one repo, so plan
+  each step in one repo, and say the order across them (usually the
+  provider accepts both forms first, then the clients move, then the old
+  form goes). Send one stack per repo.
+
 ### One change across several repos
 
 When one change spans repositories (a provider and its clients, say),
@@ -738,8 +813,7 @@ git -C /abs/web diff main...sign-out | shasum -a 256    # must equal digests.web
 
 A repo missing from `digests`, or one that doesn't match, means the
 approval isn't about what you would ship there: don't proceed; re-push.
-A review across repos can't be a layer of a stack, and the reviewer
-can't cut it into branches.
+A review across repos can't be a layer of a stack.
 
 ### 4. The verdict
 
@@ -763,39 +837,6 @@ so the approval is not about what is in the tree. Re-push rather than
 proceed. A verdict with no `digest` at all came from a review that could
 not be pinned; treat it as covering only what the log says was reviewed
 (a verdict with `digests` is a review across repos: check those).
-
-**If the reviewer cut the chapters into branches.** Threshold can turn a
-review's chapters into a stack of branches in the repo, one per chapter,
-each on the one before:
-`threshold/<log name without .jsonl>/01-<chapter title>`, `02-…`, and so
-on, the title in lower case with dashes and shortened to 40 characters
-(at a whole word where it can), so match a branch to its chapter by its number. Branch
-N holds the pinned base plus exactly chapters 1 to N, and the last is
-the reviewed change. Nothing about this is written to the log,
-so you only know if the reviewer tells you; list them with
-`git branch --list 'threshold/<log name>/*'`. Threshold won't cut a
-review again while any branch is under that prefix, so what's listed is
-one stack. When asked to check or open PRs from them:
-
-- Branch 01 sits on the pinned base, which is the merge base of your
-  range and not necessarily `main`'s tip; each commit message says which
-  commit the stack starts from. Open each PR against the branch before it.
-- Build and test each branch in order. The cut is textual: a chapter can
-  need code a later one adds, and a generated file (a built bundle, an
-  API client generated from a schema) in a later chapter than its source leaves the
-  earlier branches with the old output; one rebuild that serves several
-  chapters is ahead of the source on some branch whichever chapter holds
-  it. Rebuild it on each branch, or tell the reviewer which branches carry
-  output that doesn't match their source.
-- Read each commit message: a "Not cut cleanly" section there says what
-  Threshold couldn't split, such as a lockfile spread across chapters.
-- A chapter with nothing of its own gets an empty commit; GitHub won't
-  open a PR for it, so say so rather than inventing a change.
-- In a bundle, a run of removed lines sits at one line, so `lines` can't
-  split it between chapters; give it to one chapter whole.
-
-Don't rename or rewrite these branches without asking; the reviewer
-read exactly what is on them.
 
 ## Gotchas
 

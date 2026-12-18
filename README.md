@@ -204,21 +204,17 @@ diff:
   whether a test file is touched.
 - **Mark chapters** as you go, then **Approve** or **Reject**. A
   rejection needs a reason, and the agent treats it as an instruction.
-- **Cutting into branches.** **Cut into branches…**, under the chapters,
-  turns the narrative into a stack: one branch per chapter, each on the
-  one before, starting from the pinned base, named
-  `threshold/<review>/01-<chapter>` and so on, the chapter title shortened
-  to 40 characters, at a whole word where one falls in the second half. Branch N holds exactly
-  chapters 1 to N, and the last is checked to be the reviewed change. It
-  lists what can't be cut cleanly before making anything: a change two
-  chapters claim, a lockfile or migration split across chapters, a
-  rename with no lines to place, a file that changes type, a chapter
-  with nothing of its own. It never touches your checkout or moves a
-  branch that exists: while any branch of an earlier cut is there, it
-  says so and gives the command to delete them. git needs your name and
-  email set to make the commits, and a repo that shows files through a
-  converter (a `textconv`, `diff.external`) can't be cut by their lines.
-  Building and testing each branch is the agent's job.
+- **Asking for a split.** **Ask for a split…**, under the box for
+  messaging Claude about the whole change, asks the agent how the change
+  could ship as a series of steps, each deployable by itself. It isn't a
+  way of sorting hunks or chapters: a step can need temporary code that
+  isn't in the diff, and a later step can rewrite half of an earlier
+  one. Only the end is fixed, at the change under review. You can add
+  what it should know. The agent replies with a plan and makes nothing
+  until you agree; then it writes the steps, tests each, and sends them
+  back as [a stack of layers](#a-stack-of-layers). Threshold's part is
+  the message: the plan, the code and the branches are the agent's, with
+  its own git. On someone else's pull request it only suggests the steps.
 
 Reviews can be archived. An archived review that should never have
 existed, a test or one sent to the wrong repo, can be deleted for good
@@ -286,7 +282,7 @@ letters, digits, `.`, `_` or `-`; a bad name, a missing repo, a repo
 with no changes or a repo that can't be pinned is reported as a
 diagnostic. Notes follow their line
 by its text across a revision rather than by git's diff between heads. Such a review can't be
-cut into branches or be a layer of a stack.
+a layer of a stack.
 
 ## Someone else's pull request
 
@@ -508,9 +504,7 @@ shape git produces, including that a pure rename has no hunks), the diff
 facts (including that the test-file rule catches `tests/`, `__tests__/`,
 `test_*.py` and `*.test.ts` but not `latest_report.rs` or
 `contest_winner.rs`), the session log and decision log round trips,
-cutting a narrative into branches (which chapter brings in each change,
-each file's content at each step, byte for byte, and what is reported
-as not cut cleanly), revision-spec validation (accepting `main...HEAD`, `HEAD~1`,
+revision-spec validation (accepting `main...HEAD`, `HEAD~1`,
 `v1.2^{commit}`, `release/2.0` and raw object ids, rejecting a leading
 dash, control characters and an over-long spec), bundle coverage, pinning
 (that `...` is not mistaken for `..`, that only a full object id counts as
@@ -525,11 +519,7 @@ test the unpinned render of the same spec does not, so the test cannot
 pass by measuring nothing. A review nobody has opened is pinned and
 checked in the background exactly once, while one still being written,
 an empty log and a decided review are left alone. A line note follows
-its code through a real `git commit --amend`. Cutting chapters into
-branches is tested on real repos, with an added, deleted, renamed and
-binary file and a split hunk: each branch's files, its parent, the last
-branch's tree against the reviewed head, an untouched checkout, and a
-second cut refused. A review across two real repos is tested end to end: both are
+its code through a real `git commit --amend`. A review across two real repos is tested end to end: both are
 pinned, the narrative's coverage runs across them, the diff stays put
 when one repo's branch moves, a file's text comes from its own repo, a
 reviewer's note names its repo in the log, and the verdict carries each

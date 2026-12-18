@@ -5,8 +5,8 @@
 import type { BundlePayload, Pairing, PhoneStatus, UiPlace, Update, Chapter, ChapterState, Decision, DiffFile, DiffSize, HunkRef, LineAnchor, Mark, NotificationTarget, Pin, Place, ReviewSummary, DiffFacts, SessionEvent, Verdict } from "./api";
 import { attachmentsLabel, brokenLabel, isVideo, stepIndex } from "./media";
 import { pinState, reposLabel, shortName, type RepoView } from "./repos";
-import { activeReview, chapterStates, decide, hasSession, loadPlace, savePlace, initialRepo, initialRevision, lineAnchors, listDecisions, listReviews, fileText, loadBundle, loadDiff, markChapter, nativeNotifications, notify, openReview, phonePairing, phoneRevoke, phoneStatus, pickRepoFolder, postNote, reviewRepo, reviewSizes, sessionEvents, setArchived, deleteReview, fileImage, updateReady, restartForUpdate, approveStack, noteToLayer, type About, skillStatus, installSkill, revealSkill, startSample, isSample, openExternal, resolveThread, answerQuestion, saveAttachment, attachmentImage, cutPreview, cutBranches, citeCommits, citeCode, commitView, githubRemote, githubIssue, type CommitView, type Attachment, type CutBranch, type CutPreview, type SkillStatus } from "./api";
-import { branchList, cutOffer, madeNote, shellWord } from "./cut";
+import { activeReview, chapterStates, decide, hasSession, loadPlace, savePlace, initialRepo, initialRevision, lineAnchors, listDecisions, listReviews, fileText, loadBundle, loadDiff, markChapter, nativeNotifications, notify, openReview, phonePairing, phoneRevoke, phoneStatus, pickRepoFolder, postNote, reviewRepo, reviewSizes, sessionEvents, setArchived, deleteReview, fileImage, updateReady, restartForUpdate, approveStack, noteToLayer, type About, skillStatus, installSkill, revealSkill, startSample, isSample, openExternal, resolveThread, answerQuestion, saveAttachment, attachmentImage, citeCommits, citeCode, commitView, githubRemote, githubIssue, type CommitView, type Attachment, type SkillStatus } from "./api";
+import { splitRequest } from "./split";
 import { listen } from "@tauri-apps/api/event";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { gapsAround, layout, open as openGap, sizeOf, spanOf, STEP, type Gap, type Opened } from "./context";
@@ -27,12 +27,6 @@ import { runTour, tourRunning, type TourStep } from "./tour";
 import { isRetired } from "./diagnostics";
 import { excerpt, grouped, matchRanges, pieces, search, step as stepHit, type Hit, type Searchable } from "./search";
 import { qName, questionsOf, type Question } from "./questions";
-
-type CutState =
-  | { review: string | null; phase: "loading" }
-  | { review: string | null; phase: "preview" | "cutting"; preview: CutPreview }
-  | { review: string | null; phase: "done"; preview: CutPreview; made: CutBranch[]; copied?: boolean }
-  | { review: string | null; phase: "error"; error: string; preview?: CutPreview };
 
 const state = {
   repoPath: null as string | null,
@@ -132,9 +126,8 @@ const state = {
   // Belongs to the review pane: opened from a note where it sits, and it
   // leaves the chat pane exactly as it was.
   openThread: null as number | null,
-  // The dialog for cutting the open review's chapters into branches, and
-  // where it has got to. Belongs to the review it was opened on.
-  cut: null as CutState | null,
+  // The review the "Ask for a split" dialog is open over, if it is.
+  splitAsk: null as string | null,
   // A message's images and videos shown full size, and which of them.
   lightbox: null as { items: Attachment[]; index: number; opener?: string } | null,
   /** A commit cited in the conversation, opened to read: its hash as
@@ -3552,24 +3545,8 @@ function renderToc(): HTMLElement | string {
     concerns
       ? h("div", { class: "toc-concerns", text: `${concerns} flagged` })
       : "",
-    renderCutButton(),
   );
 }
-
-/** "Cut into branches…" at the foot of the contents list. */
-function renderCutButton(): HTMLElement | "" {
-  const offer = cutOffer(state.bundle?.chapters.length ?? 0, state.bundle?.coverage.unbundled.length ?? 0, !!state.pin, state.repos.length > 0);
-  if (!offer.show) return "";
-  return h(
-    "div",
-    { class: "toc-foot" },
-    h("button", { class: "btn ghost small toc-cut", text: "Cut into branches…", title: offer.why, disabled: !offer.enabled, onClick: () => void openCut() }),
-    // A disabled button's tooltip may never show, so say why in words.
-    offer.enabled ? "" : h("div", { class: "toc-cut-why", text: offer.why }),
-  );
-}
-
-const cutOpen = () => state.cut != null && state.cut.review === state.activeReview;
 
 /** Keep Tab inside a dialog: from its last control to its first, and
  *  back, and into it from anywhere, such as after a click on its text. */
@@ -3581,148 +3558,60 @@ function trapTab(e: KeyboardEvent, box: HTMLElement): void {
   else if (!e.shiftKey && (document.activeElement === last || !box.contains(document.activeElement))) { e.preventDefault(); first.focus(); }
 }
 
-async function openCut(): Promise<void> {
-  const review = state.activeReview;
-  state.cut = { review, phase: "loading" };
+/** The draft of what goes with the request: one per review. */
+const splitKey = () => `split|${state.activeReview ?? ""}`;
+const splitOpen = () => state.splitAsk != null && state.splitAsk === state.activeReview;
+
+function openSplit(): void {
+  state.splitAsk = state.activeReview;
+  drafts.focus(splitKey());
   render();
+}
+
+function closeSplit(): void {
+  state.splitAsk = null;
+  render();
+  document.querySelector<HTMLElement>(".ask-split")?.focus();
+}
+
+async function sendSplit(): Promise<void> {
+  const key = splitKey();
+  const taken = drafts.take(key);
+  state.splitAsk = null;
   try {
-    const preview = await cutPreview();
-    if (state.cut?.review !== review) return;
-    state.cut = { review, phase: "preview", preview };
+    state.events = visibleEvents(await postNote(splitRequest(taken), null, null, null, null, null, []));
+    await refreshChapterStates();
   } catch (e) {
-    if (state.cut?.review !== review) return;
-    state.cut = { review, phase: "error", error: String(e) };
+    drafts.putBack(key, taken);
+    state.error = String(e);
   }
   render();
-  (document.querySelector<HTMLElement>(".cut-dialog .cut-primary:not([disabled])") ?? document.querySelector<HTMLElement>(".cut-dialog .cut-close"))?.focus();
 }
 
-function closeCut(): void {
-  if (state.cut?.phase === "cutting") return;
-  state.cut = null;
-  render();
-  document.querySelector<HTMLElement>(".toc-cut")?.focus();
-}
-
-async function makeCut(): Promise<void> {
-  const c = state.cut;
-  if (!c || c.phase !== "preview") return;
-  const { review, preview } = c;
-  state.cut = { review, phase: "cutting", preview };
-  render();
-  try {
-    const made = await cutBranches(preview.token);
-    if (state.cut?.review === review) state.cut = { review, phase: "done", preview, made };
-    // The reviewer moved on mid-cut: the branches were still made, so say so.
-    else toast(`Made ${made.length} branches`, branchList(made), { review, thread: null });
-  } catch (e) {
-    if (state.cut?.review === review) state.cut = { review, phase: "error", error: String(e), preview };
-  }
-  render();
-  document.querySelector<HTMLElement>(".cut-dialog .cut-close")?.focus();
-}
-
-function renderCut(): HTMLElement | "" {
-  const c = state.cut;
-  if (!c || !cutOpen()) return "";
-  const short = (oid: string) => oid.slice(0, 7);
-  const n = (k: number, one: string, many = `${one}s`) => `${k} ${k === 1 ? one : many}`;
-  const rows = (p: CutPreview, made?: CutBranch[]) =>
-    h(
-      "ol",
-      { class: "cut-list" },
-      ...p.branches.map((b) => {
-        const m = made?.find((x) => x.chapter === b.chapter);
-        return h(
-          "li",
-          { class: `cut-row${p.existing.includes(b.name) ? " exists" : ""}` },
-          h("span", { class: "toc-n", text: String(b.chapter) }),
-          h(
-            "span",
-            { class: "cut-body" },
-            h("span", { class: "cut-title", text: b.title }),
-            h("code", { class: "cut-name", text: b.name }),
-            h(
-              "span",
-              { class: "toc-meta" },
-              h("span", { text: n(b.files.length, "file") }),
-              h("span", { class: "file-stat added", text: `+${b.added}` }),
-              h("span", { class: "file-stat removed", text: `−${b.removed}` }),
-              m ? h("code", { class: "cut-commit", text: short(m.commit), title: m.commit }) : "",
-              p.existing.includes(b.name) ? h("span", { class: "cut-exists", text: "already exists" }) : "",
-            ),
-          ),
-        );
-      }),
-    );
-  const problems = (p: CutPreview) =>
-    p.problems.length
-      ? h("div", { class: "cut-problems" }, h("div", { class: "cut-label", text: "Not cut cleanly" }), h("ul", {}, ...p.problems.map((t) => h("li", { text: t }))))
-      : "";
-  let body: (HTMLElement | string)[] = [];
-  let foot: (HTMLElement | string)[] = [];
-  const close = (text: string) => h("button", { class: "btn ghost cut-close", text, disabled: c.phase === "cutting", onClick: closeCut });
-  if (c.phase === "loading") {
-    body = [h("p", { class: "cut-intro", text: "Working out the stack…" })];
-    foot = [close("Cancel")];
-  } else if (c.phase === "error") {
-    body = [h("p", { class: "cut-error", text: c.error }), c.preview ? rows(c.preview) : ""];
-    foot = [close("Close")];
-  } else if (c.phase === "done") {
-    body = [
-      h("p", { class: "cut-intro", text: `Made ${n(c.made.length, "branch", "branches")} in ${c.preview.repo}, each on the one before. ${madeNote(c.preview)} Your checkout is as it was.` }),
-      rows(c.preview, c.made),
-      problems(c.preview),
-    ];
-    foot = [
-      h("button", {
-        class: "btn ghost",
-        text: c.copied ? "Copied" : "Copy names",
-        title: "Copy the branch names, one per line",
-        onClick: () => {
-          void navigator.clipboard?.writeText(branchList(c.made)).then(() => { if (state.cut === c) { c.copied = true; render(); } });
-        },
-      }),
-      close("Done"),
-    ];
-  } else {
-    const p = c.preview;
-    const count = p.branches.length;
-    body = [
-      h("p", {
-        class: "cut-intro",
-        text: `Each chapter becomes a branch holding its own changes, on top of the branch before it. The first starts from ${short(p.base)}, the commit the review is pinned to, and the last holds the whole change you reviewed. Your checkout, staged files and working tree aren't touched.`,
-      }),
-      rows(p),
-      problems(p),
-      p.existing.length
-        ? h(
-            "div",
-            { class: "cut-existing" },
-            h("p", { class: "cut-error", text: `This review has been cut before, so nothing will be made: ${n(p.existing.length, "branch", "branches")} of it ${p.existing.length === 1 ? "is" : "are"} already there. Threshold never moves a branch that exists. To cut again, delete ${p.existing.length === 1 ? "it" : "them"} first:` }),
-            h("code", { class: "cut-command", text: `git -C ${shellWord(p.repo)} branch -D ${p.existing.map(shellWord).join(" ")}` }),
-          )
-        : "",
-    ];
-    foot = [
-      close("Cancel"),
-      h("button", {
-        class: "btn cut-primary",
-        text: c.phase === "cutting" ? "Making branches…" : `Make ${n(count, "branch", "branches")}`,
-        disabled: c.phase === "cutting" || p.existing.length > 0,
-        onClick: () => void makeCut(),
-      }),
-    ];
-  }
+/** Asking the agent to split the change. Threshold only sends a message:
+ *  the plan, the branches and the code between them are the agent's. */
+function renderSplitDialog(): HTMLElement | "" {
+  if (!splitOpen()) return "";
   return h(
     "div",
-    { class: "modal-backdrop", onClick: (e) => { if (e.target === e.currentTarget) closeCut(); } },
+    { class: "modal-backdrop", onClick: (e) => { if (e.target === e.currentTarget) closeSplit(); } },
     h(
       "div",
-      { class: "modal cut-dialog", role: "dialog", "aria-modal": "true", "aria-label": "Cut into branches" },
-      h("div", { class: "modal-head" }, h("div", { class: "modal-anchor" }, h("div", { class: "cut-heading", text: "Cut into branches" }), h("div", { class: "modal-line", text: currentReviewTitle() }))),
-      h("div", { class: "modal-thread cut-main" }, ...body),
-      h("div", { class: "modal-foot cut-foot" }, ...foot),
+      { class: "modal split-dialog", role: "dialog", "aria-modal": "true", "aria-label": "Ask for a split" },
+      h("div", { class: "modal-head" }, h("div", { class: "modal-anchor" }, h("div", { class: "split-heading", text: "Ask for a split" }), h("div", { class: "modal-line", text: currentReviewTitle() }))),
+      h(
+        "div",
+        { class: "modal-thread split-main" },
+        h("p", { text: "Claude works out how this change could ship as a series of steps, each deployable by itself, and replies with a plan. You talk it through. Once you agree, it builds the steps and sends them back as a stack to review." }),
+        h("p", { text: "The steps aren't piles of hunks or chapters. A step can include temporary code that isn't in this diff, and a later step can rewrite half of an earlier one. Only the end is the same: the change you're reading now." }),
+        composer(splitKey(), "Anything it should know? For example: the migration goes out alone, a week before the rest. (Optional)", 3, () => void sendSplit(), closeSplit, false),
+      ),
+      h(
+        "div",
+        { class: "modal-foot split-foot" },
+        h("button", { class: "btn ghost", text: "Cancel", onClick: closeSplit }),
+        h("button", { class: "btn split-send", text: "Ask Claude", onClick: () => void sendSplit() }),
+      ),
     ),
   );
 }
@@ -4595,7 +4484,14 @@ function renderChannel(): HTMLElement {
       "div",
       { class: "chat-foot" },
       composer("global", noteTargetFor("global") ? `Message Claude about ${layerLabel(noteTargetFor("global")!)}…` : "Message Claude about the whole change…", 2, () => void submitNote("global"), () => (document.activeElement as HTMLElement | null)?.blur()),
-      layerPicker("global"),
+      h(
+        "div",
+        { class: "chat-foot-row" },
+        layerPicker("global"),
+        // Only where an agent will answer: a verdict ends the review and
+        // its watch, and the tour's sample never had one.
+        state.decided || !state.activeReview || isSample(state.activeReview) ? "" : h("button", { class: "btn ghost small ask-split", text: "Ask for a split…", title: "Ask Claude how this change could ship as a series of steps, each deployable by itself", onClick: openSplit }),
+      ),
     ),
   );
 }
@@ -5038,7 +4934,7 @@ function render(): void {
               // Inside the review pane, so it covers the code and not the
               // conversation beside it.
               renderThreadModal(),
-              renderCut(),
+              renderSplitDialog(),
             ),
             h(
               "div",
@@ -5378,14 +5274,14 @@ window.addEventListener("keydown", (e) => {
     openFind();
     return;
   }
-  if (e.key === "Escape" && cutOpen()) {
+  if (e.key === "Escape" && splitOpen()) {
     e.preventDefault();
-    closeCut();
+    closeSplit();
     return;
   }
-  const cutBox = cutOpen() ? document.querySelector<HTMLElement>(".cut-dialog") : null;
-  if (e.key === "Tab" && cutBox) {
-    trapTab(e, cutBox);
+  const splitBox = splitOpen() ? document.querySelector<HTMLElement>(".split-dialog") : null;
+  if (e.key === "Tab" && splitBox) {
+    trapTab(e, splitBox);
     return;
   }
   if (e.key === "Escape" && state.openThread != null) {
