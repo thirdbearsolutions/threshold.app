@@ -148,6 +148,7 @@ if (!r && (v === null || typeof v !== "object" || Array.isArray(v))) r = "the ev
 if (!r && typeof v.kind !== "string") r = "the event needs a \"kind\"";
 if (!r && v.kind !== "ack" && /(^|[^\\])"kind"\s*:\s*"ack"/.test(E)) r = "give \"kind\" once";
 if (!r && ["seq", "at_ms", "from"].some(function (k) { return k in v })) r = "leave out seq, at_ms and from; they are filled in";
+if (!r && ("on" in v || "ask" in v)) r = "leave out \"on\" and \"ask\"; only the reviewer\u2019s notes carry them, and a reply to one needs neither";
 if (!r && v.kind === "resolved" && !(typeof v.thread === "number" && v.thread >= 1 && /"thread"\s*:\s*[0-9]+\s*[,}]/.test(E))) r = "a resolved event needs \"thread\": the seq of a note in the thread, as a whole number";
 if (!r && v.kind === "ack" && !(["seen", "working", "done"].indexOf(v.state) >= 0 && Array.isArray(v.of) && v.of.length > 0 && v.of.every(function (n) { return typeof n === "number" && n >= 1 && n % 1 === 0 }) && /"of"\s*:\s*\[\s*[0-9]{1,15}(\s*,\s*[0-9]{1,15})*\s*\]/.test(E) && ["kind", "state", "of"].every(function (k) { return (E.match(new RegExp("\"" + k + "\"\\s*:", "g")) || []).length === 1 }))) r = "an ack needs \"state\": seen, working or done, and \"of\": a list of the seqs of the reviewer\u2019s notes it is about, as whole numbers";
 if (!r && v.kind === "brief" && ("stack" in v || "layer" in v) && !(typeof v.stack === "string" && v.stack.trim() === v.stack && v.stack && /"stack"\s*:\s*"[^"\\]*"/.test(E) && !/[\u0000-\u001f]/.test(v.stack) && v.stack.length <= 200 && (E.match(/"stack"\s*:/g) || []).length === 1 && (E.match(/"layer"\s*:/g) || []).length === 1 && typeof v.layer === "number" && v.layer >= 1 && v.layer % 1 === 0 && v.layer <= 4294967295 && /"layer"\s*:\s*[0-9]+\s*[,}]/.test(E))) r = "a brief that is a layer of a stack needs both \"stack\": the stack\u2019s name, one line with no quotes, backslashes or spaces at either end, given once and the same on every layer, and \"layer\": its place in the stack, given once, a whole number from 1 at the bottom";
@@ -217,6 +218,7 @@ except ValueError:
 if not isinstance(v, dict): print("the event must be a JSON object, {...}")
 elif not isinstance(v.get("kind"), str): print("the event needs a \"kind\"")
 elif any(k in v for k in ("seq", "at_ms", "from")): print("leave out seq, at_ms and from; they are filled in")
+elif "on" in v or "ask" in v: print("leave out \"on\" and \"ask\"; only the reviewer\u2019s notes carry them, and a reply to one needs neither")
 elif v["kind"] == "resolved" and not (type(v.get("thread")) is int and v["thread"] >= 1): print("a resolved event needs \"thread\": the seq of a note in the thread, as a whole number")
 elif v["kind"] != "ack" and re.search(r"(^|[^\\])\"kind\"\s*:\s*\"ack\"", sys.argv[1]): print("give \"kind\" once")
 elif v["kind"] == "ack" and not (v.get("state") in ("seen", "working", "done") and isinstance(v.get("of"), list) and v["of"] and all(type(n) is int and 1 <= n < 10**15 for n in v["of"]) and all(len(re.findall(r"\"%s\"\s*:" % k, sys.argv[1])) == 1 for k in ("kind", "state", "of"))): print("an ack needs \"state\": seen, working or done, and \"of\": a list of the seqs of the reviewer\u2019s notes it is about, as whole numbers")
@@ -293,6 +295,7 @@ elif v["kind"] == "bundle" and (len(re.findall(r"\"lines\"\s*:", sys.argv[1])) !
             && { ! has "$1" '"withdrawn"' || has "$1" '"withdrawn"[[:space:]]*:[[:space:]]*(true|false)[[:space:]]*[,}]'; }; then why=""; fi ;;
       esac ;;
     esac
+    if [ -z "$why" ] && has "$1" '(^|[^\\])"(on|ask)"[[:space:]]*:'; then why="leave out \"on\" and \"ask\"; only the reviewer's notes carry them, and a reply to one needs neither"; fi
     if [ -z "$why" ] && has "$1" '"attachments"' && ! attachments_ok "$1"; then why="\"attachments\" is a list of {\"path\": an absolute path to a file in the .assets folder beside the log, \"media_type\": image/png, image/apng, image/jpeg, image/gif, image/webp, video/webm or video/mp4, and if you like \"caption\": one line of text and \"poster\": a still image in the same folder}; threshold-log attach copies a file in and prints the path and type"; fi
     [ -n "$why" ] || [ "$kind" = question ] || [ "$kind" = settled ] || [ "$kind" = ack ] || [ "$kind" = brief ] || [ "$kind" = group ] || [ "$kind" = item ] || case "$1" in
       *'"resolved"'*)
@@ -584,8 +587,16 @@ case "$cmd" in
     if [ -n "$old" ] && ! sed -n "${old}p" "$log" 2>/dev/null | grep -Eq '"kind":"item"'; then
       echo "threshold-log: seq $old is not something you handed over with add, so it can't be replaced; nothing was written" >&2; exit 2
     fi
+    to=$(printf '%s' "$about" | sed -n 's/.*"in_reply_to"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p')
+    if [ -n "$to" ] && ! sed -n "${to}p" "$log" 2>/dev/null | grep -q '"kind"'; then
+      echo "threshold-log: there is no seq $to in this log to reply to; nothing was written" >&2; exit 2
+    fi
     if [ -d "$src" ]; then
       src=${src%/}
+      # One it can't look inside would be left out without a word.
+      find "$src/" >/dev/null 2>&1 || { echo "threshold-log: could not read everything in $src: $(find "$src/" 2>&1 >/dev/null | head -n 1); nothing was written" >&2; exit 2; }
+      big=$(find "$src/" -type f ! -name .DS_Store -size +20971520c | head -n 1)
+      [ -z "$big" ] || { echo "threshold-log: $big is over 20 MB, the most one file can be; nothing was written" >&2; exit 2; }
       link=$(find "$src/" -type l | head -n 1)
       [ -z "$link" ] || { echo "threshold-log: $link is a link; put the file itself there, or leave it out; nothing was written" >&2; exit 2; }
       names=$(cd "$src" && find . -type f ! -name .DS_Store | sed 's|^\./||' | LC_ALL=C sort)
@@ -612,6 +623,11 @@ case "$cmd" in
     case "$dir" in
       *'"'*|*'\'*) echo "threshold-log: $dir has a quote or backslash in it, which can't go in the event" >&2; exit 2 ;;
     esac
+    # What the list will come to: each name, its folder and hash, and the
+    # JSON around them. Known before anything is copied.
+    if [ $(( $(printf '%s' "$names" | wc -c) + count * (${#dir} + 96) )) -gt 900000 ]; then
+      echo "threshold-log: $count files are more than one event can list; leave out what can be installed or built again; nothing was written" >&2; exit 2
+    fi
     mkdir -p "$dir"
     files=$(printf '%s\n' "$names" | {
       sep=""
@@ -634,9 +650,6 @@ case "$cmd" in
         sep=","
       done
     }) || exit $?
-    if [ "${#files}" -gt 900000 ]; then
-      echo "threshold-log: $count files are more than one event can list; leave out what can be installed or built again; nothing was written" >&2; exit 2
-    fi
     inner=${about#\{}
     inner=${inner%\}}
     THRESHOLD_ADDING=1 sh "$0" append "$log" "{\"kind\":\"item\",$inner,\"files\":[$files]}"

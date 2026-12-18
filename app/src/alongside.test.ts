@@ -5,6 +5,7 @@ import { askedFor, askRequest, clock, formLabel, itemOf, itemsOf, lineOf, notesO
 
 const ev = (seq: number, from: string, kind: string, more: object = {}) => ({ seq, at_ms: seq, from, revision: null, kind, ...more }) as unknown as SessionEvent;
 const item = (seq: number, title: string, more: object = {}) => ev(seq, "agent", "item", { title, files: [{ name: "a.md", path: "/x", size: 1 }], ...more });
+import { ackOf, splitAtRestart } from "./threads.ts";
 
 test("versions of one thing are one item, under its first name, and a new version starts unmarked", () => {
   const events = [
@@ -34,6 +35,15 @@ test("an item is out of date once the change it was made for has been revised", 
   assert.deepEqual([after[1].stale, after[1].madeFor], [false, "head-d2"]);
 });
 
+test("a re-send loses nothing about what was made before it", () => {
+  const pin = (seq: number) => ev(seq, "threshold", "pinned", { head: "h1", digest: "d1" });
+  const all = [ev(1, "agent", "brief"), pin(2), ev(3, "human", "note", { text: "Make…", ask: "Lab", chapter: "One" }), item(4, "A", { in_reply_to: 3 }), ev(5, "human", "resolved", { thread: 3 }), ev(6, "agent", "revised", { to: "x", restart: true }), ev(7, "agent", "brief"), pin(8)];
+  const { view, history } = splitAtRestart(all);
+  assert.ok(history.length, "the note that asked is history");
+  const [it] = itemsOf([...history, ...view].sort((a, b) => a.seq - b.seq));
+  assert.deepEqual([it.chapter, it.madeFor, it.stale], ["One", "h1", false]);
+});
+
 test("a request is waiting until something made answers it or the reviewer settles it", () => {
   const ask = ev(1, "human", "note", { text: "Make…", ask: "Lab" });
   assert.deepEqual(pendingAsks([ask]).map((e) => e.seq), [1]);
@@ -43,6 +53,10 @@ test("a request is waiting until something made answers it or the reviewer settl
   assert.deepEqual(pendingAsks([ask, ev(2, "human", "resolved", { thread: 1 })]), []);
   const again = [ask, item(2, "It", { in_reply_to: 1 }), ev(3, "human", "note", { text: "Again", ask: "New version", in_reply_to: 2 })];
   assert.deepEqual(pendingAsks(again).map((e) => e.seq), [3], "a second request in the same thread");
+  const two = [ask, ev(2, "human", "note", { text: "And…", ask: "Proof", in_reply_to: 1 }), item(3, "It", { in_reply_to: 1 })];
+  assert.deepEqual(pendingAsks(two).map((e) => e.seq), [2], "one made for the first doesn't answer the second");
+  assert.deepEqual([ackOf(two, 1), ackOf(two, 2)], ["done", null]);
+  assert.deepEqual(pendingAsks([...two, item(4, "That", { in_reply_to: 2 })]), []);
 });
 
 test("a note on an item follows its line into the next version, or is said to be gone", () => {

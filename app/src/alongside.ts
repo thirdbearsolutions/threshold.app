@@ -8,7 +8,7 @@
 
 import type { Mark, SessionEvent, Spot } from "./api";
 import { isMarkdown } from "./markdown.ts";
-import { resolutionOf, rootOf, threadOf } from "./threads.ts";
+import { answersAsk, resolutionOf, rootOf, threadOf } from "./threads.ts";
 
 export interface Item {
   /** Its first version's seq: the name it keeps through every version. */
@@ -38,7 +38,9 @@ function pinAt(events: SessionEvent[], seq: number): SessionEvent | null {
   return pins[pins.length - 1] ?? null;
 }
 
-/** Everything Claude has made, in the order each was first sent. */
+/** Everything Claude has made, in the order each was first sent. Takes
+ *  the whole log, what came before a re-send included: which commit an
+ *  item was made for and where it was asked for are in there. */
 export function itemsOf(events: SessionEvent[]): Item[] {
   const byId = new Map<number, SessionEvent[]>();
   const idOf = new Map<number, number>();
@@ -83,7 +85,7 @@ export function pendingAsks(events: SessionEvent[]): SessionEvent[] {
   return events.filter((e) => {
     if (e.kind !== "note" || e.from !== "human" || !e.ask) return false;
     const root = rootOf(events, e.seq);
-    return resolutionOf(events, root) !== "human" && !threadOf(events, root).some((m) => m.kind === "item" && m.seq > e.seq);
+    return resolutionOf(events, root) !== "human" && !threadOf(events, root).some((m) => m.kind === "item" && m.seq > e.seq && answersAsk(events, m, e.seq));
   });
 }
 

@@ -159,6 +159,15 @@ interface Acks {
   revised: number;
 }
 
+/** Whether something Claude said or made in a thread answers the note `n`
+ *  before it. One made for one request doesn't answer another request in
+ *  the same thread; anything else answers all that came before. */
+export function answersAsk(events: SessionEvent[], by: SessionEvent, n: number): boolean {
+  if (by.kind !== "item" || by.in_reply_to == null || by.in_reply_to === n) return true;
+  const note = (seq: number) => events.find((e) => e.seq === seq);
+  return !note(n)?.ask || !note(by.in_reply_to)?.ask;
+}
+
 /** One pass over the log, kept per events array: a render asks about
  *  every note, and walking the log for each would be quadratic. */
 const ackCache = new WeakMap<SessionEvent[], Acks>();
@@ -180,7 +189,7 @@ function acks(events: SessionEvent[]): Acks {
     } else if (e.from === "agent" && (e.kind === "reply" || e.kind === "note" || e.kind === "item") && e.in_reply_to != null) {
       // Saying something in a thread, or making what was asked for in
       // it, answers every note of the reviewer's in it so far.
-      for (const n of notesIn.get(r) ?? []) out.state.set(n, { state: "done", at: e.seq });
+      for (const n of notesIn.get(r) ?? []) if (answersAsk(events, e, n)) out.state.set(n, { state: "done", at: e.seq });
     } else if (e.from === "agent" && e.kind === "revised") {
       out.revised = e.seq;
     }

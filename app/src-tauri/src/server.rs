@@ -497,6 +497,8 @@ fn threads_in(inbox: &std::path::Path) -> Threads {
                 Body::Note { in_reply_to: None, file, line, line_content, chapter, flag, .. } => (file.clone(), *line, line_content.clone(), chapter.clone(), *flag),
                 // A top-level message from Claude is a thread of its own.
                 Body::Reply { in_reply_to: None, .. } if root.from == threshold_core::Author::Agent => (None, None, None, None, None),
+                // And something it made that answers no note, as its newest version.
+                Body::Item { in_reply_to: None, chapter, .. } if threshold_core::items(&events).iter().any(|i| i.latest == root.seq) => (None, None, None, chapter.clone(), None),
                 // So is one of Claude's questions, while nobody has settled it.
                 Body::Question { .. } if open_questions.contains(&root.seq) => (None, None, None, None, None),
                 _ => continue,

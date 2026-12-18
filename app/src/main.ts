@@ -102,7 +102,7 @@ const state = {
   item: { id: 0, file: "" },
   // That page with everything around it put away.
   itemFull: false,
-  // Markdown files in items being read as their source, by seq and name.
+  // Markdown files in items being read as their source, by itemFileKey.
   itemSource: new Set<string>(),
   // Where in an item the comment box is open, if it is.
   composingSpot: null as Spot | null,
@@ -135,7 +135,7 @@ const state = {
   // distinguished from a review merely gaining events.
   waitingSeen: 0,
   seenEvents: new Map<string, number>(),
-  toasts: [] as { id: number; text: string; path?: string; thread?: number | null }[],
+  toasts: [] as { id: number; text: string; path?: string; thread?: number | null; item?: number }[],
   // Per-chapter mark and outstanding-note counts, folded from the log.
   chapterStates: [] as ChapterState[],
   // Where each line thread sits in the diff on screen, by root seq. Never
@@ -399,6 +399,7 @@ function showLoc(loc: Loc): void {
   state.selectedFile = loc.file;
   state.groupNode = loc.node;
   state.item = loc.item;
+  state.composingSpot = null;
   scroll.land(readingKey(loc), loc.scroll);
   render();
   rememberPlace();
@@ -914,7 +915,7 @@ function toast(title: string, body: string, target: NotificationTarget, subtitle
     }
     const id = ++toastId;
     const text = subtitle ? `${title} · ${subtitle}` : title;
-    state.toasts.push({ id, text, path: target.review ?? undefined, thread: target.thread });
+    state.toasts.push({ id, text, path: target.review ?? undefined, thread: target.thread, item: target.item });
     render();
     setTimeout(() => {
       state.toasts = state.toasts.filter((t) => t.id !== id);
@@ -943,7 +944,8 @@ async function openTarget(target: NotificationTarget): Promise<void> {
     if (!r) return;
     await selectReview(r);
   }
-  if (target.thread != null) openChatThread(target.thread);
+  if (target.item != null && itemOf(items(), target.item)) openItemPage(target.item);
+  else if (target.thread != null) openChatThread(target.thread);
   else render();
 }
 
@@ -959,7 +961,7 @@ function renderToasts(): HTMLElement | string {
           class: "toast",
           onClick: () => {
             state.toasts = state.toasts.filter((x) => x.id !== t.id);
-            void openTarget({ review: t.path ?? null, thread: t.thread ?? null });
+            void openTarget({ review: t.path ?? null, thread: t.thread ?? null, item: t.item });
           },
         },
         h("span", { class: "toast-dot" }),
@@ -2118,7 +2120,7 @@ function renderInlineNote(note: SessionEvent, stale = false): HTMLElement {
       { "data-root": String(note.seq), class: `inline-note settled by-${by}${stale ? " stale" : ""}${unread ? " unread" : ""}`, role: "button", tabindex: "0", title: stale ? "Written against a different version of this line. Open this thread." : "Open this thread", onClick: open, onKeydown: keys },
       settledMark(by),
       stale ? h("span", { class: "who stale", text: "outdated" }) : "",
-      h("span", { class: "settled-text", text: proseText(note.text ?? "") }),
+      h("span", { class: "settled-text", text: saysText(note) }),
       unread ? h("span", { class: "settled-count" }, h("span", { class: "unread-dot" }), `${unread} new`) : h("span", { class: "settled-count", text: rest.length ? `${rest.length + 1} messages` : "" }),
     );
   }
@@ -3924,10 +3926,11 @@ function renderSplitDialog(): HTMLElement | "" {
  *  set of events: a render asks many times. */
 let itemsMemo: { of: SessionEvent[]; items: Item[] } | null = null;
 function items(): Item[] {
-  if (itemsMemo?.of !== state.events) itemsMemo = { of: state.events, items: itemsOf(state.events) };
+  if (itemsMemo?.of !== state.events) itemsMemo = { of: state.events, items: itemsOf([...state.history, ...state.events].sort((a, b) => a.seq - b.seq)) };
   return itemsMemo.items;
 }
 
+const madeAs = (seq: number): Item | null => itemOf(items(), seq);
 const openItem = (): Item | null => items().find((i) => i.id === state.item.id) ?? null;
 /** The file on screen: the one picked, or the one it opens on. */
 const openItemFile = (i: Item): string => i.files.find((f) => f.name === state.item.file)?.name ?? i.files[0].name;
@@ -4046,18 +4049,40 @@ const itemCards = (list: Item[]): HTMLElement | "" => (list.length ? h("div", { 
 /** Each item file's content once loaded, by review, seq and name. */
 const itemFiles = new Map<string, ItemContent | "loading" | { error: string }>();
 function itemData(seq: number, name: string): ItemContent | "loading" | { error: string } {
-  const key = `${state.activeReview ?? ""}|${seq}|${name}`;
+  const key = itemFileKey(seq, name);
   const have = itemFiles.get(key);
   if (have !== undefined) return have;
   itemFiles.set(key, "loading");
   itemContent(seq, name)
     .then((c) => itemFiles.set(key, c), (e) => itemFiles.set(key, { error: String(e) }))
-    .finally(render);
+    .finally(() => {
+      render();
+      // Going to a line or a moment had to wait for the file.
+      const to = landOn;
+      if (!to || to.key !== key) return;
+      landOn = null;
+      const i = openItem();
+      if (state.view2 === "item" && i?.latest.seq === seq && openItemFile(i) === name) jumpToSpot(to.note);
+    });
   return "loading";
+}
+/** The note whose place is to be shown once its file is in. */
+let landOn: { key: string; note: SessionEvent } | null = null;
+const itemFileKey = (seq: number, name: string) => `${state.activeReview ?? ""}|${seq}|${name}`;
+
+/** What is worked out from a file's text, kept: a render asks again each
+ *  time, and these files can be long. */
+const derived = new Map<string, unknown>();
+function kept<T>(key: string, make: () => T): T {
+  if (!derived.has(key)) {
+    if (derived.size > 100) derived.clear();
+    derived.set(key, make());
+  }
+  return derived.get(key) as T;
 }
 
 /** A file's lines, without the empty one after its last line break. */
-const linesOf = (text: string): string[] => text.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n");
+const linesOf = (seq: number, name: string, text: string): string[] => kept(`lines|${itemFileKey(seq, name)}`, () => text.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n"));
 
 function renderItemPage(i: Item): HTMLElement {
   const name = openItemFile(i);
@@ -4077,8 +4102,10 @@ function renderItemPage(i: Item): HTMLElement {
     ...state.events.filter((e) => asked.includes(e.seq) && e.kind === "note" && !notes.includes(e)),
     ...notes.filter((n) => !shown.has(n.seq) && (!n.on!.file || n.on!.file === name || !i.files.some((f) => f.name === n.on!.file))),
   ];
-  const c = state.composingSpot;
-  const atWhole = !!c && c.line == null;
+  // A box for a line that isn't on screen (the file is shown rendered, or
+  // a new version came without that line) goes under the file, not away.
+  const c = composingOn(i);
+  const atWhole = !!c && !body.querySelector(".composer-row");
   const about = (): Subject => itemSubject(i, i.files.length > 1 ? name : null);
   return h(
     "div",
@@ -4108,7 +4135,7 @@ function renderItemPage(i: Item): HTMLElement {
             "div",
             { class: "toggle-group md-toggle" },
             ...(["Rendered", "Source"] as const).map((w) => {
-              const key = `${seq}|${name}`;
+              const key = itemFileKey(seq, name);
               const on = state.itemSource.has(key) === (w === "Source");
               return h("button", { class: `toggle-btn${on ? " active" : ""}`, text: w, onClick: () => { if (w === "Source") state.itemSource.add(key); else state.itemSource.delete(key); render(); } });
             }),
@@ -4122,7 +4149,7 @@ function renderItemPage(i: Item): HTMLElement {
       { class: "chapter-foot" },
       ...below.map((n) => renderInlineNote(n, n.on?.line != null && typeof data === "object" && !placed.has(n.seq))),
       atWhole
-        ? h("div", { class: "chapter-composer" }, spotComposer(c!))
+        ? h("div", { class: "chapter-composer" }, spotComposer(c!, true))
         : h(
             "div",
             { class: "chapter-actions" },
@@ -4144,21 +4171,27 @@ async function markOpenItem(i: Item, mark: Mark): Promise<void> {
   render();
 }
 
-const spotKey = (c: Spot) => `spot:${c.item}|${c.file ?? ""}|${c.line ?? ""}|${c.at ?? ""}`;
+const spotKey = (c: Spot) => `spot:${state.activeReview ?? ""}|${c.item}|${c.file ?? ""}|${c.line ?? ""}|${c.at ?? ""}`;
 function composeSpot(c: Spot): void {
   state.composingSpot = c;
   drafts.focus(spotKey(c));
   render();
 }
 
-function spotComposer(c: Spot): HTMLElement {
+/** The comment being written, if it is about this item. */
+function composingOn(i: Item): Spot | null {
+  const c = state.composingSpot;
+  return c && itemOf(items(), c.item) === i ? c : null;
+}
+
+function spotComposer(c: Spot, atFoot = false): HTMLElement {
   const key = spotKey(c);
   const cancel = () => { state.composingSpot = null; render(); };
   const where = c.at != null ? ` at ${clock(c.at)}` : "";
   return h(
     "div",
     {},
-    c.line == null && c.content ? h("div", { class: "note-stale" }, h("span", { text: `About: ${c.content}` })) : "",
+    (atFoot || c.line == null) && c.content ? h("div", { class: "note-stale" }, h("span", { text: `About: ${c.content}` })) : "",
     composer(key, `Comment${where}. Enter to send, Esc to cancel.`, 2, () => {
       state.composingSpot = null;
       void send(key, { on: c });
@@ -4190,7 +4223,7 @@ function renderItemFile(i: Item, name: string, data: ItemContent | "loading" | {
     );
   }
   const form = formOf(name);
-  const lines = linesOf(data.text);
+  const lines = linesOf(seq, name, data.text);
   const onLine = new Map<number, SessionEvent[]>();
   for (const n of notes) {
     const l = lineOf(n.on!, seq, lines);
@@ -4198,17 +4231,18 @@ function renderItemFile(i: Item, name: string, data: ItemContent | "loading" | {
     onLine.set(l, [...(onLine.get(l) ?? []), n]);
     placed.add(n.seq);
   }
-  if (form === "doc" && !state.itemSource.has(`${seq}|${name}`)) return renderItemDoc(i, name, data.text, [...onLine.keys()]);
+  if (form === "doc" && !state.itemSource.has(itemFileKey(seq, name))) return renderItemDoc(i, name, data.text, [...onLine.keys()]);
 
-  const c = state.composingSpot;
+  const c = composingOn(i);
+  const composeAt = c && c.file === name ? lineOf(c, seq, lines) : null;
   const after = (l: number): HTMLElement[] => {
     const here = onLine.get(l) ?? [];
     for (const n of here) shown.add(n.seq);
-    return [...here.map((n) => renderInlineNote(n)), ...(c && c.file === name && c.line === l ? [h("div", { class: "composer-row" }, spotComposer(c))] : [])];
+    return [...here.map((n) => renderInlineNote(n)), ...(c && composeAt === l ? [h("div", { class: "composer-row" }, spotComposer(c))] : [])];
   };
   const compose = (line: number, content: string) => () => composeSpot({ item: seq, file: name, line, content });
   if (form === "table") {
-    const [head, ...rows] = parseTable(data.text, /\.tsv$/i.test(name) ? "\t" : ",");
+    const [head, ...rows] = kept(`table|${itemFileKey(seq, name)}`, () => parseTable(data.text, /\.tsv$/i.test(name) ? "\t" : ","));
     if (!head) return h("div", { class: "commit-note muted", text: "This file is empty." });
     const wide = Math.max(head.cells.length, ...rows.slice(0, CODE_LINES).map((x) => x.cells.length));
     return h(
@@ -4243,7 +4277,7 @@ function renderItemFile(i: Item, name: string, data: ItemContent | "loading" | {
       return [
         h(
           "div",
-          { class: `diff-line diff-context annotatable${c?.file === name && c.line === n ? " composing" : ""}`, "data-item-line": String(n), title: "Comment on this line", onClick: compose(n, l) },
+          { class: `diff-line diff-context annotatable${composeAt === n ? " composing" : ""}`, "data-item-line": String(n), title: "Comment on this line", onClick: compose(n, l) },
           h("span", { class: "diff-gutter" }, h("span", { class: "gutter-n", text: String(n) })),
           h("span", { class: "diff-text", text: ` ${l}` }),
         ),
@@ -4259,7 +4293,7 @@ function renderItemFile(i: Item, name: string, data: ItemContent | "loading" | {
 function renderItemDoc(i: Item, name: string, text: string, noted: number[]): HTMLElement {
   const tpl = document.createElement("template");
   // markdown-it with HTML disabled: every tag here is one it wrote.
-  tpl.innerHTML = renderMarkdown(text, { changed: new Set(), removedBefore: new Map() }, noted);
+  tpl.innerHTML = kept(`doc|${noted.join()}|${itemFileKey(i.latest.seq, name)}`, () => renderMarkdown(text, { changed: new Set(), removedBefore: new Map() }, noted));
   const fileAt = (src: string): string | null => {
     try {
       const at = resolveRepoPath(name, src);
@@ -4301,7 +4335,7 @@ function itemVideo(key: string, src: string): HTMLVideoElement {
 
 /** Bring a line of an item's file into view. */
 function showItemLine(i: Item, file: string, line: number): void {
-  if (formOf(file) === "doc") state.itemSource.add(`${i.latest.seq}|${file}`);
+  if (formOf(file) === "doc") state.itemSource.add(itemFileKey(i.latest.seq, file));
   if (state.view2 === "item" && state.item.id === i.id && openItemFile(i) === file) render();
   else openItemPage(i.id, file);
   const el = document.querySelector<HTMLElement>(`[data-item-line="${line}"]`);
@@ -4321,7 +4355,8 @@ function jumpToSpot(note: SessionEvent): void {
   const file = on.file && i.files.some((f) => f.name === on.file) ? on.file : "";
   if (!file) return openItemPage(i.id);
   const data = itemData(i.latest.seq, file);
-  const lines = typeof data === "object" && "kind" in data && data.kind === "text" ? linesOf(data.text) : [];
+  const lines = typeof data === "object" && "kind" in data && data.kind === "text" ? linesOf(i.latest.seq, file, data.text) : [];
+  if (data === "loading") landOn = { key: itemFileKey(i.latest.seq, file), note };
   const line = lineOf(on, i.latest.seq, lines);
   if (line != null) showItemLine(i, file, line);
   else openItemPage(i.id, file);
@@ -4361,7 +4396,7 @@ function subjectAt(t: HTMLElement): { about: Subject; comment: (() => void) | nu
     const file = openItemFile(open);
     const n = Number(row.dataset.itemLine);
     const data = itemData(open.latest.seq, file);
-    const content = typeof data === "object" && "kind" in data && data.kind === "text" ? linesOf(data.text)[n - 1] ?? "" : "";
+    const content = typeof data === "object" && "kind" in data && data.kind === "text" ? linesOf(open.latest.seq, file, data.text)[n - 1] ?? "" : "";
     return { about: itemSubject(open, file, { line: n, content }), comment: () => composeSpot({ item: open.latest.seq, file, line: n, content }) };
   }
   const said = t.closest<HTMLElement>("[data-root], [data-thread]");
@@ -4406,13 +4441,28 @@ function subjectAt(t: HTMLElement): { about: Subject; comment: (() => void) | nu
   return { about: wholeSubject(), comment: null };
 }
 
+/** What was selected, and where on screen. */
+interface Selected { text: string; rects: DOMRect[] }
+function selectionNow(): Selected | null {
+  const sel = getSelection();
+  return sel && !sel.isCollapsed && sel.rangeCount ? { text: sel.toString(), rects: [...sel.getRangeAt(0).getClientRects()] } : null;
+}
+/** The selection as it was when the mouse button went down. WebKit
+ *  selects the word under a right click before it asks for the menu, and
+ *  that word isn't something the reviewer chose. */
+let pressed: Selected | null = null;
+
 /** The menu on a right click, anywhere in the review. */
 function onContextMenu(e: MouseEvent): void {
   const t = e.target instanceof HTMLElement ? e.target : e.target instanceof Element ? (e.target.closest("div, button, span") as HTMLElement | null) : null;
   if (!t || !canAsk() || !t.closest(".main-col, .rail") || t.closest("input, textarea, select, a[href], .split-dialog, .action-bar")) return;
   e.preventDefault();
-  const sel = getSelection();
-  const copy = sel && !sel.isCollapsed && sel.containsNode(t, true) ? sel.toString() : "";
+  // Opened from the keyboard, there was no press to look before.
+  const sel = pressed ?? selectionNow();
+  pressed = null;
+  const inside = sel && (e.detail === 0 && !e.clientX ? true : sel.rects.some((r) => e.clientX >= r.left - 2 && e.clientX <= r.right + 2 && e.clientY >= r.top - 2 && e.clientY <= r.bottom + 2));
+  const copy = sel && inside ? sel.text : "";
+  if (!copy) getSelection()?.removeAllRanges();
   const { about, comment } = subjectAt(t);
   const quote = copy.trim();
   if (quote) about.quote = quote;
@@ -4488,7 +4538,8 @@ function askMenuKeys(e: KeyboardEvent): boolean {
   return true;
 }
 
-const askKey = () => `ask|${state.ask?.review ?? ""}`;
+/** A draft belongs to what it is about, whichever way it is asked. */
+const askKey = () => `ask|${state.ask?.review ?? ""}|${state.ask?.about.name ?? ""}`;
 const askOpen = () => state.ask != null && state.ask.review === state.activeReview && canAsk();
 
 function openAsk(kind: AskKind, about: Subject, replaces: number | null = null): void {
@@ -5398,7 +5449,6 @@ function renderChannel(): HTMLElement {
   // Threshold's findings sit where they happened, and every thread where
   // it began.
   const items: HTMLElement[] = [];
-  const alongside = itemsOf(state.events);
   let pointersShown = false;
   const questions = viewQuestions();
   for (const e of state.events) {
@@ -5413,7 +5463,7 @@ function renderChannel(): HTMLElement {
       items.push(h("div", { class: `chat-divider${e.restart ? " restart" : ""}` }, h("span", { text: said, title: said })));
     } else if (e.kind === "item" && e.in_reply_to == null) {
       // One made in answer to a note is in that thread.
-      const made = itemOf(alongside, e.seq);
+      const made = madeAs(e.seq);
       if (made) items.push(h("div", { class: "chat-made" }, itemCard(made)));
     } else if (e.kind === "diagnostic") {
       items.push(renderDiagnostic(e));
@@ -5782,6 +5832,8 @@ function scheduleUnseen(): void {
 
 function render(): void {
   drawnThisRender.clear();
+  // It is how one page is being read, and ends with it.
+  if (state.view2 !== "item") state.itemFull = false;
   const header = h(
     "header",
     { class: "bar" },
@@ -6090,6 +6142,12 @@ async function init(): Promise<void> {
         toast(`Claude replied in ${threads.length - 3} more threads`, "Open the conversation to read them.", { review, thread: null });
       }
 
+      // So is something it made, in a thread or not.
+      for (const e of fresh.filter((x) => x.from === "agent" && x.kind === "item").slice(0, 3)) {
+        const made = itemOf(items(), e.seq);
+        if (made && !(document.hasFocus() && state.view2 === "item" && state.item.id === made.id)) toast(`Claude made “${made.title}”`, itemKindLine(made), { review, thread: rootOf(e) === e.seq ? null : rootOf(e), item: made.id });
+      }
+
       // A new question is news of its own, named the way the reviewer
       // will see it in the list.
       const asked = fresh.filter((e) => e.from === "agent" && e.kind === "question" && !looking.has(e.seq));
@@ -6325,6 +6383,8 @@ window.addEventListener("mouseup", (e) => {
 });
 
 document.addEventListener("contextmenu", onContextMenu);
+document.addEventListener("mousedown", () => { pressed = selectionNow() ?? { text: "", rects: [] }; }, true);
+document.addEventListener("keydown", () => { pressed = null; }, true);
 document.addEventListener("mousedown", (e) => {
   if (!state.askMenu || (e.target as HTMLElement | null)?.closest?.(".ask-menu")) return;
   state.askMenu = null;

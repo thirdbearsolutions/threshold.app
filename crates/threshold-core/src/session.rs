@@ -428,13 +428,20 @@ pub struct Event {
     /// stays one short line and the agent can open the file directly.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<Attachment>,
-    /// On a note about an item: where in it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// On a note about an item: where in it. The reviewer's to write, like
+    /// `ask`. One that can't be read is left out, so it never costs the
+    /// message it came on.
+    #[serde(default, deserialize_with = "or_none", skip_serializing_if = "Option::is_none")]
     pub on: Option<Spot>,
     /// On a note asking the agent to make an item: what was asked for, in
     /// a word or two. Shown as being made until an item answers it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "or_none", skip_serializing_if = "Option::is_none")]
     pub ask: Option<String>,
+}
+
+/// The value, or `None` where it isn't of the right shape.
+fn or_none<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(d: D) -> Result<Option<T>, D::Error> {
+    Ok(serde_json::from_value(serde_json::Value::deserialize(d)?).ok())
 }
 
 /// An image or a short video that goes with a message.
@@ -906,7 +913,12 @@ pub fn skipped_notes(events: &[Event]) -> Vec<&Event> {
         .filter(|e| e.from == Author::Human && matches!(e.body, Body::Note { .. }) && e.seq < last_rewrite)
         .filter(|note| {
             let root = root_of(note.seq);
-            !events.iter().any(|a| a.from == Author::Agent && a.seq > note.seq && parent(a).is_some_and(|p| root_of(p) == root))
+            // An item made for one request doesn't answer another in the
+            // same thread. Anything else answers all that came before it.
+            let for_another = |a: &Event, p: u64| {
+                matches!(a.body, Body::Item { .. }) && p != note.seq && note.ask.is_some() && events.iter().any(|e| e.seq == p && e.ask.is_some())
+            };
+            !events.iter().any(|a| a.from == Author::Agent && a.seq > note.seq && parent(a).is_some_and(|p| root_of(p) == root && !for_another(a, p)))
         })
         // Nor one the agent says it has dealt with, a revision covering it.
         .filter(|note| {
@@ -2378,6 +2390,28 @@ mod tests {
         assert!(matches!(&read(&p)[4].body, Body::Note { file: Some(f), .. } if f == "api/src/x.rs"));
     }
 
+
+    #[test]
+    fn an_item_made_for_one_request_leaves_another_in_the_thread_unanswered() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("r.jsonl");
+        let line = |l: &str| {
+            use std::io::Write;
+            writeln!(std::fs::OpenOptions::new().create(true).append(true).open(&p).unwrap(), "{l}").unwrap();
+        };
+        line(r#"{"seq":1,"at_ms":1,"from":"agent","kind":"brief","title":"T","summary":"s"}"#);
+        line(r#"{"seq":2,"at_ms":1,"from":"human","kind":"note","text":"a","ask":"Explanation"}"#);
+        line(r#"{"seq":3,"at_ms":1,"from":"human","kind":"note","text":"b","ask":"Proof","in_reply_to":2}"#);
+        line(r#"{"seq":4,"at_ms":1,"from":"agent","kind":"item","title":"A","files":[],"in_reply_to":2}"#);
+        line(r#"{"seq":5,"at_ms":1,"from":"agent","kind":"revised","to":"main...HEAD"}"#);
+        let skipped = |p: &Path| skipped_notes(&read(p)).iter().map(|e| e.seq).collect::<Vec<_>>();
+        assert_eq!(skipped(&p), vec![3]);
+        // Words of the wrong shape cost nothing but themselves.
+        line(r#"{"seq":6,"at_ms":1,"from":"agent","kind":"reply","text":"hello","in_reply_to":3,"on":"the retry path","ask":["x"]}"#);
+        let last = read(&p).pop().unwrap();
+        assert!(last.seq == 6 && last.on.is_none() && last.ask.is_none());
+        assert!(skipped(&p).is_empty(), "a reply answers all before it");
+    }
 
     #[test]
     fn an_item_keeps_its_versions_joins_the_thread_that_asked_and_outlives_a_resend() {

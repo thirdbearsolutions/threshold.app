@@ -287,7 +287,12 @@ export interface LineAnchor {
 export const lineAnchors = () => invoke<LineAnchor[]>("line_anchors");
 
 /** Where a click on a notification leads. */
-export interface NotificationTarget { review: string | null; thread: number | null }
+export interface NotificationTarget {
+  review: string | null;
+  thread: number | null;
+  /** Something Claude made, to open instead of a thread. */
+  item?: number;
+}
 export const nativeNotifications = () => invoke<boolean>("native_notifications");
 /** False when native notifications are unavailable (an unbundled dev
  *  build, or permission denied), so the caller can say it another way. */

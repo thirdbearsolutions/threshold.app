@@ -834,6 +834,7 @@ mod tests {
                 let bad = [
                     "{}", r#"{"title":3}"#, r#"{"title":" "}"#, r#"{"title":"a\nb"}"#, r#"{"title":"x","label":3}"#, r#"{"title":"x","replaces":1}"#,
                     r#"{"title":"x","in_reply_to":"2"}"#, r#"{"title":"x","files":[]}"#, r#"{"title":"x","title":"y"}"#, "title",
+                    r#"{"title":"x","in_reply_to":999}"#, r#"{"title":"x","ask":"Lab"}"#,
                 ];
                 for b in bad {
                     assert_eq!(run(&["add", l, src, b]).0, Some(2), "{checker}: {b}");
@@ -842,6 +843,8 @@ mod tests {
                 assert_eq!(run(&["add", l, "/no/such", r#"{"title":"x"}"#]).0, Some(2), "{checker}");
                 let (code, err) = run(&["append", l, r#"{"kind":"item","title":"x","files":[]}"#]);
                 assert!(code == Some(2) && err.contains(" add "), "{checker}: {err}");
+
+                assert_eq!(run(&["append", l, r#"{"kind":"reply","text":"hi","on":"the retry path"}"#]).0, Some(2), "{checker}");
 
                 let events = threshold_core::read_session(&log);
                 assert_eq!(events.len(), 4, "{checker}");
@@ -858,8 +861,20 @@ mod tests {
                 let out = crate::unpack_item(&log, 2).unwrap();
                 assert_eq!(std::fs::read_to_string(out.join("out/times & more.csv")).unwrap(), "n,ms\n1,2\n");
             }
-            // A link could lead anywhere, so it is refused.
             let log = tmp.path().join("r.jsonl");
+            // Nothing is copied when one file is too big, or can't be seen.
+            let big = std::fs::File::create(lab.join("z.bin")).unwrap();
+            big.set_len(20 * 1024 * 1024 + 1).unwrap();
+            let out = run(&["add", log.to_str().unwrap(), src, r#"{"title":"x"}"#]);
+            assert!(out.status.code() == Some(2) && String::from_utf8_lossy(&out.stderr).contains("20 MB"));
+            std::fs::remove_file(lab.join("z.bin")).unwrap();
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(lab.join("out"), std::fs::Permissions::from_mode(0o000)).unwrap();
+            let out = run(&["add", log.to_str().unwrap(), src, r#"{"title":"x"}"#]);
+            std::fs::set_permissions(lab.join("out"), std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(out.status.code() == Some(2) && String::from_utf8_lossy(&out.stderr).contains("could not read"));
+            assert!(!log.exists() && !tmp.path().join("r.assets").exists());
+            // A link could lead anywhere, so it is refused.
             std::os::unix::fs::symlink("/etc/hosts", lab.join("hosts")).unwrap();
             let out = run(&["add", log.to_str().unwrap(), src, r#"{"title":"x"}"#]);
             assert!(out.status.code() == Some(2) && String::from_utf8_lossy(&out.stderr).contains("link"));
