@@ -153,12 +153,13 @@ fn styles(css: &str, out: &mut String) {
     while let Some(c) = rest.chars().next() {
         let after = &rest[c.len_utf8()..];
         if quote.is_none() && !address && (rest.starts_with("/*") || rest.starts_with("<!--")) {
-            // A comment says nothing to a reader of the page.
+            // A comment says nothing to a reader of the page, but it isn't
+            // a space: `.a/**/.b` is one thing with both classes.
             rest = match rest.starts_with('<') {
                 true => &rest[4..],
                 false => rest[2..].split_once("*/").map_or("", |(_, r)| r),
             };
-            out.push(' ');
+            out.push_str("/**/");
             continue;
         }
         match c {
@@ -237,7 +238,15 @@ fn cleaned(html: &str) -> String {
             }
             NodeData::Text { contents } => escaped(&contents.borrow(), &mut out),
             NodeData::Element { name, attrs, template_contents, .. } => {
-                let Some(tag) = tag(name) else { continue };
+                if matches!(&*name.local, "script" | "noframes" | "noembed") {
+                    continue;
+                }
+                let Some(tag) = tag(name) else {
+                    // Often code left unescaped: in `Map<String,Integer>`
+                    // what follows is inside a `<string,integer>`.
+                    todo.extend(below(&node));
+                    continue;
+                };
                 let attrs = attrs.borrow();
                 if is_dropped(tag, &attrs) {
                     continue;
@@ -260,7 +269,10 @@ fn cleaned(html: &str) -> String {
                             css.push_str(&contents.borrow());
                         }
                     }
-                    styles(&css, &mut out);
+                    let mut written = String::with_capacity(css.len());
+                    styles(&css, &mut written);
+                    // In an SVG, a style is read as any text is.
+                    out.push_str(&if html { written } else { written.replace('&', "&amp;") });
                     out.push_str("</style>");
                     continue;
                 }
@@ -280,12 +292,11 @@ fn cleaned(html: &str) -> String {
     out
 }
 
-/// The tag an element is written with, or none for one that isn't. Those
+/// The tag an element is written with, or none if its name can't be. Those
 /// whose text is never read as markup are written as ones whose text is
-/// escaped, or left out where they show nothing.
+/// escaped.
 fn tag(name: &QualName) -> Option<&str> {
     match &*name.local {
-        "script" | "noframes" | "noembed" => None,
         "xmp" | "plaintext" => Some("pre"),
         tag => (tag.starts_with(|c: char| c.is_ascii_alphabetic()) && is_name(tag)).then_some(tag),
     }
@@ -547,9 +558,12 @@ tps://x">"#,
             ("<xmp><b></xmp>", "<pre>\n&lt;b&gt;</pre>"),
             ("<div><template shadowrootmode=open><b>x</b></template>y</div>", "<div><template shadowrootmode=\"open\"><b>x</b></template>y</div>"),
             ("<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.01//EN\">", "<!DOCTYPE html PUBLIC \"-//W3C//DTD HTML 4.01//EN\">"),
+            ("<p>Use Map<String,Integer> here</p><p>b</p>", "<p>Use Map here</p><p>b</p>"),
+            ("<style>.a/* both */.b{}</style>", "<style>.a/**/.b{}</style>"),
+            ("<svg><style>a{b:url('?x&amp;copy=1')}</style></svg>", "<style>a{b:url('?x&amp;copy=1')}</style>"),
             ("<svg><image xlink:href=a.png /></svg>", "<svg><image xlink:href=\"a.png\"></image></svg>"),
             ("<video controls><source src=a.mp4></video>", "<video controls=\"\"><source src=\"a.mp4\"></video>"),
-            ("<style>@media (400px<width<=9px){a::before{content:'<b>'}} /* don't */ b{background:url(data:image/svg+xml,<svg>)}</style>", "<style>@media (400px< width<=9px){a::before{content:'\\3c b>'}}   b{background:url(data:image/svg+xml,\\3c svg>)}</style>"),
+            ("<style>@media (400px<width<=9px){a::before{content:'<b>'}} /* don't */ b{background:url(data:image/svg+xml,<svg>)}</style>", "<style>@media (400px< width<=9px){a::before{content:'\\3c b>'}} /**/ b{background:url(data:image/svg+xml,\\3c svg>)}</style>"),
         ] {
             assert!(cleaned(from).contains(to), "{from} gave {}", cleaned(from));
         }
