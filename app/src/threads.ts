@@ -265,9 +265,10 @@ export const ACK_MARK: Record<AckState, { glyph: string; word: string }> = {
 /** The first of Claude's messages in a thread that the reviewer has not
  *  seen, given the last seq they had seen in it: where a thread opened
  *  for its new replies should land. Counted as the unread badge counts,
- *  so a flag that roots the thread is not a new reply. */
-export function firstUnread(thread: SessionEvent[], seen: number): number | null {
+ *  so a flag that roots the thread is not a new reply, and neither is
+ *  a settled question (`skipRoot`), only what was said under it since. */
+export function firstUnread(thread: SessionEvent[], seen: number, skipRoot = false): number | null {
   const root = thread[0]?.seq;
-  const e = thread.find((x) => x.from === "agent" && x.seq > seen && !(x.seq === root && x.flag));
+  const e = thread.find((x) => x.from === "agent" && x.seq > seen && !(x.seq === root && (x.flag || skipRoot)));
   return e ? e.seq : null;
 }

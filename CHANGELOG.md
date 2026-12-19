@@ -7,7 +7,7 @@ What changed in Threshold, newest first, for anyone deciding whether to update.
 ### Fixed
 
 - A thread with new replies now opens at the first one you haven't read, under a **New** rule, instead of wherever you last left it, so a reply to a long discussion no longer sits below the fold. A new question from Claude opens at its title.
-- The commit range under a whole stack fits its column again: full commit ids are shortened the way git shortens them, and a long range ends in "…", with all of it on hover.
+- The commit range under a whole stack fits its column again: full commit ids are shortened to seven characters, and a long range ends in "…" or wraps, with all of it on hover.
 
 ## 2026-12-18
 

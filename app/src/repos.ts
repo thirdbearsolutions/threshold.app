@@ -27,7 +27,9 @@ export function pinState(pin: Pin | null, repos: RepoView[]): { pinned: boolean;
 }
 
 /** A revision as the footer shows it: full object ids cut to seven
- *  characters, the way git abbreviates them, and everything else as
+ *  characters, as `pinned …` beside it already is (the full spec is on
+ *  hover, so a short prefix that's ambiguous in a big repo misleads
+ *  nobody), and everything else as
  *  written. The whole stack's page diffs `<40 hex>..<40 hex>`, which is
  *  82 characters of monospace and ran past the edge of the window. */
 export function revisionLabel(spec: string): string {

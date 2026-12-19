@@ -258,3 +258,12 @@ test("a flag that starts a thread is not where its new reply is", () => {
   ];
   assert.equal(firstUnread(thread, 0), 4);
 });
+
+test("a settled question's new comment is where it lands, not its title", () => {
+  const thread = [
+    ev(2, { kind: "question", text: "per page or per book?" }),
+    ev(3, { kind: "reply", in_reply_to: 2, text: "withdrawn: the code decided it" }),
+  ];
+  assert.equal(firstUnread(thread, 0), 2);
+  assert.equal(firstUnread(thread, 0, true), 3);
+});

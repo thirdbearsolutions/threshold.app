@@ -302,9 +302,11 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 /* Quiet on purpose: a pinned review is the expected case, so it reports
    rather than announces. The unpinned warning is what carries colour. */
 .facts-pin { color: var(--muted); flex: 0 0 auto; white-space: nowrap; }
-/* A revision too long for its column ends in an ellipsis, and the whole
-   of it is on hover, rather than running under whatever sits beside it. */
-.facts-rev { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A revision too long for its column wraps in the side rail; in the
+   one-line footer it ends in an ellipsis, with the whole of it on hover,
+   rather than running under whatever sits beside it. */
+.facts-rev { min-width: 0; overflow-wrap: anywhere; }
+.footer .facts-rev { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal; }
 .facts-warn.unpinned { color: var(--attention); }
 
 .action-bar { padding: 12px 14px; border-top: 1px solid var(--line); background: var(--bg); display: flex; flex-direction: column; gap: 8px; flex: 0 0 auto; }

@@ -104,7 +104,7 @@ const state = {
   landOn: null as { key: string; seq: number } | null,
   // Where that thread's new replies began, marked with a "New" rule for
   // as long as it stays open, since opening it marks them read.
-  newFrom: null as { root: number; seq: number } | null,
+  newFrom: null as { review: string; root: number; seq: number } | null,
   // The inbox. Present whether or not any agent is running.
   reviews: [] as ReviewSummary[],
   // Diff size of each waiting review, by path. Arrives after the list.
@@ -1027,6 +1027,8 @@ async function selectReview(r: ReviewSummary, node = ""): Promise<void> {
   // Both panes' positions belong to the review they were in.
   state.chatThread = null;
   state.openThread = null;
+  state.newFrom = null;
+  state.landOn = null;
   state.splitAsk = null;
   nav.back = [];
   nav.forward = [];
@@ -1056,7 +1058,12 @@ async function selectReview(r: ReviewSummary, node = ""): Promise<void> {
   const f = file ? state.files.findIndex((x) => fileKey(x) === file) : -1;
   if (f >= 0) state.selectedFile = f;
   const thread = ui?.thread?.[r.path];
-  if (thread != null && state.events.some((e) => e.seq === thread)) state.chatThread = thread;
+  if (thread != null && state.events.some((e) => e.seq === thread)) {
+    // Back in a review, its open thread may have new replies: land on
+    // them, as opening it from the list would.
+    landOnUnread(thread, `chat:${thread}`);
+    state.chatThread = thread;
+  }
   render();
 }
 
@@ -2182,11 +2189,34 @@ function unreadIn(root: number): number {
  *  reviewer hasn't seen, land on the first of them when it is drawn. */
 function landOnUnread(root: number, region: string): void {
   const key = state.activeReview;
-  const seen = key ? state.place.read[key]?.[String(root)] ?? 0 : 0;
-  const seq = key ? firstUnread(threadOf(root), seen) : null;
-  state.landOn = seq == null ? null : { key: scrollKey(region), seq };
-  // A thread that is new from its first message needs no rule.
-  state.newFrom = seq == null || seq === root ? null : { root, seq };
+  if (!key) return;
+  const seen = state.place.read[key]?.[String(root)] ?? 0;
+  // Settled, a question is old news; only what was said under it since
+  // is new, as its unread count has it.
+  const settled = viewQuestions().some((q) => q.event.seq === root && q.state !== "open");
+  const seq = firstUnread(threadOf(root), seen, settled);
+  if (seq != null) {
+    state.landOn = { key: scrollKey(region), seq };
+    // A thread that is new from its first message needs no rule.
+    state.newFrom = seq === root ? null : { review: key, root, seq };
+  } else if (state.newFrom?.review === key && state.newFrom.root === root) {
+    // Read already in the other pane (the modal's "In chat"): the same
+    // replies are still the new ones, so land on them there too.
+    state.landOn = { key: scrollKey(region), seq: state.newFrom.seq };
+  } else {
+    state.landOn = null;
+  }
+}
+
+/** Where the New rule goes in a thread, if anywhere. */
+function newRuleAt(root: number): number | null {
+  const n = state.newFrom;
+  return n && n.review === state.activeReview && n.root === root ? n.seq : null;
+}
+
+/** The rule lasts while its thread is open in either pane. */
+function dropNewRule(root: number | null): void {
+  if (state.newFrom?.root === root && state.openThread !== root && state.chatThread !== root) state.newFrom = null;
 }
 
 function markRead(root: number): void {
@@ -2216,8 +2246,9 @@ function openThread(root: number): void {
 }
 
 function closeThread(): void {
-  state.newFrom = null;
+  const root = state.openThread;
   state.openThread = null;
+  dropNewRule(root);
   render();
 }
 
@@ -2231,8 +2262,9 @@ function openChatThread(root: number): void {
 }
 
 function closeChatThread(): void {
-  state.newFrom = null;
+  const root = state.chatThread;
   state.chatThread = null;
+  dropNewRule(root);
   render();
 }
 
@@ -2248,7 +2280,7 @@ function threadAnchor(root: SessionEvent): string {
 /** The messages of a thread, and the reply box that continues it. Shared
  *  by the modal and the chat pane so a thread reads the same in both. */
 function renderThreadMessages(root: SessionEvent, events: SessionEvent[]): HTMLElement[] {
-  const newAt = state.newFrom?.root === root.seq ? state.newFrom.seq : null;
+  const newAt = newRuleAt(root.seq);
   const out: (HTMLElement | "")[] = [
     ...events.flatMap((e): (HTMLElement | "")[] => [
       e.seq === newAt ? h("div", { class: "msg-new", "data-new-at": String(e.seq) }, h("span", { text: "New" })) : "",
@@ -5296,9 +5328,19 @@ function landUnread(): void {
   const at = pane?.querySelector<HTMLElement>(`.msg-new[data-new-at="${to.seq}"]`) ?? pane?.querySelector<HTMLElement>(`.msg[data-seq="${to.seq}"]`);
   if (!pane || !at) return;
   // The whole thread is new, a question included: from its top.
-  if (pane.querySelector(".msg") === at) pane.scrollTop = 0;
-  else pane.scrollTop += at.getBoundingClientRect().top - pane.getBoundingClientRect().top - 48;
-  scroll.record(pane);
+  const align = () => {
+    if (pane.querySelector(".msg") === at) pane.scrollTop = 0;
+    else pane.scrollTop += at.getBoundingClientRect().top - pane.getBoundingClientRect().top - 48;
+    scroll.record(pane);
+    return pane.scrollTop;
+  };
+  const landed = align();
+  // An image above it that hasn't loaded yet would push it down when it
+  // does. Align again then, unless the reader has scrolled since.
+  for (const img of pane.querySelectorAll<HTMLImageElement>("img")) {
+    if (img.complete) continue;
+    img.addEventListener("load", () => { if (at.isConnected && Math.abs(pane.scrollTop - landed) < 2) align(); }, { once: true });
+  }
 }
 
 async function init(): Promise<void> {
