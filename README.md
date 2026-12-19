@@ -87,7 +87,7 @@ diff:
   against older code say so rather than silently re-anchoring. A note
   follows its line through an amend when the line is still there. A
   thread with replies you haven't read opens at the first of them,
-  wherever you last left it.
+  under a **New** rule, wherever you last left it.
 - **Re-sending.** When the agent starts over, it re-sends the review in
   the same log rather than writing a second one, so the inbox keeps one
   entry and there is one place to write. The conversation starts again

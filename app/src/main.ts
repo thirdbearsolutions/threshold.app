@@ -102,6 +102,9 @@ const state = {
   // scrolling region on the first of them, once, instead of where it was
   // last left.
   landOn: null as { key: string; seq: number } | null,
+  // Where that thread's new replies began, marked with a "New" rule for
+  // as long as it stays open, since opening it marks them read.
+  newFrom: null as { root: number; seq: number } | null,
   // The inbox. Present whether or not any agent is running.
   reviews: [] as ReviewSummary[],
   // Diff size of each waiting review, by path. Arrives after the list.
@@ -2182,6 +2185,8 @@ function landOnUnread(root: number, region: string): void {
   const seen = key ? state.place.read[key]?.[String(root)] ?? 0 : 0;
   const seq = key ? firstUnread(threadOf(root), seen) : null;
   state.landOn = seq == null ? null : { key: scrollKey(region), seq };
+  // A thread that is new from its first message needs no rule.
+  state.newFrom = seq == null || seq === root ? null : { root, seq };
 }
 
 function markRead(root: number): void {
@@ -2211,6 +2216,7 @@ function openThread(root: number): void {
 }
 
 function closeThread(): void {
+  state.newFrom = null;
   state.openThread = null;
   render();
 }
@@ -2225,6 +2231,7 @@ function openChatThread(root: number): void {
 }
 
 function closeChatThread(): void {
+  state.newFrom = null;
   state.chatThread = null;
   render();
 }
@@ -2241,8 +2248,10 @@ function threadAnchor(root: SessionEvent): string {
 /** The messages of a thread, and the reply box that continues it. Shared
  *  by the modal and the chat pane so a thread reads the same in both. */
 function renderThreadMessages(root: SessionEvent, events: SessionEvent[]): HTMLElement[] {
+  const newAt = state.newFrom?.root === root.seq ? state.newFrom.seq : null;
   const out: (HTMLElement | "")[] = [
-    ...events.map((e) =>
+    ...events.flatMap((e): (HTMLElement | "")[] => [
+      e.seq === newAt ? h("div", { class: "msg-new", "data-new-at": String(e.seq) }, h("span", { text: "New" })) : "",
       h(
         "div",
         { class: `msg from-${e.from}${e.flag ? " flagged" : ""}`, "data-seq": String(e.seq) },
@@ -2258,7 +2267,7 @@ function renderThreadMessages(root: SessionEvent, events: SessionEvent[]): HTMLE
         prose(e.text ?? "", "msg-text"),
         renderAttachments(e),
       ),
-    ),
+    ]),
     // The reviewer's last message already carries its mark; the line
     // under it is for a message with none yet.
     waitingOnClaude(root.seq) && !ackOf(state.events, events[events.length - 1]?.seq ?? 0) ? pendingNote(root.seq) : "",
@@ -4592,7 +4601,7 @@ function renderQuestionThread(q: Question): HTMLElement {
       { class: "chat-scroll", "data-scroll": scrollKey(`chat:${root.seq}`), "data-stick": "bottom" },
       h(
         "div",
-        { class: "msg from-agent question-body" },
+        { class: "msg from-agent question-body", "data-seq": String(root.seq) },
         h("div", { class: "msg-head" }, h("span", { class: "who agent", text: `claude · asks ${qName(q)}` }), h("span", { class: "msg-time", text: ago(root.at_ms) })),
         findOn("discussion") ? h("div", { class: "question-title" }, ...marked(root.title ?? "")) : h("div", { class: "question-title", text: root.title ?? "" }),
         root.text ? prose(root.text, "msg-text") : "",
@@ -5276,17 +5285,19 @@ function render(): void {
   scheduleUnseen();
 }
 
-/** A thread opened for its new replies starts at the first of them, a
- *  little of the message before it showing above, so the reader sees
- *  where they left off. Remembered like any scroll, so it stays put. */
+/** A thread opened for its new replies starts at the "New" rule above
+ *  the first of them, the end of the message before it showing above,
+ *  so the reader sees where they left off. Remembered like any scroll, so it stays put. */
 function landUnread(): void {
   const to = state.landOn;
   if (!to) return;
   state.landOn = null;
   const pane = [...document.querySelectorAll<HTMLElement>("[data-scroll]")].find((el) => el.dataset.scroll === to.key);
-  const msg = pane?.querySelector<HTMLElement>(`.msg[data-seq="${to.seq}"]`);
-  if (!pane || !msg) return;
-  pane.scrollTop += msg.getBoundingClientRect().top - pane.getBoundingClientRect().top - 24;
+  const at = pane?.querySelector<HTMLElement>(`.msg-new[data-new-at="${to.seq}"]`) ?? pane?.querySelector<HTMLElement>(`.msg[data-seq="${to.seq}"]`);
+  if (!pane || !at) return;
+  // The whole thread is new, a question included: from its top.
+  if (pane.querySelector(".msg") === at) pane.scrollTop = 0;
+  else pane.scrollTop += at.getBoundingClientRect().top - pane.getBoundingClientRect().top - 48;
   scroll.record(pane);
 }
 

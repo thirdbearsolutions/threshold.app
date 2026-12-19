@@ -717,6 +717,10 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 /* One message in a thread, in the modal and the chat pane alike. */
 .msg { padding: 9px 0; }
 .msg + .msg { border-top: 1px solid var(--line-soft); }
+/* Where a thread's unread replies began when it was opened. */
+.msg-new { display: flex; align-items: center; gap: 8px; margin: 6px 0 0; font-family: var(--mono); font-size: var(--fs-xs); font-weight: 600; color: var(--agent); }
+.msg-new::before, .msg-new::after { content: ""; flex: 1; border-top: 1px solid var(--agent); }
+.msg-new + .msg { border-top: 0; }
 .msg-head { display: flex; gap: 8px; align-items: baseline; margin-bottom: 3px; }
 .msg-time { font-family: var(--mono); font-size: var(--fs-xs); color: var(--dim); }
 .msg-text { font-size: var(--fs-md); line-height: 1.6; user-select: text; }
