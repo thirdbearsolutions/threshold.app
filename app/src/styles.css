@@ -301,7 +301,12 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .facts-source { display: flex; gap: 8px; align-items: baseline; font-family: var(--mono); font-size: var(--fs-sm); color: var(--accent); margin-bottom: 7px; }
 /* Quiet on purpose: a pinned review is the expected case, so it reports
    rather than announces. The unpinned warning is what carries colour. */
-.facts-pin { color: var(--muted); }
+.facts-pin { color: var(--muted); flex: 0 0 auto; white-space: nowrap; }
+/* A revision too long for its column wraps in the side rail; in the
+   one-line footer it ends in an ellipsis, with the whole of it on hover,
+   rather than running under whatever sits beside it. */
+.facts-rev { min-width: 0; overflow-wrap: anywhere; }
+.footer .facts-rev { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal; }
 .facts-warn.unpinned { color: var(--attention); }
 
 .action-bar { padding: 12px 14px; border-top: 1px solid var(--line); background: var(--bg); display: flex; flex-direction: column; gap: 8px; flex: 0 0 auto; }
@@ -362,7 +367,7 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .solo .main-col { flex: 1; min-height: 0; }
 .footer { display: flex; align-items: center; gap: 16px; border-top: 1px solid var(--line); background: var(--bg-2); flex: 0 0 auto; padding: 0 14px; }
 .footer .facts { border-top: 0; background: transparent; padding: 10px 0; display: flex; align-items: center; gap: 14px; flex: 1; min-width: 0; }
-.footer .facts-source { margin-bottom: 0; flex: 0 0 auto; }
+.footer .facts-source { margin-bottom: 0; flex: 0 1 auto; min-width: 0; }
 .footer .facts-warn { margin-top: 0; }
 .footer .action-bar { border-top: 0; background: transparent; flex-direction: row; align-items: center; padding: 10px 0; flex: 0 0 auto; }
 .footer .action-bar .field { width: 300px; }
@@ -714,6 +719,10 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 /* One message in a thread, in the modal and the chat pane alike. */
 .msg { padding: 9px 0; }
 .msg + .msg { border-top: 1px solid var(--line-soft); }
+/* Where a thread's unread replies began when it was opened. */
+.msg-new { display: flex; align-items: center; gap: 8px; margin: 6px 0 0; font-family: var(--mono); font-size: var(--fs-xs); font-weight: 600; color: var(--agent); }
+.msg-new::before, .msg-new::after { content: ""; flex: 1; border-top: 1px solid var(--agent); }
+.msg-new + .msg { border-top: 0; }
 .msg-head { display: flex; gap: 8px; align-items: baseline; margin-bottom: 3px; }
 .msg-time { font-family: var(--mono); font-size: var(--fs-xs); color: var(--dim); }
 .msg-text { font-size: var(--fs-md); line-height: 1.6; user-select: text; }

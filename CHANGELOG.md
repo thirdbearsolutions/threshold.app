@@ -2,6 +2,13 @@
 
 What changed in Threshold, newest first, for anyone deciding whether to update.
 
+## 2026-12-19
+
+### Fixed
+
+- When you open a conversation that has replies you haven't read, it now scrolls to the first of them, under a line marked **New**, instead of to wherever you had scrolled last time. A new question from Claude opens at its title.
+- On a stack's page, the pair of commits it covers no longer runs off the edge of the window. Each commit id shows as its first seven characters; point at it to see the whole range.
+
 ## 2026-12-18
 
 ### Added

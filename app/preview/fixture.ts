@@ -225,6 +225,42 @@ if (typeof location !== "undefined" && new URLSearchParams(location.search).has(
   events[8].text = "What happens to a cover uploaded *while* the command runs?\nSecond line, written on its own line.";
 }
 
+// ?unread: the thread on views.py:6 is long, and read up to UNREAD_SEEN,
+// so its last two replies are new. window.__arrive() adds two more and
+// tells the app, as a reply landing while you read would.
+export const unreadParam = typeof location !== "undefined" && new URLSearchParams(location.search).has("unread");
+export let UNREAD_SEEN = 0;
+if (unreadParam) {
+  const said = [
+    ["human", "How is the lookup cached? Per process, or shared between workers?"],
+    ["agent", "Per process. Each worker keeps its own index of keys, filled on first use and refreshed every five minutes. With four workers that is four copies of a few thousand short strings, well under a megabyte."],
+    ["human", "And a cover uploaded in between? Does a page show the placeholder for up to five minutes?"],
+    ["agent", "It would, on the workers that haven't refreshed yet. The upload path adds the key to the index of the worker that handled it, so the uploader sees it at once; the others catch up within five minutes. For covers that seemed acceptable, but I can make the miss path ask storage directly before falling back."],
+    ["human", "Do that, but only on a miss, so the common case stays cheap."],
+    ["agent", "Done in the revision: a miss asks storage once, and adds the key if it is there. A real miss still costs one request per card, so a page full of books with no covers would make twenty. I've added a test for both paths."],
+    ["human", "Twenty requests for a shelf with no covers is fine. What about the shelf page itself, which shows a hundred?"],
+    ["agent", "The shelf page uses the same card, so a hundred misses would be a hundred requests. Two options: cap the direct asks per page, or remember misses for a minute. I lean towards remembering misses: it bounds the cost without a page-shaped rule in the storage layer."],
+    ["human", "Remember misses for a minute, then."],
+    ["agent", "Will do. One question before I change it: should a remembered miss be cleared when that cover is uploaded, or is a minute's wait acceptable for a cover someone has just added?"],
+    ["agent", "Thinking about it more: the upload path already writes to the worker's index, so clearing the remembered miss there costs nothing. I'll do that unless you'd rather not."],
+  ];
+  let after = 8;
+  for (const [from, text] of said) {
+    const seq = events.length + 1;
+    events.push({ seq, at_ms: at(), from, revision: rev, kind: from === "agent" ? "reply" : "note", in_reply_to: after, text });
+    after = seq;
+  }
+  // Everything up to the reviewer's last message has been read.
+  UNREAD_SEEN = events.length - 2;
+  (globalThis as any).__arrive = () => {
+    for (const text of ["Pushed the change: a remembered miss is cleared by the upload that fills it, and expires after a minute otherwise.", "Tests for both are in `tests/test_covers.py`."]) {
+      const seq = events.length + 1;
+      events.push({ seq, at_ms: Date.now(), from: "agent", revision: rev, kind: "reply", in_reply_to: seq - 1, text });
+    }
+    (globalThis as any).__emit?.("session-changed", 0);
+  };
+}
+
 // ?resolved: Claude has marked the answered thread resolved, and the
 // reviewer has resolved their own general question.
 if (typeof location !== "undefined" && new URLSearchParams(location.search).has("resolved")) {

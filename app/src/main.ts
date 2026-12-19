@@ -4,14 +4,14 @@
 
 import type { BundlePayload, Pairing, PhoneStatus, UiPlace, Update, Chapter, ChapterState, Decision, DiffFile, DiffSize, HunkRef, LineAnchor, Mark, NotificationTarget, Pin, Place, ReviewSummary, DiffFacts, SessionEvent, Verdict } from "./api";
 import { attachmentsLabel, brokenLabel, isVideo, stepIndex } from "./media";
-import { pinState, reposLabel, shortName, type RepoView } from "./repos";
+import { pinState, revisionLabel, reposLabel, shortName, type RepoView } from "./repos";
 import { activeReview, chapterStates, decide, hasSession, loadPlace, savePlace, initialRepo, initialRevision, lineAnchors, listDecisions, listReviews, fileText, loadBundle, loadDiff, markChapter, nativeNotifications, notify, openReview, phonePairing, phoneRevoke, phoneStatus, pickRepoFolder, postNote, reviewRepo, reviewSizes, sessionEvents, setArchived, deleteReview, fileImage, updateReady, restartForUpdate, approveStack, apartParts, type Apart, noteToLayer, type About, skillStatus, installSkill, revealSkill, startSample, isSample, openExternal, resolveThread, answerQuestion, saveAttachment, attachmentImage, citeCommits, citeCode, commitView, githubRemote, githubIssue, type CommitView, type Attachment, type SkillStatus } from "./api";
 import { splitRequest } from "./split";
 import { listen } from "@tauri-apps/api/event";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { gapsAround, layout, open as openGap, sizeOf, spanOf, STEP, type Gap, type Opened } from "./context";
 import { DraftMemory } from "./drafts";
-import { ACK_MARK, ackOf, openThreads, pendingText, unseenDue, repeatedFlags, resolutionOf, splitAtRestart } from "./threads";
+import { ACK_MARK, ackOf, firstUnread, openThreads, pendingText, unseenDue, repeatedFlags, resolutionOf, splitAtRestart } from "./threads";
 import { arrange, collapseStacks, firstToRead, layerLabel, numberingProblems, projectName, projectsIn, setAside, type InboxView } from "./inbox";
 import { conditions, edges, groupFor, leaves, links, names, nextPart, partState, partsAbove, partsOn, pathTo, readable, tally, type Group, type Node as GroupPart } from "./group";
 import { countRefs, fileRun, hunkRows, pathOf, runsOf, type FileRun, type HunkEntry } from "./outline";
@@ -98,6 +98,13 @@ const state = {
   groupNode: "",
   // Parts of the open group that no longer sit on what they build on.
   apart: [] as Apart[],
+  // A thread just opened for its new replies: the next render lands its
+  // scrolling region on the first of them, once, instead of where it was
+  // last left.
+  landOn: null as { key: string; seq: number } | null,
+  // Where that thread's new replies began, marked with a "New" rule for
+  // as long as it stays open, since opening it marks them read.
+  newFrom: null as { review: string; root: number; seq: number } | null,
   // The inbox. Present whether or not any agent is running.
   reviews: [] as ReviewSummary[],
   // Diff size of each waiting review, by path. Arrives after the list.
@@ -1020,6 +1027,8 @@ async function selectReview(r: ReviewSummary, node = ""): Promise<void> {
   // Both panes' positions belong to the review they were in.
   state.chatThread = null;
   state.openThread = null;
+  state.newFrom = null;
+  state.landOn = null;
   state.splitAsk = null;
   nav.back = [];
   nav.forward = [];
@@ -1049,7 +1058,12 @@ async function selectReview(r: ReviewSummary, node = ""): Promise<void> {
   const f = file ? state.files.findIndex((x) => fileKey(x) === file) : -1;
   if (f >= 0) state.selectedFile = f;
   const thread = ui?.thread?.[r.path];
-  if (thread != null && state.events.some((e) => e.seq === thread)) state.chatThread = thread;
+  if (thread != null && state.events.some((e) => e.seq === thread)) {
+    // Back in a review, its open thread may have new replies: land on
+    // them, as opening it from the list would.
+    landOnUnread(thread, `chat:${thread}`);
+    state.chatThread = thread;
+  }
   render();
 }
 
@@ -1263,7 +1277,10 @@ function renderFacts(summary: DiffFacts): HTMLElement {
     h(
       "div",
       { class: "facts-source" },
-      h("span", { text: label }),
+      // Cut to fit: the whole stack's page diffs two full object ids,
+      // and a branch range can be as long as its names. All of it is
+      // on hover.
+      h("span", { class: "facts-rev", text: revisionLabel(label), title: label }),
       // The commit, abbreviated the way git does. Quiet, because a pinned
       // review is the expected case — it is its absence that needs to
       // shout, and that is the warning above.
@@ -2168,6 +2185,40 @@ function unreadIn(root: number): number {
   return threadOf(root).filter((e) => e.from === "agent" && e.seq > seen && !(e.seq === root && e.flag)).length;
 }
 
+/** Before a thread is opened and marked read: if it has replies the
+ *  reviewer hasn't seen, land on the first of them when it is drawn. */
+function landOnUnread(root: number, region: string): void {
+  const key = state.activeReview;
+  if (!key) return;
+  const seen = state.place.read[key]?.[String(root)] ?? 0;
+  // Settled, a question is old news; only what was said under it since
+  // is new, as its unread count has it.
+  const settled = viewQuestions().some((q) => q.event.seq === root && q.state !== "open");
+  const seq = firstUnread(threadOf(root), seen, settled);
+  if (seq != null) {
+    state.landOn = { key: scrollKey(region), seq };
+    // A thread that is new from its first message needs no rule.
+    state.newFrom = seq === root ? null : { review: key, root, seq };
+  } else if (state.newFrom?.review === key && state.newFrom.root === root) {
+    // Read already in the other pane (the modal's "In chat"): the same
+    // replies are still the new ones, so land on them there too.
+    state.landOn = { key: scrollKey(region), seq: state.newFrom.seq };
+  } else {
+    state.landOn = null;
+  }
+}
+
+/** Where the New rule goes in a thread, if anywhere. */
+function newRuleAt(root: number): number | null {
+  const n = state.newFrom;
+  return n && n.review === state.activeReview && n.root === root ? n.seq : null;
+}
+
+/** The rule lasts while its thread is open in either pane. */
+function dropNewRule(root: number | null): void {
+  if (state.newFrom?.root === root && state.openThread !== root && state.chatThread !== root) state.newFrom = null;
+}
+
 function markRead(root: number): void {
   const key = state.activeReview;
   if (!key) return;
@@ -2187,6 +2238,7 @@ function visibleThreads(): Set<number> {
 }
 
 function openThread(root: number): void {
+  landOnUnread(root, `modal:${root}`);
   state.openThread = root;
   drafts.focus(`modal:${root}`);
   markRead(root);
@@ -2194,12 +2246,15 @@ function openThread(root: number): void {
 }
 
 function closeThread(): void {
+  const root = state.openThread;
   state.openThread = null;
+  dropNewRule(root);
   render();
 }
 
 /** Open a thread in the chat pane. Never touches the review pane. */
 function openChatThread(root: number): void {
+  landOnUnread(root, `chat:${root}`);
   state.chatThread = root;
   drafts.focus(`chat:${root}`);
   markRead(root);
@@ -2207,7 +2262,9 @@ function openChatThread(root: number): void {
 }
 
 function closeChatThread(): void {
+  const root = state.chatThread;
   state.chatThread = null;
+  dropNewRule(root);
   render();
 }
 
@@ -2223,11 +2280,13 @@ function threadAnchor(root: SessionEvent): string {
 /** The messages of a thread, and the reply box that continues it. Shared
  *  by the modal and the chat pane so a thread reads the same in both. */
 function renderThreadMessages(root: SessionEvent, events: SessionEvent[]): HTMLElement[] {
+  const newAt = newRuleAt(root.seq);
   const out: (HTMLElement | "")[] = [
-    ...events.map((e) =>
+    ...events.flatMap((e): (HTMLElement | "")[] => [
+      e.seq === newAt ? h("div", { class: "msg-new", "data-new-at": String(e.seq) }, h("span", { text: "New" })) : "",
       h(
         "div",
-        { class: `msg from-${e.from}${e.flag ? " flagged" : ""}` },
+        { class: `msg from-${e.from}${e.flag ? " flagged" : ""}`, "data-seq": String(e.seq) },
         h(
           "div",
           { class: "msg-head" },
@@ -2240,7 +2299,7 @@ function renderThreadMessages(root: SessionEvent, events: SessionEvent[]): HTMLE
         prose(e.text ?? "", "msg-text"),
         renderAttachments(e),
       ),
-    ),
+    ]),
     // The reviewer's last message already carries its mark; the line
     // under it is for a message with none yet.
     waitingOnClaude(root.seq) && !ackOf(state.events, events[events.length - 1]?.seq ?? 0) ? pendingNote(root.seq) : "",
@@ -4574,7 +4633,7 @@ function renderQuestionThread(q: Question): HTMLElement {
       { class: "chat-scroll", "data-scroll": scrollKey(`chat:${root.seq}`), "data-stick": "bottom" },
       h(
         "div",
-        { class: "msg from-agent question-body" },
+        { class: "msg from-agent question-body", "data-seq": String(root.seq) },
         h("div", { class: "msg-head" }, h("span", { class: "who agent", text: `claude · asks ${qName(q)}` }), h("span", { class: "msg-time", text: ago(root.at_ms) })),
         findOn("discussion") ? h("div", { class: "question-title" }, ...marked(root.title ?? "")) : h("div", { class: "question-title", text: root.title ?? "" }),
         root.text ? prose(root.text, "msg-text") : "",
@@ -5248,6 +5307,7 @@ function render(): void {
   drawOutlineLines();
   if (cardFor && !cardFor.isConnected) hideCard();
   scroll.restore(regions());
+  landUnread();
   drafts.restore(fields());
   // A full-size image takes the keyboard, so Tab doesn't wander behind it.
   if (state.lightbox && !document.activeElement?.closest(".lightbox")) document.querySelector<HTMLElement>(".lightbox-close")?.focus();
@@ -5255,6 +5315,32 @@ function render(): void {
   spy();
   persistUi();
   scheduleUnseen();
+}
+
+/** A thread opened for its new replies starts at the "New" rule above
+ *  the first of them, the end of the message before it showing above,
+ *  so the reader sees where they left off. Remembered like any scroll, so it stays put. */
+function landUnread(): void {
+  const to = state.landOn;
+  if (!to) return;
+  state.landOn = null;
+  const pane = [...document.querySelectorAll<HTMLElement>("[data-scroll]")].find((el) => el.dataset.scroll === to.key);
+  const at = pane?.querySelector<HTMLElement>(`.msg-new[data-new-at="${to.seq}"]`) ?? pane?.querySelector<HTMLElement>(`.msg[data-seq="${to.seq}"]`);
+  if (!pane || !at) return;
+  // The whole thread is new, a question included: from its top.
+  const align = () => {
+    if (pane.querySelector(".msg") === at) pane.scrollTop = 0;
+    else pane.scrollTop += at.getBoundingClientRect().top - pane.getBoundingClientRect().top - 48;
+    scroll.record(pane);
+    return pane.scrollTop;
+  };
+  const landed = align();
+  // An image above it that hasn't loaded yet would push it down when it
+  // does. Align again then, unless the reader has scrolled since.
+  for (const img of pane.querySelectorAll<HTMLImageElement>("img")) {
+    if (img.complete) continue;
+    img.addEventListener("load", () => { if (at.isConnected && Math.abs(pane.scrollTop - landed) < 2) align(); }, { once: true });
+  }
 }
 
 async function init(): Promise<void> {
