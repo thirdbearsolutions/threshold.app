@@ -301,7 +301,10 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .facts-source { display: flex; gap: 8px; align-items: baseline; font-family: var(--mono); font-size: var(--fs-sm); color: var(--accent); margin-bottom: 7px; }
 /* Quiet on purpose: a pinned review is the expected case, so it reports
    rather than announces. The unpinned warning is what carries colour. */
-.facts-pin { color: var(--muted); }
+.facts-pin { color: var(--muted); flex: 0 0 auto; white-space: nowrap; }
+/* A revision too long for its column ends in an ellipsis, and the whole
+   of it is on hover, rather than running under whatever sits beside it. */
+.facts-rev { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .facts-warn.unpinned { color: var(--attention); }
 
 .action-bar { padding: 12px 14px; border-top: 1px solid var(--line); background: var(--bg); display: flex; flex-direction: column; gap: 8px; flex: 0 0 auto; }
@@ -362,7 +365,7 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .solo .main-col { flex: 1; min-height: 0; }
 .footer { display: flex; align-items: center; gap: 16px; border-top: 1px solid var(--line); background: var(--bg-2); flex: 0 0 auto; padding: 0 14px; }
 .footer .facts { border-top: 0; background: transparent; padding: 10px 0; display: flex; align-items: center; gap: 14px; flex: 1; min-width: 0; }
-.footer .facts-source { margin-bottom: 0; flex: 0 0 auto; }
+.footer .facts-source { margin-bottom: 0; flex: 0 1 auto; min-width: 0; }
 .footer .facts-warn { margin-top: 0; }
 .footer .action-bar { border-top: 0; background: transparent; flex-direction: row; align-items: center; padding: 10px 0; flex: 0 0 auto; }
 .footer .action-bar .field { width: 300px; }

@@ -85,7 +85,9 @@ diff:
 - **Notes and threads.** Comment on any line, on a chapter, or on the
   review as a whole. The agent replies in a thread, and notes made
   against older code say so rather than silently re-anchoring. A note
-  follows its line through an amend when the line is still there.
+  follows its line through an amend when the line is still there. A
+  thread with replies you haven't read opens at the first of them,
+  wherever you last left it.
 - **Re-sending.** When the agent starts over, it re-sends the review in
   the same log rather than writing a second one, so the inbox keeps one
   entry and there is one place to write. The conversation starts again

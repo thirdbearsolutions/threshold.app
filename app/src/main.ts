@@ -4,14 +4,14 @@
 
 import type { BundlePayload, Pairing, PhoneStatus, UiPlace, Update, Chapter, ChapterState, Decision, DiffFile, DiffSize, HunkRef, LineAnchor, Mark, NotificationTarget, Pin, Place, ReviewSummary, DiffFacts, SessionEvent, Verdict } from "./api";
 import { attachmentsLabel, brokenLabel, isVideo, stepIndex } from "./media";
-import { pinState, reposLabel, shortName, type RepoView } from "./repos";
+import { pinState, revisionLabel, reposLabel, shortName, type RepoView } from "./repos";
 import { activeReview, chapterStates, decide, hasSession, loadPlace, savePlace, initialRepo, initialRevision, lineAnchors, listDecisions, listReviews, fileText, loadBundle, loadDiff, markChapter, nativeNotifications, notify, openReview, phonePairing, phoneRevoke, phoneStatus, pickRepoFolder, postNote, reviewRepo, reviewSizes, sessionEvents, setArchived, deleteReview, fileImage, updateReady, restartForUpdate, approveStack, apartParts, type Apart, noteToLayer, type About, skillStatus, installSkill, revealSkill, startSample, isSample, openExternal, resolveThread, answerQuestion, saveAttachment, attachmentImage, citeCommits, citeCode, commitView, githubRemote, githubIssue, type CommitView, type Attachment, type SkillStatus } from "./api";
 import { splitRequest } from "./split";
 import { listen } from "@tauri-apps/api/event";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { gapsAround, layout, open as openGap, sizeOf, spanOf, STEP, type Gap, type Opened } from "./context";
 import { DraftMemory } from "./drafts";
-import { ACK_MARK, ackOf, openThreads, pendingText, unseenDue, repeatedFlags, resolutionOf, splitAtRestart } from "./threads";
+import { ACK_MARK, ackOf, firstUnread, openThreads, pendingText, unseenDue, repeatedFlags, resolutionOf, splitAtRestart } from "./threads";
 import { arrange, collapseStacks, firstToRead, layerLabel, numberingProblems, projectName, projectsIn, setAside, type InboxView } from "./inbox";
 import { conditions, edges, groupFor, leaves, links, names, nextPart, partState, partsAbove, partsOn, pathTo, readable, tally, type Group, type Node as GroupPart } from "./group";
 import { countRefs, fileRun, hunkRows, pathOf, runsOf, type FileRun, type HunkEntry } from "./outline";
@@ -98,6 +98,10 @@ const state = {
   groupNode: "",
   // Parts of the open group that no longer sit on what they build on.
   apart: [] as Apart[],
+  // A thread just opened for its new replies: the next render lands its
+  // scrolling region on the first of them, once, instead of where it was
+  // last left.
+  landOn: null as { key: string; seq: number } | null,
   // The inbox. Present whether or not any agent is running.
   reviews: [] as ReviewSummary[],
   // Diff size of each waiting review, by path. Arrives after the list.
@@ -1263,7 +1267,10 @@ function renderFacts(summary: DiffFacts): HTMLElement {
     h(
       "div",
       { class: "facts-source" },
-      h("span", { text: label }),
+      // Cut to fit: the whole stack's page diffs two full object ids,
+      // and a branch range can be as long as its names. All of it is
+      // on hover.
+      h("span", { class: "facts-rev", text: revisionLabel(label), title: label }),
       // The commit, abbreviated the way git does. Quiet, because a pinned
       // review is the expected case — it is its absence that needs to
       // shout, and that is the warning above.
@@ -2168,6 +2175,15 @@ function unreadIn(root: number): number {
   return threadOf(root).filter((e) => e.from === "agent" && e.seq > seen && !(e.seq === root && e.flag)).length;
 }
 
+/** Before a thread is opened and marked read: if it has replies the
+ *  reviewer hasn't seen, land on the first of them when it is drawn. */
+function landOnUnread(root: number, region: string): void {
+  const key = state.activeReview;
+  const seen = key ? state.place.read[key]?.[String(root)] ?? 0 : 0;
+  const seq = key ? firstUnread(threadOf(root), seen) : null;
+  state.landOn = seq == null ? null : { key: scrollKey(region), seq };
+}
+
 function markRead(root: number): void {
   const key = state.activeReview;
   if (!key) return;
@@ -2187,6 +2203,7 @@ function visibleThreads(): Set<number> {
 }
 
 function openThread(root: number): void {
+  landOnUnread(root, `modal:${root}`);
   state.openThread = root;
   drafts.focus(`modal:${root}`);
   markRead(root);
@@ -2200,6 +2217,7 @@ function closeThread(): void {
 
 /** Open a thread in the chat pane. Never touches the review pane. */
 function openChatThread(root: number): void {
+  landOnUnread(root, `chat:${root}`);
   state.chatThread = root;
   drafts.focus(`chat:${root}`);
   markRead(root);
@@ -2227,7 +2245,7 @@ function renderThreadMessages(root: SessionEvent, events: SessionEvent[]): HTMLE
     ...events.map((e) =>
       h(
         "div",
-        { class: `msg from-${e.from}${e.flag ? " flagged" : ""}` },
+        { class: `msg from-${e.from}${e.flag ? " flagged" : ""}`, "data-seq": String(e.seq) },
         h(
           "div",
           { class: "msg-head" },
@@ -5248,6 +5266,7 @@ function render(): void {
   drawOutlineLines();
   if (cardFor && !cardFor.isConnected) hideCard();
   scroll.restore(regions());
+  landUnread();
   drafts.restore(fields());
   // A full-size image takes the keyboard, so Tab doesn't wander behind it.
   if (state.lightbox && !document.activeElement?.closest(".lightbox")) document.querySelector<HTMLElement>(".lightbox-close")?.focus();
@@ -5255,6 +5274,20 @@ function render(): void {
   spy();
   persistUi();
   scheduleUnseen();
+}
+
+/** A thread opened for its new replies starts at the first of them, a
+ *  little of the message before it showing above, so the reader sees
+ *  where they left off. Remembered like any scroll, so it stays put. */
+function landUnread(): void {
+  const to = state.landOn;
+  if (!to) return;
+  state.landOn = null;
+  const pane = [...document.querySelectorAll<HTMLElement>("[data-scroll]")].find((el) => el.dataset.scroll === to.key);
+  const msg = pane?.querySelector<HTMLElement>(`.msg[data-seq="${to.seq}"]`);
+  if (!pane || !msg) return;
+  pane.scrollTop += msg.getBoundingClientRect().top - pane.getBoundingClientRect().top - 24;
+  scroll.record(pane);
 }
 
 async function init(): Promise<void> {

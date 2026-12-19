@@ -26,6 +26,14 @@ export function pinState(pin: Pin | null, repos: RepoView[]): { pinned: boolean;
   return { pinned: false, label: "", title: "" };
 }
 
+/** A revision as the footer shows it: full object ids cut to seven
+ *  characters, the way git abbreviates them, and everything else as
+ *  written. The whole stack's page diffs `<40 hex>..<40 hex>`, which is
+ *  82 characters of monospace and ran past the edge of the window. */
+export function revisionLabel(spec: string): string {
+  return spec.replace(/(?<![\w/-])([0-9a-fA-F]{40}|[0-9a-fA-F]{64})(?![\w/-])/g, (oid) => oid.slice(0, 7));
+}
+
 /** The inbox's word for where a review is: its repos, for one across several. */
 export function reposLabel(repos: string[] | undefined): string {
   return repos && repos.length ? repos.join(" + ") : "";

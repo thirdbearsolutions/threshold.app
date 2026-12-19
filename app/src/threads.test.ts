@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { SessionEvent } from "./api";
-import { ackOf, acksInUse, pendingText, unseenDue, UNSEEN_AFTER_MS, openThreads, repeatedFlags, resolutionOf, restartedAt, rootOf, splitAtRestart, threadOf, withoutRepeatedFlags } from "./threads.ts";
+import { ackOf, acksInUse, firstUnread, pendingText, unseenDue, UNSEEN_AFTER_MS, openThreads, repeatedFlags, resolutionOf, restartedAt, rootOf, splitAtRestart, threadOf, withoutRepeatedFlags } from "./threads.ts";
 
 function ev(seq: number, o: Partial<SessionEvent>): SessionEvent {
   return { seq, at_ms: seq, from: "agent", revision: null, kind: "note", ...o };
@@ -230,4 +230,31 @@ test("after a re-send, a carried-over note keeps the ack it had", () => {
   const events = [ev(1, "agent", "brief"), ev(2, "human", "note"), ev(3, "agent", "ack", { state: "working", of: [2] }), ev(4, "agent", "revised", { to: "x", restart: true }), ev(5, "agent", "brief")];
   const { view } = splitAtRestart(events);
   assert.equal(ackOf(view, 2), "working");
+});
+
+test("a thread opened for its new replies lands on the first one", () => {
+  const thread = [
+    ev(2, { from: "human", text: "why?" }),
+    ev(3, { kind: "reply", in_reply_to: 2, text: "because" }),
+    ev(4, { kind: "note", from: "human", in_reply_to: 3, text: "and then?" }),
+    ev(5, { kind: "reply", in_reply_to: 4, text: "then this" }),
+    ev(6, { kind: "reply", in_reply_to: 4, text: "and also" }),
+  ];
+  // Read up to Claude's first answer: the next answer is the new one.
+  assert.equal(firstUnread(thread, 3), 5);
+  // Never opened: Claude's first message.
+  assert.equal(firstUnread(thread, 0), 3);
+  // All read: nowhere to land, so the thread stays where it was.
+  assert.equal(firstUnread(thread, 6), null);
+  // The reviewer's own messages are never unread.
+  assert.equal(firstUnread(thread.slice(0, 1), 0), null);
+});
+
+test("a flag that starts a thread is not where its new reply is", () => {
+  const thread = [
+    ev(2, { flag: "caution", text: "irreversible" }),
+    ev(3, { from: "human", kind: "note", in_reply_to: 2, text: "what if it fails?" }),
+    ev(4, { kind: "reply", in_reply_to: 3, text: "it stops" }),
+  ];
+  assert.equal(firstUnread(thread, 0), 4);
 });

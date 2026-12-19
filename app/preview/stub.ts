@@ -2,7 +2,7 @@
 // browser (npm run dev:preview), against preview/fixture.ts. For design work:
 // nothing is written anywhere, and every command answers from the fixture.
 
-import { chapters, citesParam, DOC, DOC_PATH, events, files, PREVIEW_IMAGES, REPO, REPOS, REVIEW, reviews, reposParam, splitParam } from "./fixture";
+import { chapters, citesParam, DOC, DOC_PATH, events, files, PREVIEW_IMAGES, REPO, REPOS, REVIEW, reviews, reposParam, splitParam, stackParam, unreadParam, UNREAD_SEEN } from "./fixture";
 import { restartedAt, splitAtRestart } from "../src/threads";
 
 const path = (f: { new_path: string | null; old_path: string | null }) => f.new_path ?? f.old_path ?? "";
@@ -44,7 +44,8 @@ const handlers: Record<string, (a: any) => unknown> = {
   initial_revision: () => null,
   list_reviews: () => reviews,
   review_sizes: () => Object.fromEntries(reviews.filter((r) => !r.decided).map((r) => [r.path, { files: 5, added: summary.lines_added, removed: summary.lines_removed }])),
-  load_place: () => ({ review: REVIEW, scroll: {}, chapter: {}, mode: {}, read: {}, ui: {} }),
+  // ?unread: the long thread has been read up to its last two replies.
+  load_place: () => ({ review: REVIEW, scroll: {}, chapter: {}, mode: {}, read: unreadParam ? { [REVIEW]: { "7": UNREAD_SEEN } } : {}, ui: {} }),
   save_place: () => null,
   load_diff: () => reposParam
     ? { files, summary, source: "main...HEAD", pin: null, digest: "9c1d",
@@ -145,6 +146,11 @@ const handlers: Record<string, (a: any) => unknown> = {
     if ((reviews[0] as any).verdict === "approved") events.push({ seq: events.length + 1, at_ms: Date.now(), from: "human", revision: "main...HEAD", kind: "verdict", verdict: "approved", reason: "Approved with the whole stack (3 layers).", digest: "9c1d" });
     return reviews;
   },
+  // ?stack=apart: the bottom layer was fixed and not merged up, so the
+  // middle layer no longer sits on it.
+  apart_parts: () => stackParam === "apart"
+    ? [{ part: reviews[0].path, text: "This part no longer sits on “Add a storage client”." }]
+    : [],
   note_to_layer: (a) => {
     const to = reviews.find((r: any) => r.path === a.to) as any;
     if (!to || !to.stack) throw "that review is not a layer of this stack";
@@ -199,12 +205,20 @@ const COVERS_PY = ["from stacks import storage", "", "", "def cover_key(book):",
 const STORAGE_PY = ["\"\"\"The storage service the covers live in.\"\"\"", "import boto3", "", "class Storage:", "    def __init__(self, bucket):", "        self.bucket = bucket", "", "    def url(self, key):", "        return f\"https://{self.bucket}.example.com/{key}\"", "", "    def exists(self, key):", "        return key in self._index", "", "", "storage = Storage(\"stacks-covers\")"];
 
 let nextId = 1;
+// Listeners the app registered, by event name, so a preview can play a
+// backend event: window.__emit("session-changed").
+const callbacks = new Map<number, (e: unknown) => void>();
+const listeners = new Map<string, number[]>();
+(window as any).__emit = (event: string, payload: unknown = null) => {
+  for (const id of listeners.get(event) ?? []) callbacks.get(id)?.({ event, id, payload });
+};
 (window as any).__TAURI_INTERNALS__ = {
-  transformCallback: () => nextId++,
+  transformCallback: (cb?: (e: unknown) => void) => { const id = nextId++; if (cb) callbacks.set(id, cb); return id; },
   unregisterCallback: () => {},
   convertFileSrc: (p: string) => p,
   metadata: { currentWindow: { label: "main" }, currentWebview: { windowLabel: "main", label: "main" } },
   invoke: async (cmd: string, args: any) => {
+    if (cmd === "plugin:event|listen") { listeners.set(args.event, [...(listeners.get(args.event) ?? []), args.handler]); return args.handler; }
     if (cmd.startsWith("plugin:")) return cmd.endsWith("is_permission_granted") ? true : null;
     const h = (empty && !sampled && fresh[cmd]) || handlers[cmd];
     if (!h) { console.warn("preview: no stub for", cmd, args); return null; }
