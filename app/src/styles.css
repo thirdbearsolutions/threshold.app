@@ -1286,3 +1286,18 @@ button.item-card:hover { border-color: var(--agent); }
 .item-frame { flex: 1; min-height: 0; background: #fff; }
 /* White, as a browser gives a page that sets no colours of its own. */
 .page-frame { position: fixed; z-index: 1; border: 0; background: #fff; color-scheme: normal; }
+
+/* What's new after an upgrade. */
+.whats-new { width: min(640px, 100%); }
+.whats-new-head { display: flex; align-items: baseline; gap: 10px; padding: 20px 22px 6px; }
+.whats-new-head h1 { margin: 0; font-size: var(--fs-2xl); font-weight: 600; }
+.whats-new-version { font-family: var(--mono); font-size: var(--fs-sm); color: var(--dim); }
+.whats-new-body { overflow: auto; padding: 4px 22px 8px; }
+.whats-new-body h2 { font-size: var(--fs-md); color: var(--muted); font-weight: 600; margin: 16px 0 4px; }
+.whats-new-day h3 { font-size: var(--fs-sm); text-transform: uppercase; letter-spacing: .04em; color: var(--dim); margin: 12px 0 4px; }
+.whats-new-day li { margin: 4px 0; }
+.whats-new-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 22px 16px; border-top: 1px solid var(--line); }
+.picker-pref { display: flex; align-items: flex-start; gap: 10px; margin-top: 18px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-lg); }
+.picker-pref label { display: flex; flex-direction: column; gap: 2px; font-size: var(--fs-md); cursor: pointer; }
+.picker-pref input { margin-top: 4px; }
+.picker-pref.lit { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }

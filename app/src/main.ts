@@ -25,6 +25,9 @@ import { formatTime, h } from "./util";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { initTheme, isDark } from "./theme";
 import { openPicker } from "./picker";
+import { after, atLaunch, entriesOf, loadSeen, saveSeen, type Entry } from "./whatsnew";
+import changelog from "../../CHANGELOG.md?raw";
+import { getVersion } from "@tauri-apps/api/app";
 import { runTour, tourRunning, type TourStep } from "./tour";
 import { isRetired } from "./diagnostics";
 import { excerpt, grouped, matchRanges, pieces, search, step as stepHit, type Hit, type Searchable } from "./search";
@@ -5861,6 +5864,59 @@ function renderGettingStarted(): HTMLElement {
   );
 }
 
+/** What's new: after an upgrade, the days of the changelog not seen yet;
+ *  from the Help menu, all of it. */
+let whatsNewOpen: HTMLElement | null = null;
+function openWhatsNew(entries: Entry[], version: string): void {
+  if (whatsNewOpen || !entries.length) return;
+  const close = () => {
+    whatsNewOpen?.remove();
+    whatsNewOpen = null;
+    document.removeEventListener("keydown", onKey, true);
+  };
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); }
+  };
+  const day = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" });
+  const auto = loadSeen().auto;
+  whatsNewOpen = h(
+    "div",
+    { class: "modal-backdrop", onClick: (e: Event) => { if (e.target === whatsNewOpen) close(); } },
+    h(
+      "div",
+      { class: "modal whats-new", role: "dialog", "aria-modal": "true", "aria-labelledby": "whats-new-title" },
+      h("div", { class: "whats-new-head" }, h("h1", { id: "whats-new-title", text: "What's new in Threshold" }), h("span", { class: "whats-new-version", text: version })),
+      h("div", { class: "whats-new-body" }, ...entries.map((e) => h("section", {}, h("h2", { text: day(e.date) }), prose(e.body, "whats-new-day")))),
+      h(
+        "div",
+        { class: "whats-new-foot" },
+        h("button", {
+          class: "link",
+          text: auto ? "Want to stop seeing this on every upgrade? Click here" : "Want to see this after every upgrade? Click here",
+          onClick: () => { close(); openPicker(false, undefined, "whats-new"); },
+        }),
+        h("button", { class: "btn primary", text: "Done", onClick: close }),
+      ),
+    ),
+  );
+  document.body.append(whatsNewOpen);
+  document.addEventListener("keydown", onKey, true);
+  whatsNewOpen.querySelector<HTMLElement>(".btn.primary")?.focus();
+}
+
+const changes = entriesOf(changelog);
+const version = getVersion().catch(() => "");
+
+/** After an upgrade, once, unless turned off. Remembers this launch. */
+async function whatsNewAtLaunch(): Promise<void> {
+  const v = await version;
+  if (!v) return;
+  const seen = loadSeen();
+  const show = atLaunch(changes, seen, v);
+  saveSeen(after(changes, seen, v));
+  openWhatsNew(show, v);
+}
+
 /** The tour, over a real review of the sample repo. */
 async function startTour(): Promise<void> {
   if (tourRunning()) return;
@@ -6207,6 +6263,7 @@ async function init(): Promise<void> {
   await listen("open-folder", () => void openFolder());
   await listen("find", () => openFind());
   await listen("start-tour", () => void startTour());
+  await listen("whats-new", () => void version.then((v) => openWhatsNew(changes, v)));
   window.addEventListener("threshold:tour", () => void startTour());
   state.skill = await skillStatus().catch(() => null);
   render();
@@ -6374,6 +6431,8 @@ async function init(): Promise<void> {
   else render();
   // First open: ask, over the app as it now looks.
   if (!themeChosen) openPicker(true, (tour) => { if (tour) void startTour(); });
+  // A first launch has the picker and the tour; this only remembers it.
+  void whatsNewAtLaunch();
 }
 
 /** Put back whatever was being read: the review named at launch, else a
