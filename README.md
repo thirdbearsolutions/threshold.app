@@ -217,12 +217,40 @@ diff:
   came from is set aside in the inbox, unchanged, and each links to the
   other. On someone else's pull request it only suggests the split.
 
+- **Asking for something to look at.** **Ask for…**, or a right click on
+  a line, a chapter, a message or selected text, asks the agent to
+  explain it, show it working or try it out. See
+  [Alongside the change](#alongside-the-change).
+
 Reviews can be archived. An archived review that should never have
 existed, a test or one sent to the wrong repo, can be deleted for good
 from the Archived list: **Delete…** names it and asks first, and warns
 when it has no verdict yet. Its log, images and archive line go; an
 agent still waiting on it is told the review is gone, once it has the current threshold-review skill. **History** shows
 every past verdict and what it was about.
+
+## Alongside the change
+
+An agent can hand over more than the diff: an explanation with
+pictures, a recording of the thing running, an experiment with its code
+and outputs. Each is a folder of files of any type, listed under
+**Alongside it**, below the chapters. It is not part of the change, and
+the verdict doesn't cover it.
+
+- **Asking for one.** The menu asks the agent to explain something, show
+  it working, try it in a lab, or make something else. You can add a
+  note, and see exactly what the agent is told.
+- **Reading it.** Text, code, tables, images and video are shown in the
+  app. Web pages are drawn in a sealed frame: no scripts, no network,
+  and only the files they came with. **Show in Finder**
+  opens a copy of the files.
+- **Talking about it.** Comment on a line, a table row, a moment in a
+  video or the whole thing. It can be marked like a chapter.
+- **After a revision**, anything made before it says so, and can be asked
+  for again. The new version keeps its place and its conversation.
+
+On the phone they are mentioned in the conversation, and opened on the
+Mac.
 
 ## Stacks and bundles
 

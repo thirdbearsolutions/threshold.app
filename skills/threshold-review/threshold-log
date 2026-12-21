@@ -15,6 +15,16 @@
 #   threshold-log attach <log> <file>           copy an image or video in beside the log;
 #                                               prints {"path":…,"media_type":…} to list
 #                                               under "attachments" (or "poster")
+#   threshold-log add    <log> <folder> '{"title":…}' [file]
+#                                               hand over something you made to go alongside
+#                                               the change (an explanation, a recording, an
+#                                               experiment and its outputs): copies in every
+#                                               file of the folder, or the one file named, and
+#                                               writes the event. It opens on [file], or the
+#                                               README or index, or the first by name. Also
+#                                               takes "label", "chapter", "in_reply_to" (the
+#                                               note that asked) and "replaces" (the seq of
+#                                               the version before)
 #   threshold-log wait-group <log> [seconds]    like wait, for every part of <log>'s group and
 #                                               the group itself, or every layer of its stack:
 #                                               reads each with something new, under a
@@ -138,6 +148,7 @@ if (!r && (v === null || typeof v !== "object" || Array.isArray(v))) r = "the ev
 if (!r && typeof v.kind !== "string") r = "the event needs a \"kind\"";
 if (!r && v.kind !== "ack" && /(^|[^\\])"kind"\s*:\s*"ack"/.test(E)) r = "give \"kind\" once";
 if (!r && ["seq", "at_ms", "from"].some(function (k) { return k in v })) r = "leave out seq, at_ms and from; they are filled in";
+if (!r && ("on" in v || "ask" in v)) r = "leave out \"on\" and \"ask\"; only the reviewer\u2019s notes carry them, and a reply to one needs neither";
 if (!r && v.kind === "resolved" && !(typeof v.thread === "number" && v.thread >= 1 && /"thread"\s*:\s*[0-9]+\s*[,}]/.test(E))) r = "a resolved event needs \"thread\": the seq of a note in the thread, as a whole number";
 if (!r && v.kind === "ack" && !(["seen", "working", "done"].indexOf(v.state) >= 0 && Array.isArray(v.of) && v.of.length > 0 && v.of.every(function (n) { return typeof n === "number" && n >= 1 && n % 1 === 0 }) && /"of"\s*:\s*\[\s*[0-9]{1,15}(\s*,\s*[0-9]{1,15})*\s*\]/.test(E) && ["kind", "state", "of"].every(function (k) { return (E.match(new RegExp("\"" + k + "\"\\s*:", "g")) || []).length === 1 }))) r = "an ack needs \"state\": seen, working or done, and \"of\": a list of the seqs of the reviewer\u2019s notes it is about, as whole numbers";
 if (!r && v.kind === "brief" && ("stack" in v || "layer" in v) && !(typeof v.stack === "string" && v.stack.trim() === v.stack && v.stack && /"stack"\s*:\s*"[^"\\]*"/.test(E) && !/[\u0000-\u001f]/.test(v.stack) && v.stack.length <= 200 && (E.match(/"stack"\s*:/g) || []).length === 1 && (E.match(/"layer"\s*:/g) || []).length === 1 && typeof v.layer === "number" && v.layer >= 1 && v.layer % 1 === 0 && v.layer <= 4294967295 && /"layer"\s*:\s*[0-9]+\s*[,}]/.test(E))) r = "a brief that is a layer of a stack needs both \"stack\": the stack\u2019s name, one line with no quotes, backslashes or spaces at either end, given once and the same on every layer, and \"layer\": its place in the stack, given once, a whole number from 1 at the bottom";
@@ -146,6 +157,7 @@ function part(p) { if (typeof p === "string") return true; if (!p || typeof p !=
 if (!r && v.kind === "group" && !(!("review" in v) && part(v) && (v.split_from == null || typeof v.split_from === "string"))) r = "a group needs either \"stack\" (parts in order) or \"bundle\" (parts in any order): a list where each part is a review\u2019s file name, or {\"review\", \"needs\", \"wait_for\"}, or another {\"title\", \"summary\", \"stack\" or \"bundle\"}; and \"split_from\", if given, is a review\u2019s file name";
 if (!r && v.kind === "revised" && (typeof v.to !== "string" || ("restart" in v && typeof v.restart !== "boolean"))) r = "a revised event needs \"to\": the revision as a string, and \"restart\", if given, must be true or false";
 if (!r && "attachments" in v && !(Array.isArray(v.attachments) && v.attachments.every(function (a) { return a && typeof a === "object" && !Array.isArray(a) && typeof a.path === "string" && /^\/.*\.assets\/[^\/.][^\/]*$/.test(a.path) && a.path.indexOf("/../") < 0 && ["image/png", "image/apng", "image/jpeg", "image/gif", "image/webp", "video/webm", "video/mp4"].indexOf(a.media_type) >= 0 && (a.caption == null || (typeof a.caption === "string" && !/\n/.test(a.caption))) && (a.poster == null || (typeof a.poster === "string" && /^\/.*\.assets\/[^\/.][^\/]*\.(png|jpe?g|gif|webp)$/i.test(a.poster) && a.poster.indexOf("/../") < 0)) }))) r = "\"attachments\" is a list of {\"path\": an absolute path to a file in the .assets folder beside the log, \"media_type\": image/png, image/apng, image/jpeg, image/gif, image/webp, video/webm or video/mp4, and if you like \"caption\": one line of text and \"poster\": a still image in the same folder}; threshold-log attach copies a file in and prints the path and type";
+if (!r && v.kind === "item" && !(typeof v.title === "string" && v.title.trim() && !/\n/.test(v.title) && ["label", "chapter"].every(function (k) { return v[k] == null || (typeof v[k] === "string" && !/\n/.test(v[k])) }) && ["replaces", "in_reply_to"].every(function (k) { return !(k in v) || (typeof v[k] === "number" && v[k] >= 1 && new RegExp("\"" + k + "\"\\s*:\\s*[0-9]+\\s*[,}]").test(E)) }) && ["title", "label", "chapter", "replaces", "in_reply_to", "files", "kind"].every(function (k) { return (E.match(new RegExp("\"" + k + "\"\\s*:", "g")) || []).length <= 1 }))) r = "an item needs \"title\": one line of text; \"label\" and \"chapter\", if given, are text, and \"replaces\" and \"in_reply_to\" each a seq, as a whole number";
 if (!r && v.kind === "question" && !(typeof v.title === "string" && v.title.trim() && !/\n/.test(v.title) && ["text", "recommendation"].every(function (k) { return v[k] == null || typeof v[k] === "string" }) && (!("options" in v) || (Array.isArray(v.options) && v.options.every(function (o) { return typeof o === "string" }))) && (v.thread == null || (typeof v.thread === "number" && v.thread >= 1 && /"thread"\s*:\s*[0-9]+\s*[,}]/.test(E))))) r = "a question needs \"title\": one line of text; \"text\" and \"recommendation\", if given, are text, \"options\" a list of text, and \"thread\" the seq of a message, as a whole number";
 if (!r && v.kind === "settled" && !(typeof v.question === "number" && v.question >= 1 && /"question"\s*:\s*[0-9]+\s*[,}]/.test(E)  && (!("withdrawn" in v) || typeof v.withdrawn === "boolean") && ((v.withdrawn === true && v.resolved_by == null) || (v.withdrawn !== true && typeof v.resolved_by === "number" && v.resolved_by >= 1 && /"resolved_by"\s*:\s*[0-9]+\s*[,}]/.test(E))))) r = "a settled event needs \"question\": the seq of the question, as a whole number, and either \"resolved_by\": the seq of the note that answered it, or \"withdrawn\": true";
 if (!r && v.kind === "bundle" && ((Array.isArray(v.chapters) && v.chapters.some(function (c) { return c && Array.isArray(c.hunks) && c.hunks.some(function (h) { return h && typeof h === "object" && "lines" in h && !(Array.isArray(h.lines) && h.lines.length === 2 && h.lines.every(function (n) { return typeof n === "number" && n >= 0 && n % 1 === 0 && n <= 4294967295 }) && h.lines[0] <= h.lines[1]) }) })) || (E.match(/"lines"\s*:/g) || []).length !== (E.match(/"lines"\s*:\s*\[\s*[0-9]{1,10}\s*,\s*[0-9]{1,10}\s*\]/g) || []).length)) r = "a hunk in a bundle takes \"lines\" only as [first, last]: two whole new-file line numbers, first no greater than last";'
@@ -206,6 +218,7 @@ except ValueError:
 if not isinstance(v, dict): print("the event must be a JSON object, {...}")
 elif not isinstance(v.get("kind"), str): print("the event needs a \"kind\"")
 elif any(k in v for k in ("seq", "at_ms", "from")): print("leave out seq, at_ms and from; they are filled in")
+elif "on" in v or "ask" in v: print("leave out \"on\" and \"ask\"; only the reviewer\u2019s notes carry them, and a reply to one needs neither")
 elif v["kind"] == "resolved" and not (type(v.get("thread")) is int and v["thread"] >= 1): print("a resolved event needs \"thread\": the seq of a note in the thread, as a whole number")
 elif v["kind"] != "ack" and re.search(r"(^|[^\\])\"kind\"\s*:\s*\"ack\"", sys.argv[1]): print("give \"kind\" once")
 elif v["kind"] == "ack" and not (v.get("state") in ("seen", "working", "done") and isinstance(v.get("of"), list) and v["of"] and all(type(n) is int and 1 <= n < 10**15 for n in v["of"]) and all(len(re.findall(r"\"%s\"\s*:" % k, sys.argv[1])) == 1 for k in ("kind", "state", "of"))): print("an ack needs \"state\": seen, working or done, and \"of\": a list of the seqs of the reviewer\u2019s notes it is about, as whole numbers")
@@ -214,6 +227,7 @@ elif v["kind"] == "brief" and "repos" in v and not (isinstance(v["repos"], list)
 elif v["kind"] == "group" and not ("review" not in v and part(v) and (v.get("split_from") is None or isinstance(v["split_from"], str))): print("a group needs either \"stack\" (parts in order) or \"bundle\" (parts in any order): a list where each part is a review\u2019s file name, or {\"review\", \"needs\", \"wait_for\"}, or another {\"title\", \"summary\", \"stack\" or \"bundle\"}; and \"split_from\", if given, is a review\u2019s file name")
 elif v["kind"] == "revised" and not (isinstance(v.get("to"), str) and type(v.get("restart", False)) is bool): print("a revised event needs \"to\": the revision as a string, and \"restart\", if given, must be true or false")
 elif "attachments" in v and not (isinstance(v["attachments"], list) and all(isinstance(a, dict) and isinstance(a.get("path"), str) and re.match(r"^/.*\.assets/[^/.][^/]*$", a["path"]) and "/../" not in a["path"] and a.get("media_type") in ("image/png", "image/apng", "image/jpeg", "image/gif", "image/webp", "video/webm", "video/mp4") and (a.get("caption") is None or isinstance(a["caption"], str) and "\n" not in a["caption"]) and (a.get("poster") is None or isinstance(a["poster"], str) and re.match(r"(?i)^/.*\.assets/[^/.][^/]*\.(png|jpe?g|gif|webp)$", a["poster"]) and "/../" not in a["poster"]) for a in v["attachments"])): print("\"attachments\" is a list of {\"path\": an absolute path to a file in the .assets folder beside the log, \"media_type\": image/png, image/apng, image/jpeg, image/gif, image/webp, video/webm or video/mp4, and if you like \"caption\": one line of text and \"poster\": a still image in the same folder}; threshold-log attach copies a file in and prints the path and type")
+elif v["kind"] == "item" and not (isinstance(v.get("title"), str) and v["title"].strip() and "\n" not in v["title"] and all(v.get(k) is None or isinstance(v[k], str) and "\n" not in v[k] for k in ("label", "chapter")) and all(k not in v or type(v[k]) is int and v[k] >= 1 for k in ("replaces", "in_reply_to")) and all(len(re.findall(r"\"%s\"\s*:" % k, sys.argv[1])) <= 1 for k in ("title", "label", "chapter", "replaces", "in_reply_to", "files", "kind"))): print("an item needs \"title\": one line of text; \"label\" and \"chapter\", if given, are text, and \"replaces\" and \"in_reply_to\" each a seq, as a whole number")
 elif v["kind"] == "question" and not (isinstance(v.get("title"), str) and v["title"].strip() and "\n" not in v["title"] and all(v.get(k) is None or isinstance(v[k], str) for k in ("text", "recommendation")) and ("options" not in v or isinstance(v["options"], list) and all(isinstance(o, str) for o in v["options"])) and (v.get("thread") is None or type(v["thread"]) is int and v["thread"] >= 1)): print("a question needs \"title\": one line of text; \"text\" and \"recommendation\", if given, are text, \"options\" a list of text, and \"thread\" the seq of a message, as a whole number")
 elif v["kind"] == "settled" and not (type(v.get("question")) is int and v["question"] >= 1  and ("withdrawn" not in v or type(v["withdrawn"]) is bool) and ((v.get("withdrawn") is True and v.get("resolved_by") is None) or (v.get("withdrawn") is not True and type(v.get("resolved_by")) is int and v["resolved_by"] >= 1))): print("a settled event needs \"question\": the seq of the question, as a whole number, and either \"resolved_by\": the seq of the note that answered it, or \"withdrawn\": true")
 elif v["kind"] == "bundle" and (len(re.findall(r"\"lines\"\s*:", sys.argv[1])) != len(re.findall(r"\"lines\"\s*:\s*\[\s*[0-9]{1,10}\s*,\s*[0-9]{1,10}\s*\]", sys.argv[1])) or isinstance(v.get("chapters"), list) and any(isinstance(h, dict) and "lines" in h and not (isinstance(h["lines"], list) and len(h["lines"]) == 2 and all(type(n) is int and 0 <= n <= 4294967295 for n in h["lines"]) and h["lines"][0] <= h["lines"][1]) for c in v["chapters"] if isinstance(c, dict) and isinstance(c.get("hunks"), list) for h in c["hunks"])): print("a hunk in a bundle takes \"lines\" only as [first, last]: two whole new-file line numbers, first no greater than last")
@@ -235,6 +249,19 @@ elif v["kind"] == "bundle" and (len(re.findall(r"\"lines\"\s*:", sys.argv[1])) !
             && [ "$(printf '%s' "$1" | grep -o '"kind"[[:space:]]*:' | wc -l)" -eq 1 ] \
             && [ "$(printf '%s' "$1" | grep -o '"of"[[:space:]]*:' | wc -l)" -eq 1 ] \
             && [ "$(printf '%s' "$1" | grep -o '"state"[[:space:]]*:' | wc -l)" -eq 1 ]; then why=""; fi ;;
+        item)
+          why="an item needs \"title\": one line of text; \"label\" and \"chapter\", if given, are text, and \"replaces\" and \"in_reply_to\" each a seq, as a whole number"
+          ok=1
+          has "$1" '"title"[[:space:]]*:[[:space:]]*"[[:space:]]*[^"[:space:]]' || ok=""
+          has "$1" '"(label|chapter)"[[:space:]]*:[[:space:]]*[^"[:space:]n]' && ok=""
+          has "$1" '"(title|label|chapter)"[[:space:]]*:[[:space:]]*"([^"\\]|\\.)*\\(n|u000[aA])' && ok=""
+          for k in title label chapter replaces in_reply_to files kind; do
+            [ "$(printf '%s' "$1" | grep -o "\"$k\"[[:space:]]*:" | wc -l)" -le 1 ] || ok=""
+          done
+          for k in replaces in_reply_to; do
+            if has "$1" "\"$k\"" && ! has "$1" "\"$k\"$int"; then ok=""; fi
+          done
+          [ -n "$ok" ] && why="" ;;
         question)
           why="a question needs \"title\": one line of text; \"text\" and \"recommendation\", if given, are text, \"options\" a list of text, and \"thread\" the seq of a message, as a whole number"
           if has "$1" '"title"[[:space:]]*:[[:space:]]*"[[:space:]]*[^"[:space:]]' \
@@ -268,8 +295,9 @@ elif v["kind"] == "bundle" and (len(re.findall(r"\"lines\"\s*:", sys.argv[1])) !
             && { ! has "$1" '"withdrawn"' || has "$1" '"withdrawn"[[:space:]]*:[[:space:]]*(true|false)[[:space:]]*[,}]'; }; then why=""; fi ;;
       esac ;;
     esac
+    if [ -z "$why" ] && has "$1" '(^|[^\\])"(on|ask)"[[:space:]]*:'; then why="leave out \"on\" and \"ask\"; only the reviewer's notes carry them, and a reply to one needs neither"; fi
     if [ -z "$why" ] && has "$1" '"attachments"' && ! attachments_ok "$1"; then why="\"attachments\" is a list of {\"path\": an absolute path to a file in the .assets folder beside the log, \"media_type\": image/png, image/apng, image/jpeg, image/gif, image/webp, video/webm or video/mp4, and if you like \"caption\": one line of text and \"poster\": a still image in the same folder}; threshold-log attach copies a file in and prints the path and type"; fi
-    [ -n "$why" ] || [ "$kind" = question ] || [ "$kind" = settled ] || [ "$kind" = ack ] || [ "$kind" = brief ] || [ "$kind" = group ] || case "$1" in
+    [ -n "$why" ] || [ "$kind" = question ] || [ "$kind" = settled ] || [ "$kind" = ack ] || [ "$kind" = brief ] || [ "$kind" = group ] || [ "$kind" = item ] || case "$1" in
       *'"resolved"'*)
         if printf '%s' "$1" | grep -Eq '"thread"[[:space:]]*:[[:space:]]*[1-9][0-9]*[[:space:]]*[,}]'; then why=""; else why="a resolved event needs \"thread\": the seq of a note in the thread, as a whole number"; fi ;;
       *'"revised"'*)
@@ -403,6 +431,10 @@ case "$cmd" in
       '{'*'}') ;;
       *) echo "threshold-log: the event must be a JSON object, {...}" >&2; exit 2 ;;
     esac
+    # An item's files are copied in by add, never listed by hand.
+    if [ -z "${THRESHOLD_ADDING:-}" ] && printf '%s' "$body" | grep -Eq '"kind"[[:space:]]*:[[:space:]]*"item"'; then
+      echo "threshold-log: hand over an item with: $0 add $log <folder> '{\"title\":…}'; nothing was written" >&2; exit 2
+    fi
     # An attachment, and a video's poster, must be in this log's own
     # folder: Threshold shows nothing from anywhere else.
     if printf '%s' "$body" | grep -q '"attachments"'; then
@@ -533,6 +565,95 @@ case "$cmd" in
       cp "$src" "$dir/.$hash.$$.part" && mv "$dir/.$hash.$$.part" "$dest" || { rm -f "$dir/.$hash.$$.part"; echo "threshold-log: could not copy $src into $dir" >&2; exit 1; }
     fi
     printf '{"path":"%s","media_type":"%s"}\n' "$dest" "$type"
+    ;;
+  add)
+    # Copies a folder into the log's own assets folder, each file named by
+    # its content, and writes one event listing them under the names they
+    # had. A file already there from an earlier version isn't copied again.
+    [ $# -eq 4 ] || [ $# -eq 5 ] || usage
+    deleted && say_deleted
+    src=$3
+    about=$(printf '%s' "$4" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+    first=${5:-}
+    first=${first#./}
+    case "$about" in
+      '{'*'}') ;;
+      *) echo "threshold-log: say what it is as a JSON object, {\"title\":…}; nothing was written" >&2; exit 2 ;;
+    esac
+    if printf '%s' "$about" | grep -Eq '"(files|kind)"[[:space:]]*:'; then
+      echo "threshold-log: leave out \"files\" and \"kind\"; they are filled in; nothing was written" >&2; exit 2
+    fi
+    old=$(printf '%s' "$about" | sed -n 's/.*"replaces"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p')
+    if [ -n "$old" ] && ! sed -n "${old}p" "$log" 2>/dev/null | grep -Eq '"kind":"item"'; then
+      echo "threshold-log: seq $old is not something you handed over with add, so it can't be replaced; nothing was written" >&2; exit 2
+    fi
+    to=$(printf '%s' "$about" | sed -n 's/.*"in_reply_to"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p')
+    if [ -n "$to" ] && ! sed -n "${to}p" "$log" 2>/dev/null | grep -q '"kind"'; then
+      echo "threshold-log: there is no seq $to in this log to reply to; nothing was written" >&2; exit 2
+    fi
+    if [ -d "$src" ]; then
+      src=${src%/}
+      # One it can't look inside would be left out without a word.
+      find "$src/" >/dev/null 2>&1 || { echo "threshold-log: could not read everything in $src: $(find "$src/" 2>&1 >/dev/null | head -n 1); nothing was written" >&2; exit 2; }
+      big=$(find "$src/" -type f ! -name .DS_Store -size +20971520c | head -n 1)
+      [ -z "$big" ] || { echo "threshold-log: $big is over 20 MB, the most one file can be; nothing was written" >&2; exit 2; }
+      link=$(find "$src/" -type l | head -n 1)
+      [ -z "$link" ] || { echo "threshold-log: $link is a link; put the file itself there, or leave it out; nothing was written" >&2; exit 2; }
+      names=$(cd "$src" && find . -type f ! -name .DS_Store | sed 's|^\./||' | LC_ALL=C sort)
+      count=$(find "$src/" -type f ! -name .DS_Store -exec printf x \; | wc -c | tr -d ' ')
+    elif [ -f "$src" ]; then
+      names=$(basename "$src")
+      src=$(dirname "$src")
+      count=1
+    else
+      echo "threshold-log: no folder or file at $src" >&2; exit 2
+    fi
+    [ "$count" -gt 0 ] || { echo "threshold-log: there are no files in $src; nothing was written" >&2; exit 2; }
+    [ "$(printf '%s\n' "$names" | wc -l | tr -d ' ')" -eq "$count" ] && ! printf '%s' "$names" | grep -q '["\\[:cntrl:]]' || {
+      echo "threshold-log: a file name there has a quote, a backslash or a line break in it, which can't go in the event; rename it; nothing was written" >&2; exit 2; }
+    if [ -n "$first" ]; then
+      printf '%s\n' "$names" | grep -Fxq -- "$first" || { echo "threshold-log: there is no $first in $src to open on; nothing was written" >&2; exit 2; }
+    else
+      first=$(printf '%s\n' "$names" | grep -Ei '^(readme|index)(\.[^/]*)?$' | head -n 1)
+    fi
+    [ -z "$first" ] || names=$(printf '%s\n' "$first"; printf '%s\n' "$names" | grep -Fxv -- "$first")
+    mkdir -p "$(dirname "$log")"
+    dir="$(cd "$(dirname "$log")" && pwd)/$(basename "$log" .jsonl).assets"
+    if [ -L "$dir" ]; then echo "threshold-log: $dir is a link; Threshold shows nothing from it" >&2; exit 2; fi
+    case "$dir" in
+      *'"'*|*'\'*) echo "threshold-log: $dir has a quote or backslash in it, which can't go in the event" >&2; exit 2 ;;
+    esac
+    # What the list will come to: each name, its folder and hash, and the
+    # JSON around them. Known before anything is copied.
+    if [ $(( $(printf '%s' "$names" | wc -c) + count * (${#dir} + 96) )) -gt 900000 ]; then
+      echo "threshold-log: $count files are more than one event can list; leave out what can be installed or built again; nothing was written" >&2; exit 2
+    fi
+    mkdir -p "$dir"
+    files=$(printf '%s\n' "$names" | {
+      sep=""
+      while IFS= read -r n; do
+        [ -n "$n" ] || continue
+        f="$src/$n"
+        size=$(wc -c < "$f" | tr -d ' ')
+        if [ "$size" -gt 20971520 ]; then
+          echo "threshold-log: $n is over 20 MB, the most one file can be; nothing was written" >&2; exit 2
+        fi
+        if command -v shasum >/dev/null 2>&1; then hash=$(shasum -a 256 < "$f" | cut -c1-64)
+        else hash=$(sha256sum < "$f" | cut -c1-64); fi
+        case "$hash" in
+          (*[!0-9a-f]*|'') echo "threshold-log: could not read $f; nothing was written" >&2; exit 1 ;;
+        esac
+        if [ ! -f "$dir/$hash" ]; then
+          cp "$f" "$dir/.$hash.$$.part" && mv "$dir/.$hash.$$.part" "$dir/$hash" || { rm -f "$dir/.$hash.$$.part"; echo "threshold-log: could not copy $f into $dir; nothing was written" >&2; exit 1; }
+        fi
+        printf '%s{"name":"%s","path":"%s","size":%s}' "$sep" "$n" "$dir/$hash" "$size"
+        sep=","
+      done
+    }) || exit $?
+    inner=${about#\{}
+    inner=${inner%\}}
+    THRESHOLD_ADDING=1 sh "$0" append "$log" "{\"kind\":\"item\",$inner,\"files\":[$files]}"
+    exit $?
     ;;
   wait-stack|wait-group)
     # The reviewer may write in any layer, and a note sent "for" another

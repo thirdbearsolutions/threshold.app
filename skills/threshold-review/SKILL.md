@@ -581,6 +581,62 @@ concurrent appends safe, and what makes the line count equal the highest
 
 Then wait again. Loop until a verdict arrives.
 
+### Making something to go alongside
+
+Sometimes the reviewer needs more than the diff and your words: an
+explanation they can look at, the thing running, the answer to "what
+would happen if". Make it, and hand it over **alongside** the change. It
+is listed under the chapters, has its own page and conversation, and is
+never part of the diff or of what they approve.
+
+It can be anything: a page of Markdown with pictures, a recording, a
+table of timings, a script with what it printed, a whole small program
+built to find something out. One file or a folder, in any layout. Pick
+the form that shows it best and do no more than that.
+
+Make one when they ask, or when you'd otherwise write three paragraphs
+about something they could see. Most changes need none.
+
+**Build it outside the repository**, in a scratch folder, so nothing of
+it lands in the change. Then hand over the file or the folder:
+
+```bash
+~/.claude/skills/threshold-review/threshold-log add ~/.threshold/reviews/2026-09-10-143005-shop.jsonl /path/to/folder '{"title":"What happens when two uploads race","label":"Lab","chapter":"Uploading"}'
+```
+
+- `title` says what it shows, in plain words. `label` is your own word
+  or two for what it is (Explainer, Proof, Lab, anything), or leave it
+  out. `chapter` is the title of the chapter it is about, if it is about
+  one.
+- A folder opens on its README or index; name another file after the
+  JSON to open on that. Markdown can show the folder's own images and
+  videos, and link to its other files, by relative path. A web
+  page is drawn in a frame with no scripts and no network: give it plain
+  HTML and CSS, and put its styles, images and fonts in the folder and
+  link to them by relative path. Draw a chart as SVG in the page.
+  A link to the web opens in the reader's browser.
+- Every file in the folder goes, except `.DS_Store`. Leave out what can be rebuilt (`node_modules`, build output,
+  caches) and anything secret. A file can be up to 20 MB.
+- Say in it what it doesn't show. A recording of the one path that
+  works is not proof of the others.
+
+**When they ask for one**, the request is a `note` with `ask` on it, the
+label for what they want, and its text says what it is about. Mark it
+`working` before anything else, a revision included, make the thing, and `add` it with `"in_reply_to":<seq>`; that
+answers the note. If you can't make it, or a sentence answers it better,
+reply and say so.
+
+**To replace one** you made, after a revision say, `add` the new version
+with `"replaces":<seq of the one before>`. It keeps its place and its
+conversation. Threshold marks anything made before the latest revision;
+renew what would now mislead, asked or not, and leave the rest. One you
+renew unasked needs no `in_reply_to`.
+
+**A note with `on`** is about something you made: `item` is its `seq`,
+and `file`, `line`, `content` or `at` (seconds into a video) say where.
+Answer it like any note. An `itemmark` line is the reviewer marking one
+read or flagging it. Nothing to answer.
+
 ### Re-sending a review
 
 Sometimes a review has to start over: you reworked the change, or the

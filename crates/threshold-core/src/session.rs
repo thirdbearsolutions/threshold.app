@@ -311,6 +311,36 @@ pub enum Body {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         split_from: Option<String>,
     },
+    /// Something the agent made to go alongside the change, and not part
+    /// of it: an explanation, a recording of it working, an experiment and
+    /// its outputs. A folder of files of any type, copied into the
+    /// review's assets folder, that opens on the first one.
+    ///
+    /// `label` is the agent's own word for what it is and nothing depends
+    /// on it. Sent with `threshold-log add`. See [`items`].
+    Item {
+        title: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+        /// In the order they are listed; the first is the one it opens on.
+        files: Vec<ItemFile>,
+        /// The chapter it is about, by title, if it is about one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chapter: Option<String>,
+        /// The `seq` of the item this is a new version of.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        replaces: Option<u64>,
+        /// The note that asked for it: the item joins that thread.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        in_reply_to: Option<u64>,
+    },
+    /// The reviewer's mark on an item, as [`Body::ChapterMark`] is on a
+    /// chapter. `item` is the `seq` of the version they were looking at,
+    /// so a new version starts unmarked.
+    ItemMark {
+        item: u64,
+        mark: Mark,
+    },
     /// The terminal event.
     Verdict {
         verdict: Verdict,
@@ -346,6 +376,37 @@ pub enum AckState {
     Done,
 }
 
+/// One file of an item.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemFile {
+    /// Its path inside the item's folder, such as `out/times.csv`.
+    pub name: String,
+    /// Where the copy is: an absolute path in the review's assets folder,
+    /// named by its SHA-256.
+    pub path: String,
+    #[serde(default)]
+    pub size: u64,
+}
+
+/// Where in an item a note was written. A note has this in place of
+/// `file` and `line`, which are always the change's own.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Spot {
+    /// The `seq` of the item, as the version on screen.
+    pub item: u64,
+    /// The file in it, by name. None for the item as a whole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
+    /// The text of that line, or the row of a table.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<String>,
+    /// For a video, how many seconds in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<f64>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Event {
     /// 1-based, monotonic within a session. Readers resume from the
@@ -367,6 +428,20 @@ pub struct Event {
     /// stays one short line and the agent can open the file directly.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<Attachment>,
+    /// On a note about an item: where in it. The reviewer's to write, like
+    /// `ask`. One that can't be read is left out, so it never costs the
+    /// message it came on.
+    #[serde(default, deserialize_with = "or_none", skip_serializing_if = "Option::is_none")]
+    pub on: Option<Spot>,
+    /// On a note asking the agent to make an item: what was asked for, in
+    /// a word or two. Shown as being made until an item answers it.
+    #[serde(default, deserialize_with = "or_none", skip_serializing_if = "Option::is_none")]
+    pub ask: Option<String>,
+}
+
+/// The value, or `None` where it isn't of the right shape.
+fn or_none<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(d: D) -> Result<Option<T>, D::Error> {
+    Ok(serde_json::from_value(serde_json::Value::deserialize(d)?).ok())
 }
 
 /// An image or a short video that goes with a message.
@@ -419,6 +494,12 @@ fn looks_like(media_type: &str, magic: &[u8], bytes: &[u8]) -> bool {
         "video/mp4" => bytes.get(4..8) == Some(b"ftyp") && bytes.get(8..12).is_some_and(|b| MP4_BRANDS.contains(&b)),
         _ => bytes.starts_with(magic),
     }
+}
+
+/// The media type of a file by the bytes it starts with, if it is one of
+/// [`MEDIA_TYPES`].
+pub fn sniff_media(bytes: &[u8]) -> Option<&'static str> {
+    MEDIA_TYPES.iter().find(|(t, _, magic)| looks_like(t, magic, bytes)).map(|(t, _, _)| *t)
 }
 
 /// The media type a file in an assets folder is shown as, from its
@@ -600,12 +681,7 @@ pub fn thread(events: &[Event], root: u64) -> Vec<Event> {
     // Events are append-only and a reply always follows what it answers,
     // so one forward pass is enough to close the chain.
     for e in events {
-        let parent = match &e.body {
-            Body::Note { in_reply_to, .. } => *in_reply_to,
-            Body::Reply { in_reply_to, .. } => *in_reply_to,
-            _ => None,
-        };
-        if let Some(p) = parent {
+        if let Some(p) = parent_of(e) {
             if ids.contains(&p) && !ids.contains(&e.seq) {
                 ids.push(e.seq);
             }
@@ -617,7 +693,7 @@ pub fn thread(events: &[Event], root: u64) -> Vec<Event> {
 /// The message an event continues, if it is part of a thread.
 fn parent_of(e: &Event) -> Option<u64> {
     match &e.body {
-        Body::Note { in_reply_to, .. } | Body::Reply { in_reply_to, .. } => *in_reply_to,
+        Body::Note { in_reply_to, .. } | Body::Reply { in_reply_to, .. } | Body::Item { in_reply_to, .. } => *in_reply_to,
         _ => None,
     }
 }
@@ -784,6 +860,9 @@ pub fn current_view(events: &[Event]) -> Vec<Event> {
             kept.insert(b.seq);
         }
     }
+    // What the agent made to go alongside is still there to look at, with
+    // the reviewer's marks on it: it says it was made before the re-send.
+    kept.extend(events.iter().filter(|e| matches!(e.body, Body::Item { .. } | Body::ItemMark { .. })).map(|e| e.seq));
     // And the same for how a group's parts fit together.
     if !events.iter().any(|e| e.seq >= since && matches!(e.body, Body::Group { .. })) {
         kept.extend(events.iter().rev().find(|e| matches!(e.body, Body::Group { .. })).map(|e| e.seq));
@@ -808,10 +887,7 @@ pub fn current_view(events: &[Event]) -> Vec<Event> {
 /// it is not away, and the note sits as "waiting for Claude…". Whatever
 /// skill the agent loaded, Threshold can see this in the log and say so.
 pub fn skipped_notes(events: &[Event]) -> Vec<&Event> {
-    let parent = |e: &Event| match &e.body {
-        Body::Note { in_reply_to, .. } | Body::Reply { in_reply_to, .. } => *in_reply_to,
-        _ => None,
-    };
+    let parent = parent_of;
     let root_of = |mut seq: u64| {
         while let Some(p) = events.iter().find(|e| e.seq == seq).and_then(parent) {
             if p >= seq {
@@ -837,7 +913,12 @@ pub fn skipped_notes(events: &[Event]) -> Vec<&Event> {
         .filter(|e| e.from == Author::Human && matches!(e.body, Body::Note { .. }) && e.seq < last_rewrite)
         .filter(|note| {
             let root = root_of(note.seq);
-            !events.iter().any(|a| a.from == Author::Agent && a.seq > note.seq && parent(a).is_some_and(|p| root_of(p) == root))
+            // An item made for one request doesn't answer another in the
+            // same thread. Anything else answers all that came before it.
+            let for_another = |a: &Event, p: u64| {
+                matches!(a.body, Body::Item { .. }) && p != note.seq && note.ask.is_some() && events.iter().any(|e| e.seq == p && e.ask.is_some())
+            };
+            !events.iter().any(|a| a.from == Author::Agent && a.seq > note.seq && parent(a).is_some_and(|p| root_of(p) == root && !for_another(a, p)))
         })
         // Nor one the agent says it has dealt with, a revision covering it.
         .filter(|note| {
@@ -849,6 +930,56 @@ pub fn skipped_notes(events: &[Event]) -> Vec<&Event> {
         // anyone. One the agent marked resolved without a word still is.
         .filter(|note| resolution(events, root_of(note.seq)) != Some(Author::Human))
         .collect()
+}
+
+/// An item as it stands: its first version, whose `seq` names it, and the
+/// newest, which is the one shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ItemVersions {
+    pub root: u64,
+    pub latest: u64,
+}
+
+/// Every item in the log, in the order each was first sent. A `replaces`
+/// naming something that is not an earlier item starts an item of its own.
+pub fn items(events: &[Event]) -> Vec<ItemVersions> {
+    let mut out: Vec<ItemVersions> = Vec::new();
+    let mut root: std::collections::HashMap<u64, usize> = Default::default();
+    for e in events.iter().filter(|e| e.from == Author::Agent) {
+        let Body::Item { replaces, .. } = &e.body else { continue };
+        let at = match replaces.and_then(|r| root.get(&r).copied()) {
+            Some(at) => {
+                out[at].latest = e.seq;
+                at
+            }
+            None => {
+                out.push(ItemVersions { root: e.seq, latest: e.seq });
+                out.len() - 1
+            }
+        };
+        root.insert(e.seq, at);
+    }
+    out
+}
+
+/// Whether `name` is a plain path inside a folder: nothing absolute, and
+/// no `..`.
+pub fn is_inside_name(name: &str) -> bool {
+    !name.is_empty() && Path::new(name).components().all(|c| matches!(c, std::path::Component::Normal(_)))
+}
+
+/// The copy of file `name` of the item sent as `seq`, once it is known to
+/// be one of this review's own. See [`is_attachment_of`].
+pub fn item_file(log: &Path, events: &[Event], seq: u64, name: &str) -> Result<std::path::PathBuf, String> {
+    let files = events.iter().find(|e| e.seq == seq).and_then(|e| match &e.body {
+        Body::Item { files, .. } => Some(files),
+        _ => None,
+    });
+    let file = files.and_then(|f| f.iter().find(|f| f.name == name)).ok_or_else(|| format!("there is no {name} there"))?;
+    if !is_attachment_of(log, &file.path) {
+        return Err(format!("the copy of {name} is missing from this review's attachments folder"));
+    }
+    Path::new(&file.path).canonicalize().map_err(|e| format!("reading {name}: {e}"))
 }
 
 /// The state of one chapter, folded out of the log.
@@ -937,10 +1068,7 @@ pub fn repeated_flags(events: &[Event]) -> std::collections::HashSet<u64> {
         let mut ids = std::collections::HashSet::from([root]);
         let mut any = false;
         for e in events {
-            let parent = match &e.body {
-                Body::Note { in_reply_to: Some(p), .. } | Body::Reply { in_reply_to: Some(p), .. } => *p,
-                _ => continue,
-            };
+            let Some(parent) = parent_of(e) else { continue };
             if ids.contains(&parent) {
                 ids.insert(e.seq);
                 any = true;
@@ -1206,13 +1334,13 @@ pub fn is_deleted(log: &Path) -> bool {
 /// line names its repo and the file inside it, `"repo":"provider",
 /// "file":"src/x.rs"`, the way an agent reading the log can find it.
 /// Returns the event as Threshold reads it back.
-pub fn append_in_repos(path: &Path, from: Author, revision: Option<String>, body: Body, attachments: Vec<Attachment>, parts: &[crate::repos::RepoPart]) -> std::io::Result<Event> {
+pub fn append_in_repos(path: &Path, from: Author, revision: Option<String>, body: Body, extras: Extras, parts: &[crate::repos::RepoPart]) -> std::io::Result<Event> {
     let split = match &body {
         Body::Note { file: Some(f), .. } => crate::repos::split(parts, f).map(|(p, rest)| (p.name.clone(), rest.to_string())),
         _ => None,
     };
     let Some((repo, inner)) = split else {
-        return append_attached(path, from, revision, body, attachments);
+        return write_event(path, from, revision, body, extras, None::<fn(&mut String)>);
     };
     let mut written = body.clone();
     if let Body::Note { file, .. } = &mut written {
@@ -1222,7 +1350,7 @@ pub fn append_in_repos(path: &Path, from: Author, revision: Option<String>, body
     // first, which is how `threshold-log` finds a reviewer's line to say
     // it has been seen.
     let repo_field = format!("\"repo\":{},", serde_json::Value::String(repo));
-    let mut event = write_event(path, from, revision, written, attachments, Some(move |line: &mut String| {
+    let mut event = write_event(path, from, revision, written, extras, Some(move |line: &mut String| {
         if let Some(at) = line.find("\"kind\":\"note\",") {
             line.insert_str(at + "\"kind\":\"note\",".len(), &repo_field);
         }
@@ -1231,19 +1359,29 @@ pub fn append_in_repos(path: &Path, from: Author, revision: Option<String>, body
     Ok(event)
 }
 
-/// [`append`], with images attached to the message.
-pub fn append_attached(path: &Path, from: Author, revision: Option<String>, body: Body, attachments: Vec<Attachment>) -> std::io::Result<Event> {
-    write_event(path, from, revision, body, attachments, None::<fn(&mut String)>)
+/// What an event carries beside its body.
+#[derive(Debug, Clone, Default)]
+pub struct Extras {
+    pub attachments: Vec<Attachment>,
+    pub on: Option<Spot>,
+    pub ask: Option<String>,
 }
 
-fn write_event(path: &Path, from: Author, revision: Option<String>, body: Body, attachments: Vec<Attachment>, edit: Option<impl FnOnce(&mut String)>) -> std::io::Result<Event> {
+/// [`append`], with images attached to the message.
+pub fn append_attached(path: &Path, from: Author, revision: Option<String>, body: Body, attachments: Vec<Attachment>) -> std::io::Result<Event> {
+    write_event(path, from, revision, body, Extras { attachments, ..Default::default() }, None::<fn(&mut String)>)
+}
+
+fn write_event(path: &Path, from: Author, revision: Option<String>, body: Body, extras: Extras, edit: Option<impl FnOnce(&mut String)>) -> std::io::Result<Event> {
     let event = Event {
         seq: last_seq(path) + 1,
         at_ms: crate::log::now_ms(),
         from,
         revision,
         body,
-        attachments,
+        attachments: extras.attachments,
+        on: extras.on,
+        ask: extras.ask,
     };
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
@@ -1784,7 +1922,7 @@ mod tests {
 
     #[test]
     fn a_thread_is_settled_by_whoever_resolved_it_until_someone_says_more() {
-        let ev = |seq: u64, from: Author, body: Body| Event { seq, at_ms: seq, from, revision: None, body, attachments: vec![] };
+        let ev = |seq: u64, from: Author, body: Body| Event { seq, at_ms: seq, from, revision: None, body, attachments: vec![], on: None, ask: None };
         let note = |in_reply_to: Option<u64>, flag: Option<Flag>| Body::Note {
             text: "t".into(), file: None, line: None, line_content: None, chapter: None, in_reply_to, flag,
         };
@@ -1847,7 +1985,7 @@ mod tests {
 
     #[test]
     fn a_note_the_agent_says_it_dealt_with_is_not_reported_as_skipped() {
-        let ev = |seq: u64, from: Author, body: Body| Event { seq, at_ms: seq, from, revision: None, body, attachments: vec![] };
+        let ev = |seq: u64, from: Author, body: Body| Event { seq, at_ms: seq, from, revision: None, body, attachments: vec![], on: None, ask: None };
         let note = || Body::Note { text: "t".into(), file: None, line: None, line_content: None, chapter: None, in_reply_to: None, flag: None };
         let revised = || Body::Revised { to: "main...HEAD".into(), note: None, restart: false };
         let mut events = vec![ev(1, Author::Human, note()), ev(2, Author::Agent, Body::Ack { state: AckState::Working, of: vec![1] }), ev(3, Author::Agent, revised())];
@@ -1858,7 +1996,7 @@ mod tests {
 
     #[test]
     fn a_thread_the_reviewer_settled_is_not_reported_as_skipped() {
-        let ev = |seq: u64, from: Author, body: Body| Event { seq, at_ms: seq, from, revision: None, body, attachments: vec![] };
+        let ev = |seq: u64, from: Author, body: Body| Event { seq, at_ms: seq, from, revision: None, body, attachments: vec![], on: None, ask: None };
         let note = || Body::Note { text: "t".into(), file: None, line: None, line_content: None, chapter: None, in_reply_to: None, flag: None };
         let revised = || Body::Revised { to: "main...HEAD".into(), note: None, restart: false };
         let mut events = vec![ev(1, Author::Human, note()), ev(2, Author::Agent, revised())];
@@ -1873,7 +2011,7 @@ mod tests {
 
     #[test]
     fn a_note_the_agent_wrote_past_is_skipped_until_it_is_answered() {
-        let ev = |seq: u64, from: Author, body: Body| Event { seq, at_ms: seq, from, revision: None, body, attachments: vec![] };
+        let ev = |seq: u64, from: Author, body: Body| Event { seq, at_ms: seq, from, revision: None, body, attachments: vec![], on: None, ask: None };
         let note = |text: &str, in_reply_to: Option<u64>| Body::Note {
             text: text.into(), file: None, line: None, line_content: None, chapter: None, in_reply_to, flag: None,
         };
@@ -1920,6 +2058,8 @@ mod tests {
                 flag: Some(Flag::Attention),
             },
             attachments: vec![],
+            on: None,
+            ask: None,
         };
         let mut events = vec![flag(3, 40, "look here"), flag(14, 44, "look here"), flag(23, 47, "look here"), flag(24, 47, "and this")];
         assert_eq!(flagged(&events).iter().map(|e| e.seq).collect::<Vec<_>>(), vec![23, 24]);
@@ -1934,12 +2074,14 @@ mod tests {
             revision: None,
             body: Body::Note { text: "why?".into(), file: None, line: None, line_content: None, chapter: None, in_reply_to: Some(3), flag: None },
             attachments: vec![],
+            on: None,
+            ask: None,
         });
         assert_eq!(flagged(&events).iter().map(|e| e.seq).collect::<Vec<_>>(), vec![3, 24]);
 
         // After a revision the newest copy stays beside it: the old one may
         // no longer be on the code on screen.
-        events.push(Event { seq: 26, at_ms: 26, from: Author::Agent, revision: None, body: Body::Revised { to: "main...HEAD".into(), note: None, restart: false }, attachments: vec![] });
+        events.push(Event { seq: 26, at_ms: 26, from: Author::Agent, revision: None, body: Body::Revised { to: "main...HEAD".into(), note: None, restart: false }, attachments: vec![], on: None, ask: None });
         events.push(flag(27, 49, "look here"));
         assert_eq!(flagged(&events).iter().map(|e| e.seq).collect::<Vec<_>>(), vec![3, 24, 27]);
     }
@@ -2241,11 +2383,91 @@ mod tests {
         // Threshold writes a line note the same way, and reads it back joined.
         let parts = current_repos(&events);
         let note = Body::Note { text: "q".into(), file: Some("api/src/x.rs".into()), line: Some(3), line_content: None, chapter: None, in_reply_to: None, flag: None };
-        append_in_repos(&p, Author::Human, None, note, vec![], &parts).unwrap();
+        append_in_repos(&p, Author::Human, None, note, Extras::default(), &parts).unwrap();
         let last = std::fs::read_to_string(&p).unwrap().lines().last().unwrap().to_string();
         assert!(last.contains(r#""repo":"api""#) && last.contains(r#""file":"src/x.rs""#), "{last}");
         assert!(last.starts_with(r#"{"seq":5,"at_ms":"#) && last.contains(r#""from":"human""#), "the usual order, which threshold-log reads by: {last}");
         assert!(matches!(&read(&p)[4].body, Body::Note { file: Some(f), .. } if f == "api/src/x.rs"));
     }
 
+
+    #[test]
+    fn an_item_made_for_one_request_leaves_another_in_the_thread_unanswered() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("r.jsonl");
+        let line = |l: &str| {
+            use std::io::Write;
+            writeln!(std::fs::OpenOptions::new().create(true).append(true).open(&p).unwrap(), "{l}").unwrap();
+        };
+        line(r#"{"seq":1,"at_ms":1,"from":"agent","kind":"brief","title":"T","summary":"s"}"#);
+        line(r#"{"seq":2,"at_ms":1,"from":"human","kind":"note","text":"a","ask":"Explanation"}"#);
+        line(r#"{"seq":3,"at_ms":1,"from":"human","kind":"note","text":"b","ask":"Proof","in_reply_to":2}"#);
+        line(r#"{"seq":4,"at_ms":1,"from":"agent","kind":"item","title":"A","files":[],"in_reply_to":2}"#);
+        line(r#"{"seq":5,"at_ms":1,"from":"agent","kind":"revised","to":"main...HEAD"}"#);
+        let skipped = |p: &Path| skipped_notes(&read(p)).iter().map(|e| e.seq).collect::<Vec<_>>();
+        assert_eq!(skipped(&p), vec![3]);
+        // Words of the wrong shape cost nothing but themselves.
+        line(r#"{"seq":6,"at_ms":1,"from":"agent","kind":"reply","text":"hello","in_reply_to":3,"on":"the retry path","ask":["x"]}"#);
+        let last = read(&p).pop().unwrap();
+        assert!(last.seq == 6 && last.on.is_none() && last.ask.is_none());
+        assert!(skipped(&p).is_empty(), "a reply answers all before it");
+    }
+
+    #[test]
+    fn an_item_keeps_its_versions_joins_the_thread_that_asked_and_outlives_a_resend() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("r.jsonl");
+        let item = |title: &str, replaces: Option<u64>, in_reply_to: Option<u64>| Body::Item {
+            title: title.into(), label: Some("Lab".into()), chapter: None, replaces, in_reply_to,
+            files: vec![ItemFile { name: "notes.md".into(), path: "/x".into(), size: 3 }],
+        };
+        append(&p, Author::Agent, None, brief()).unwrap(); // 1
+        let ask = Body::Note { text: "Find out".into(), file: None, line: None, line_content: None, chapter: None, in_reply_to: None, flag: None };
+        write_event(&p, Author::Human, None, ask.clone(), Extras { ask: Some("Lab".into()), ..Default::default() }, None::<fn(&mut String)>).unwrap(); // 2
+        append(&p, Author::Agent, None, item("How slow", None, Some(2))).unwrap(); // 3
+        append(&p, Author::Agent, None, item("Another", None, None)).unwrap(); // 4
+        append(&p, Author::Agent, None, item("How slow, again", Some(3), None)).unwrap(); // 5
+        append(&p, Author::Agent, None, item("Odd", Some(2), None)).unwrap(); // 6
+        append(&p, Author::Human, None, Body::ItemMark { item: 5, mark: Mark::Ok }).unwrap(); // 7
+        let spot = Spot { item: 5, file: Some("notes.md".into()), line: Some(2), content: Some("x".into()), at: None };
+        write_event(&p, Author::Human, None, ask, Extras { on: Some(spot.clone()), ..Default::default() }, None::<fn(&mut String)>).unwrap(); // 8
+        let events = read(&p);
+        assert_eq!(events.len(), 8);
+        assert_eq!(events[1].ask.as_deref(), Some("Lab"));
+        assert_eq!(events[7].on, Some(spot));
+        assert_eq!(
+            items(&events),
+            vec![ItemVersions { root: 3, latest: 5 }, ItemVersions { root: 4, latest: 4 }, ItemVersions { root: 6, latest: 6 }],
+            "a replaces naming a note is not a version of it"
+        );
+        assert_eq!(thread(&events, 2).iter().map(|e| e.seq).collect::<Vec<_>>(), vec![2, 3]);
+
+        append(&p, Author::Agent, None, Body::Revised { to: "main...HEAD".into(), note: None, restart: true }).unwrap(); // 9
+        let events = read(&p);
+        let left: Vec<u64> = skipped_notes(&events).iter().map(|e| e.seq).collect();
+        assert_eq!(left, vec![8], "making what was asked for answers the note");
+        append(&p, Author::Human, None, Body::Resolved { thread: 2 }).unwrap();
+        let view: Vec<u64> = current_view(&read(&p)).iter().map(|e| e.seq).collect();
+        assert!([3, 4, 5, 6, 7, 8, 9].iter().all(|s| view.contains(s)), "{view:?}");
+        assert!(!view.contains(&2), "a settled request is history");
+    }
+
+    #[test]
+    fn an_items_file_is_only_read_from_the_reviews_own_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("r.jsonl");
+        let assets = assets_dir(&p);
+        std::fs::create_dir(&assets).unwrap();
+        let (kept, outside) = (assets.join("abc"), dir.path().join("secret"));
+        std::fs::write(&kept, "in").unwrap();
+        std::fs::write(&outside, "out").unwrap();
+        let file = |name: &str, path: &Path| ItemFile { name: name.into(), path: path.to_string_lossy().into_owned(), size: 2 };
+        append(&p, Author::Agent, None, Body::Item { title: "t".into(), label: None, files: vec![file("a.txt", &kept), file("b.txt", &outside)], chapter: None, replaces: None, in_reply_to: None }).unwrap();
+        let events = read(&p);
+        assert_eq!(std::fs::read_to_string(item_file(&p, &events, 1, "a.txt").unwrap()).unwrap(), "in");
+        assert!(item_file(&p, &events, 1, "b.txt").is_err());
+        assert!(item_file(&p, &events, 1, "c.txt").is_err());
+        assert!(item_file(&p, &events, 2, "a.txt").is_err());
+        assert!(is_inside_name("out/a.txt") && !is_inside_name("../a") && !is_inside_name("/a") && !is_inside_name(""));
+    }
 }

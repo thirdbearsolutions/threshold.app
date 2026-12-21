@@ -1203,3 +1203,86 @@ button.link:hover { text-decoration: underline; }
 .diff-line.code-cited { background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .diff-line.code-cited .diff-gutter { color: var(--accent); }
 .commit-meta.error-text { color: var(--danger); }
+
+/* --- Alongside the change --------------------------------------------- */
+
+/* What Claude made to go with the change. The agent's colour throughout,
+   and a band the page always carries, so none of it reads as the diff. */
+.alongside-head { padding: 14px 12px 6px; font-size: var(--fs-xs); font-weight: 600; color: var(--agent); }
+.item-row .toc-label { overflow-wrap: anywhere; }
+.item-row.active { border-left-color: var(--agent); }
+.item-row.waiting .toc-label { color: var(--muted); }
+.item-row .toc-meta { flex-wrap: wrap; row-gap: 2px; }
+.item-new { color: var(--agent); }
+.item-stale { display: block; margin-top: 3px; font-size: var(--fs-xs); color: var(--attention); }
+.item-files { padding: 4px 0 8px; border-bottom: 1px solid var(--line-soft); }
+.item-file { display: block; width: 100%; padding: 4px 12px 4px 24px; text-align: left; font-family: var(--mono); font-size: var(--fs-xs); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.item-file:hover { background: var(--bg-3); color: var(--text); }
+.item-file.on { color: var(--agent); }
+.toc-foot { display: flex; flex-direction: column; gap: 4px; }
+.toc-foot .ask-for { width: 100%; }
+.file-list > .toc-foot { position: sticky; bottom: 0; background: var(--bg-2); }
+
+.item-cards { display: flex; flex-direction: column; gap: 6px; padding: 10px 14px; background: var(--code); border-bottom: 1px solid var(--code-line); }
+.item-card { display: flex; align-items: baseline; gap: 10px; width: 100%; padding: 8px 12px; text-align: left; font-size: var(--fs-md); background: color-mix(in srgb, var(--agent) 8%, transparent); border: 1px solid color-mix(in srgb, var(--agent) 35%, transparent); border-radius: var(--r-lg); flex-wrap: wrap; }
+button.item-card:hover { border-color: var(--agent); }
+.item-card-title { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.item-card-kind { font-size: var(--fs-sm); color: var(--muted); }
+.item-card .item-stale { display: inline; margin: 0; }
+.chat-made { margin: 8px 0; }
+.group-page .item-cards { padding: 18px 0; background: none; border: 0; }
+
+.item-page { display: flex; flex-direction: column; }
+.item-page > * { flex: 0 0 auto; }
+.item-band { display: flex; align-items: center; gap: 12px; padding: 7px 14px; font-size: var(--fs-sm); color: var(--text); background: color-mix(in srgb, var(--agent) 16%, var(--bg)); border-bottom: 1px solid color-mix(in srgb, var(--agent) 45%, transparent); }
+.item-band .btn { margin-left: auto; }
+.item-for { font-family: var(--mono); color: var(--muted); }
+.item-old { display: flex; align-items: center; gap: 12px; padding: 7px 14px; font-size: var(--fs-sm); background: color-mix(in srgb, var(--attention) 12%, transparent); border-bottom: 1px solid color-mix(in srgb, var(--attention) 40%, transparent); }
+.item-old .btn { margin-left: auto; }
+.item-head { padding: 16px 14px 14px; }
+.item-head h1 { margin: 0; font-size: var(--fs-2xl); line-height: 1.3; overflow-wrap: anywhere; }
+.item-kind { margin-top: 4px; font-size: var(--fs-sm); color: var(--muted); }
+.item-name { overflow: hidden; text-overflow: ellipsis; }
+.item-finder { margin-left: auto; }
+.item-bar .btn { padding: 2px 9px; }
+.asked { min-width: 0; flex: 1; }
+.asked-what { color: var(--agent); }
+.item-body { min-width: 0; overflow-x: auto; }
+.item-code { padding: 6px 0; }
+.item-media { padding: 16px 14px; }
+.item-media img, .item-media video, .item-page .md-doc video { display: block; max-width: 100%; max-height: 74vh; border: 1px solid var(--line); border-radius: var(--r-sm); }
+.item-moments { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+.item-moments .anchor-chip { max-width: 320px; white-space: nowrap; text-overflow: ellipsis; }
+.item-at { font-variant-numeric: tabular-nums; }
+.item-table { padding: 12px 14px; }
+.item-table table { border-collapse: collapse; font-size: var(--fs-md); }
+.item-table th, .item-table td { padding: 5px 12px; text-align: left; border: 1px solid var(--line-soft); vertical-align: top; white-space: pre-wrap; }
+.item-table th { background: var(--bg-2); font-weight: 600; }
+.item-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.item-table tr.annotatable { cursor: pointer; }
+.item-table tr.annotatable:hover td { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.item-table tr.said td { padding: 0; white-space: normal; }
+.item-table tr.said .inline-note, .item-table tr.said .composer-row { min-width: 420px; }
+.item-table tr.just-jumped td { animation: landed 1.6s ease-out; }
+.item-page .chapter-foot { margin-top: auto; }
+.item-verdict { font-size: var(--fs-sm); color: var(--muted); }
+.layout.item-full .rail, .layout.item-full .toc, .layout.item-full .file-list, .layout.item-full .group-outline { display: none; }
+
+/* The menu that asks for something to be made. */
+.ask-menu { position: fixed; z-index: 120; min-width: 220px; max-width: 360px; padding: 5px; background: var(--bg-2); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--shadow-overlay); }
+.ask-menu-head { padding: 6px 9px 7px; font-size: var(--fs-sm); color: var(--muted); overflow-wrap: anywhere; }
+.ask-menu button { display: block; width: 100%; padding: 6px 9px; text-align: left; font-size: var(--fs-md); border-radius: var(--r-sm); }
+.ask-menu button:hover, .ask-menu button:focus { background: var(--bg-4); outline: none; }
+.ask-menu-rule { height: 1px; margin: 5px 0; background: var(--line-soft); }
+.ask-told summary { font-size: var(--fs-sm); color: var(--muted); cursor: pointer; }
+.ask-told-text { margin-top: 8px; font-size: var(--fs-sm); color: var(--muted); }
+
+/* A web page in its frame. The page around it doesn't scroll, so the
+   frame stays put and scrolls inside itself. */
+.item-page.framed { overflow: hidden; }
+.item-page.framed .item-body { flex: 1 1 0; min-height: 80px; display: flex; overflow: hidden; }
+.item-page.framed .chapter-foot { flex: 0 1 auto; min-height: 84px; max-height: 40%; overflow: auto; margin-top: 0; }
+.item-framed { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.item-frame { flex: 1; min-height: 0; background: #fff; }
+/* White, as a browser gives a page that sets no colours of its own. */
+.page-frame { position: fixed; z-index: 1; border: 0; background: #fff; color-scheme: normal; }

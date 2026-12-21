@@ -65,6 +65,8 @@ fn root_of(events: &[Event], seq: u64) -> Option<u64> {
     let parent = |s: u64| {
         events.iter().find(|e| e.seq == s).and_then(|e| match &e.body {
             Body::Note { in_reply_to, .. } | Body::Reply { in_reply_to, .. } => Some(*in_reply_to),
+            // An item is part of the thread that asked for it, or of none.
+            Body::Item { in_reply_to: Some(p), .. } => Some(Some(*p)),
             // A question heads a thread of its own.
             Body::Question { .. } => Some(None),
             _ => None,
@@ -334,7 +336,7 @@ impl Push {
 
 /// Whether `e` is the agent saying something the reviewer is waiting on.
 pub fn worth_announcing(e: &Event) -> bool {
-    e.from == Author::Agent && matches!(e.body, Body::Brief { .. } | Body::Reply { .. } | Body::Revised { .. } | Body::Note { .. } | Body::Question { .. })
+    e.from == Author::Agent && matches!(e.body, Body::Brief { .. } | Body::Reply { .. } | Body::Revised { .. } | Body::Note { .. } | Body::Question { .. } | Body::Item { .. })
 }
 
 /// What has been announced, by review file name: the highest seq covered.
@@ -411,11 +413,15 @@ impl Announced {
             // announced as anything else it reads as a second new review.
             let fresh = || events.iter().filter(|e| e.seq > seen && worth_announcing(e));
             let resent = fresh().filter(|e| matches!(e.body, Body::Revised { restart: true, .. })).last();
-            if let Some(e) = resent.or_else(|| fresh().last()) {
+            // Something to go alongside is the news only when nothing was said
+            // with it: one sent with a new review is part of that review.
+            let said = || fresh().filter(|e| !matches!(e.body, Body::Item { .. })).last();
+            if let Some(e) = resent.or_else(said).or_else(|| fresh().last()) {
                 let body = match &e.body {
                     Body::Brief { title, summary, .. } => format!("New review: {}", excerpt(if summary.is_empty() { title } else { summary }, 140)),
                     Body::Revised { note, to, restart } => format!("{}: {}", if *restart { "Re-sent" } else { "Revised" }, excerpt(note.as_deref().unwrap_or(to), 140)),
                     Body::Note { text, .. } | Body::Reply { text, .. } => format!("Claude: {}", excerpt(text, 140)),
+                    Body::Item { title, .. } => format!("Claude made “{}”", excerpt(title, 140)),
                     Body::Question { title, .. } => {
                         let n = threshold_core::questions(&events).iter().find(|q| q.seq == e.seq).map_or(0, |q| q.number);
                         format!("Claude asks Q{n}: {}", excerpt(title, 140))
@@ -423,7 +429,7 @@ impl Announced {
                     _ => "Claude is waiting on you.".into(),
                 };
                 let thread = match &e.body {
-                    Body::Note { .. } | Body::Reply { .. } => root_of(&events, e.seq),
+                    Body::Note { .. } | Body::Reply { .. } | Body::Item { .. } => root_of(&events, e.seq),
                     Body::Question { .. } => Some(e.seq),
                     _ => None,
                 };
