@@ -10,6 +10,8 @@ export default defineConfig({
     host: host || false,
     hmr: host ? { protocol: "ws", host, port: 1501 } : undefined,
     watch: { ignored: ["**/src-tauri/**"] },
+    // The changelog, shown in What's new, is at the top of the repo.
+    fs: { allow: [".."] },
   },
   envPrefix: ["VITE_", "TAURI_ENV_*"],
   build: {

@@ -2117,6 +2117,7 @@ pub fn run() {
             let settings = MenuItem::with_id(handle, "settings", "Settings…", true, Some("CmdOrCtrl+,"))?;
             let open_folder = MenuItem::with_id(handle, "open-folder", "Open Folder…", true, Some("CmdOrCtrl+O"))?;
             let tour = MenuItem::with_id(handle, "tour", "Take the Tour", true, None::<&str>)?;
+            let whats_new = MenuItem::with_id(handle, "whats-new", "What's New in Threshold", true, None::<&str>)?;
             let find = MenuItem::with_id(handle, "find", "Find in Review…", true, Some("CmdOrCtrl+S"))?;
             Menu::with_items(
                 handle,
@@ -2178,7 +2179,7 @@ pub fn run() {
                         true,
                         &[&P::minimize(handle, None)?, &P::maximize(handle, None)?, &P::separator(handle)?, &P::close_window(handle, None)?],
                     )?,
-                    &Submenu::with_id_and_items(handle, HELP_SUBMENU_ID, "Help", true, &[&tour])?,
+                    &Submenu::with_id_and_items(handle, HELP_SUBMENU_ID, "Help", true, &[&whats_new, &tour])?,
                 ],
             )
         })
@@ -2187,6 +2188,7 @@ pub fn run() {
                 "settings" => { let _ = app.emit("open-settings", ()); }
                 "open-folder" => { let _ = app.emit("open-folder", ()); }
                 "tour" => { let _ = app.emit("start-tour", ()); }
+                "whats-new" => { let _ = app.emit("whats-new", ()); }
                 "find" => { let _ = app.emit("find", ()); }
                 _ => {}
             }

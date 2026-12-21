@@ -2,6 +2,14 @@
 
 What changed in Threshold, newest first, for anyone deciding whether to update.
 
+## 2026-12-21
+
+### Added
+
+- Ask Claude to make something that helps you judge a change: an explainer, a proof that it works, or a lab that tries it out. Right-click a line, a selection or a chapter, or use **Ask for…** under the chapters, and add a note if you like. What Claude makes is listed under the chapters in **Alongside it**, marked as not part of the change. It can be any folder of files: a write-up, a table, pictures, a recording, a web page, or a small program with its output. Comment on any line, table row or moment in a recording. If the code is revised after it was made, it says so, with a button to ask for a new one. Reinstall the threshold-review skill so your agent knows how.
+- Web pages Claude makes are shown as pages. They can't run scripts or load anything from the internet, and only show the files they came with. A link to another of its files opens it in Threshold; a link to the web opens in your browser. **Source** shows the page's lines, for comments on them.
+- **What's new**, after an upgrade: what changed since the version you had. It's always under Help ▸ What's New in Threshold, and it can be turned off in Settings.
+
 ## 2026-12-19
 
 ### Fixed

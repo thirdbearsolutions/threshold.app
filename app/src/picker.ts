@@ -8,6 +8,7 @@
 
 import { CHOICES, choose, currentChoice, type Choice } from "./theme";
 import { h } from "./util";
+import { loadSeen, saveSeen } from "./whatsnew";
 
 let open: HTMLElement | null = null;
 
@@ -28,7 +29,7 @@ function sample(theme: string): HTMLElement {
 /** Show the picker. `first` is the first open: there is no earlier choice
  *  to go back to, so leaving the sheet any way keeps what is selected, and
  *  `then` hears whether to go on into the tour. */
-export function openPicker(first: boolean, then?: (tour: boolean) => void): void {
+export function openPicker(first: boolean, then?: (tour: boolean) => void, focus?: "whats-new"): void {
   if (open) return;
   const before = currentChoice();
   let selected: Choice = before;
@@ -87,8 +88,9 @@ export function openPicker(first: boolean, then?: (tour: boolean) => void): void
       "div",
       { class: "picker", role: "dialog", "aria-modal": "true", "aria-labelledby": "picker-title" },
       h("h1", { class: "picker-title", id: "picker-title", text: first ? "Choose a look" : "Settings" }),
-      h("p", { class: "picker-lede", text: first ? "You can change it any time from Threshold ▸ Settings… (⌘,)." : "How Threshold looks." }),
+      h("p", { class: "picker-lede", text: first ? "You can change it any time from Threshold ▸ Settings… (⌘,)." : "How Threshold looks, and what it shows you." }),
       h("div", { class: "picker-cards" }, ...cards),
+      first ? "" : upgrades(focus === "whats-new"),
       first
         ? h(
             "div",
@@ -108,5 +110,19 @@ export function openPicker(first: boolean, then?: (tour: boolean) => void): void
   );
   document.body.append(open);
   document.addEventListener("keydown", onKey, true);
-  cards.find((c) => c.dataset.choice === selected)?.focus();
+  if (focus === "whats-new") open.querySelector<HTMLElement>("#whats-new-auto")?.focus();
+  else cards.find((c) => c.dataset.choice === selected)?.focus();
+}
+
+/** Whether what's new shows by itself after an upgrade. */
+function upgrades(lit: boolean): HTMLElement {
+  const box = h("input", { type: "checkbox", id: "whats-new-auto" }) as HTMLInputElement;
+  box.checked = loadSeen().auto;
+  box.addEventListener("change", () => saveSeen({ ...loadSeen(), auto: box.checked }));
+  return h(
+    "div",
+    { class: `picker-pref${lit ? " lit" : ""}` },
+    box,
+    h("label", { for: "whats-new-auto" }, h("b", { text: "Show what's new after each upgrade" }), h("span", { class: "picker-note", text: "It's always in Help ▸ What's New in Threshold." })),
+  );
 }
