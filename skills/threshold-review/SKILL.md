@@ -225,9 +225,9 @@ it, quotes and all. (A name whose bytes aren't UTF-8 has no plain
 spelling; use it exactly as `git diff` prints it, without the `a/` or
 `b/` inside the quotes.)
 
-**Every hunk must be in a chapter.** Threshold audits this and shows the
-reviewer "10 of 13 hunks in a chapter" in red, lists whatever you left
-out as its own section, and refuses to open on your narrative at all when
+**Every hunk must be in a chapter** (marked generated files aside, see
+below). Threshold audits this and shows the reviewer "10 of 13 hunks in
+a chapter" in red, lists whatever you left out as its own section, and refuses to open on your narrative at all when
 it is incomplete. That is deliberate: a tidy story about nine hunks that
 wins approval for ten is the worst thing this tool could do. Account for
 everything, including the boring parts — a chapter that says "mechanical,
@@ -238,7 +238,13 @@ Chapters may overlap when a hunk genuinely serves two purposes.
 **Generated files** (a built bundle, an API client made from a schema,
 snapshots) go wherever they read best: beside the change that makes them
 when they help explain it, otherwise in a chapter that says what
-generated them and that they can be skimmed.
+generated them and that they can be skimmed. Those the repo's
+`.gitattributes` marks `linguist-generated` (check with
+`git check-attr linguist-generated -- <path>`) are folded for the
+reviewer, and are the one thing you may leave out of the chapters:
+Threshold lists them after the last one, and doesn't count them as
+missing. Still put one in a chapter when it helps explain the change, and
+flag any line in it that matters: a flagged file starts open.
 
 **Chapters are an order to read in, nothing more.** They aren't units to
 build, merge or deploy, so arrange them only for the reader. Breaking the

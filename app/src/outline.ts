@@ -160,6 +160,13 @@ export function fileRun(file: DiffFile): FileRun {
   return run(file, file.hunks.map((_, i) => entryOf(file, i)));
 }
 
+/** Whether a file is shown as its name and counts alone: a generated one,
+ *  unless the reader opened it (`choice`, which wins either way) or
+ *  something was said on a line of it, which folding would hide. */
+export function isFolded(file: DiffFile, choice: boolean | undefined, noted: boolean): boolean {
+  return !!file.generated && !(choice ?? noted);
+}
+
 /** How much a list of hunk references covers, in words: "3 hunks",
  *  "1 part of a hunk", "1 hunk, 2 parts". For the section of what no chapter
  *  claims, which after a split can hold parts of a hunk. */

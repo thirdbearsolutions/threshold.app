@@ -25,6 +25,8 @@ export interface DiffFile {
   /** Binary: no lines, and one hunk whose header is git's "Binary files
    *  … differ" line, so a chapter can still place it. */
   binary?: boolean;
+  /** The repo's .gitattributes marks it linguist-generated. */
+  generated?: boolean;
 }
 
 export interface DiffFacts {
@@ -174,9 +176,13 @@ export interface HunkRef { file: string; header: string; lines?: [number, number
 export interface Chapter { title: string; summary: string; hunks: HunkRef[] }
 export interface Coverage {
   claimed: number;
+  /** The hunks chapters have to account for: all but `generated`. */
   total: number;
   /** In the diff, claimed by no chapter. Must be shown, never hidden. */
   unbundled: HunkRef[];
+  /** Claimed by no chapter, but in a generated file: shown in a section
+   *  of its own, and not a gap in the narrative. */
+  generated: HunkRef[];
   /** Claimed but absent — the narrative describes another revision. */
   phantom: HunkRef[];
 }

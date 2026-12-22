@@ -76,6 +76,14 @@ diff:
   unrelated changes in one hunk, the agent can split it by new-file line
   (`"lines": [first, last]` on the hunk reference) and give each chapter
   its part; every changed line still has to be in some chapter.
+- **Generated files.** A file the repo's `.gitattributes` marks
+  `linguist-generated`, as GitHub reads it, is folded to its name and
+  size in the review's diff, with a button to show it. Shown, it is a
+  file like any other: comment on its lines as usual. One with a flag or
+  a note on a line starts open. The agent may leave these out of its
+  chapters; they are then listed under *Generated files*, after the last
+  chapter, and don't count as missing. The attributes are those of the
+  commit under review. The verdict still covers these files.
 - **Flags.** The agent marks the lines that matter as `attention` (the
   load-bearing line), `caution` (the risky one) or `context` (looks odd,
   is not). A flag whose quoted text no longer matches its line is

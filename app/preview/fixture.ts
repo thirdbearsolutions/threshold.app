@@ -140,7 +140,7 @@ const docsParam = typeof location !== "undefined" ? new URLSearchParams(location
 const withDocs = typeof location !== "undefined" && new URLSearchParams(location.search).has("docs");
 
 type Line = { kind: "context" | "added" | "removed"; content: string };
-type File = { old_path: string | null; new_path: string | null; status: string; hunks: { header: string; lines: Line[] }[]; additions: number; deletions: number };
+type File = { old_path: string | null; new_path: string | null; status: string; hunks: { header: string; lines: Line[] }[]; additions: number; deletions: number; generated?: boolean };
 
 export function parse(diff: string): File[] {
   const files: File[] = [];
@@ -167,6 +167,27 @@ export function parse(diff: string): File[] {
 export const REPO = "/Users/you/code/stacks";
 export const REVIEW = "2026-10-28-101500-stacks.jsonl";
 export const files = parse(withDocs ? DIFF + (docsParam === "edited" ? DOC_EDIT_DIFF : DOC_DIFF) : DIFF);
+// ?generated adds a lock file and an API client that .gitattributes marks
+// as generated, in no chapter.
+if (typeof location !== "undefined" && new URLSearchParams(location.search).has("generated")) {
+  const lines = (n: number, of: (i: number) => string) => Array.from({ length: n }, (_, i) => `+${of(i)}`).join("\n");
+  files.push(...parse(`diff --git a/client/api.gen.ts b/client/api.gen.ts
+new file mode 100644
+--- /dev/null
++++ b/client/api.gen.ts
+@@ -0,0 +1,80 @@
+${lines(80, (i) => `export const endpoint${i} = "/api/${i}";`)}
+diff --git a/poetry.lock b/poetry.lock
+--- a/poetry.lock
++++ b/poetry.lock
+@@ -10,1 +10,2 @@
+ [[package]]
++name = "boto3"
+@@ -90,1 +91,2 @@
+ [[package]]
++name = "s3transfer"
+`).map((f) => ({ ...f, generated: true })));
+}
 const path = (f: File) => f.new_path ?? f.old_path ?? "";
 const hunk = (file: string, i = 0) => ({ file, header: files.find((f) => path(f) === file)!.hunks[i].header });
 

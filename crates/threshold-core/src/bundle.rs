@@ -133,11 +133,15 @@ pub struct Coverage {
     /// Hunks in the diff every change of which some chapter claims, whole
     /// or in slices.
     pub claimed: usize,
-    /// Every hunk in the diff.
+    /// Every hunk in the diff the chapters have to account for: all but
+    /// those in `generated`.
     pub total: usize,
     /// In the diff, claimed by nobody. These must be shown, not hidden:
     /// an omitted hunk is the failure this module exists to prevent.
     pub unbundled: Vec<HunkRef>,
+    /// Claimed by nobody, but in a file the repo marks as generated. Not
+    /// a gap in the narrative; still shown, in a section of their own.
+    pub generated: Vec<HunkRef>,
     /// Claimed by a chapter but absent from the diff — the narrative is
     /// describing a different revision, so nothing in it can be trusted
     /// to line up.
@@ -145,7 +149,8 @@ pub struct Coverage {
 }
 
 impl Coverage {
-    /// Whether the narrative accounts for the diff exactly.
+    /// Whether the narrative accounts for the diff exactly, generated
+    /// files aside.
     pub fn is_complete(&self) -> bool {
         self.unbundled.is_empty() && self.phantom.is_empty()
     }
@@ -177,31 +182,37 @@ pub fn not_shown_in(files: &[DiffFile], refs: &[HunkRef], file: &str, line: u32)
 
 /// Every hunk in `files`, in diff order.
 pub fn hunk_refs(files: &[DiffFile]) -> Vec<HunkRef> {
-    hunks_of(files).into_iter().map(|(r, _)| r).collect()
+    hunks_of(files).into_iter().map(|(r, _, _)| r).collect()
 }
 
-fn hunks_of(files: &[DiffFile]) -> Vec<(HunkRef, &crate::diff::Hunk)> {
+/// Every hunk, with whether its file is generated.
+fn hunks_of(files: &[DiffFile]) -> Vec<(HunkRef, &crate::diff::Hunk, bool)> {
     files
         .iter()
         .flat_map(|f| {
             // A deleted file has no new_path; fall back so its hunks are
             // still addressable rather than silently unreferenceable.
             let path = f.new_path.clone().or_else(|| f.old_path.clone()).unwrap_or_default();
-            f.hunks.iter().map(move |h| (HunkRef::whole(path.clone(), h.header.clone()), h))
+            f.hunks.iter().map(move |h| (HunkRef::whole(path.clone(), h.header.clone()), h, f.generated))
         })
         .collect()
 }
 
 /// Audit `chapters` against the diff, line by line: a hunk is claimed
 /// once every change in it is, whether by one reference to the whole hunk
-/// or by slices of it in several chapters.
+/// or by slices of it in several chapters. What nobody claims of a generated
+/// file is listed apart, and isn't counted as missing.
 pub fn coverage(files: &[DiffFile], chapters: &[Chapter]) -> Coverage {
     let actual = hunks_of(files);
     let claimed: Vec<&HunkRef> = chapters.iter().flat_map(|c| c.hunks.iter()).collect();
 
     let mut unbundled = Vec::new();
+    let mut generated = Vec::new();
     let mut whole = 0;
-    for (hunk, body) in &actual {
+    let mut total = 0;
+    for (hunk, body, is_generated) in &actual {
+        let missed = if *is_generated { &mut generated } else { &mut unbundled };
+        let before = missed.len();
         let at = change_positions(body);
         // A part that takes none of the hunk's changes claims nothing of
         // it (it is phantom, below), even when the hunk has no lines at
@@ -213,7 +224,7 @@ pub fn coverage(files: &[DiffFile], chapters: &[Chapter]) -> Coverage {
         let left: Vec<u32> = at.iter().copied().filter(|&p| !refs.iter().any(|r| r.takes(p))).collect();
         if refs.is_empty() || (left.len() == at.len() && !at.is_empty()) {
             // Nobody claims any of it: name the hunk, as before slices.
-            unbundled.push(hunk.clone());
+            missed.push(hunk.clone());
         } else if left.is_empty() {
             whole += 1;
         } else {
@@ -227,12 +238,15 @@ pub fn coverage(files: &[DiffFile], chapters: &[Chapter]) -> Coverage {
                         None => [p, p],
                     });
                 } else if let Some(r) = run.take() {
-                    unbundled.push(HunkRef { lines: Some(r), ..hunk.clone() });
+                    missed.push(HunkRef { lines: Some(r), ..hunk.clone() });
                 }
             }
             if let Some(r) = run {
-                unbundled.push(HunkRef { lines: Some(r), ..hunk.clone() });
+                missed.push(HunkRef { lines: Some(r), ..hunk.clone() });
             }
+        }
+        if !*is_generated || missed.len() == before {
+            total += 1;
         }
     }
 
@@ -241,9 +255,9 @@ pub fn coverage(files: &[DiffFile], chapters: &[Chapter]) -> Coverage {
     // describing a different revision.
     let phantom: Vec<HunkRef> = claimed
         .iter()
-        .filter(|r| match actual.iter().find(|(h, _)| r.same_hunk(h)) {
+        .filter(|r| match actual.iter().find(|(h, _, _)| r.same_hunk(h)) {
             None => true,
-            Some((_, body)) => match r.lines {
+            Some((_, body, _)) => match r.lines {
                 None => false,
                 Some([a, b]) => a > b || !change_positions(body).iter().any(|&p| r.takes(p)),
             },
@@ -258,7 +272,7 @@ pub fn coverage(files: &[DiffFile], chapters: &[Chapter]) -> Coverage {
             acc
         });
 
-    Coverage { claimed: whole, total: actual.len(), unbundled, phantom }
+    Coverage { claimed: whole, total, unbundled, generated, phantom }
 }
 
 #[cfg(test)]
@@ -316,6 +330,30 @@ index 3..4 100644
         let c = coverage(&f, &chapters);
         assert_eq!((c.claimed, c.total), (3, 3));
         assert!(c.is_complete());
+    }
+
+    #[test]
+    fn a_generated_file_left_out_is_listed_apart_and_is_not_a_gap() {
+        let mut f = files();
+        f[1].generated = true;
+        let all = hunk_refs(&f);
+        let ch = |hunks: Vec<HunkRef>| vec![Chapter { title: "t".into(), summary: String::new(), hunks }];
+
+        let c = coverage(&f, &ch(all[..2].to_vec()));
+        assert_eq!((c.claimed, c.total), (2, 2));
+        assert_eq!(c.generated, vec![all[2].clone()]);
+        assert!(c.is_complete());
+
+        // In a chapter, it is a hunk like any other.
+        let c = coverage(&f, &ch(all.clone()));
+        assert_eq!((c.claimed, c.total), (3, 3));
+        assert!(c.generated.is_empty());
+
+        // It excuses nothing else.
+        let c = coverage(&f, &ch(all[..1].to_vec()));
+        assert_eq!((c.claimed, c.total), (1, 2));
+        assert_eq!(c.unbundled, vec![all[1].clone()]);
+        assert!(!c.is_complete());
     }
 
     #[test]

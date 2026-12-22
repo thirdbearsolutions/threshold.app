@@ -15,7 +15,7 @@ import { DraftMemory } from "./drafts";
 import { ACK_MARK, ackOf, firstUnread, openThreads, pendingText, unseenDue, repeatedFlags, resolutionOf, splitAtRestart } from "./threads";
 import { arrange, collapseStacks, firstToRead, layerLabel, numberingProblems, projectName, projectsIn, setAside, type InboxView } from "./inbox";
 import { conditions, edges, groupFor, leaves, links, names, nextPart, partState, partsAbove, partsOn, pathTo, readable, tally, type Group, type Node as GroupPart } from "./group";
-import { countRefs, fileRun, hunkRows, pathOf, runsOf, type FileRun, type HunkEntry } from "./outline";
+import { countRefs, fileRun, hunkRows, isFolded, pathOf, runsOf, type FileRun, type HunkEntry } from "./outline";
 import { ScrollMemory } from "./scroll";
 import { changesOf, isMarkdown, proseText, renderMarkdown, renderProse, renderProseInline, resolveRepoPath } from "./markdown";
 import { foldUnchanged } from "./mdfold";
@@ -182,6 +182,8 @@ const state = {
   images: new Map<string, string | "loading" | { error: string }>(),
   // Rendered Markdown runs the reviewer has unfolded in full, by run.
   mdUnfolded: new Set<string>(),
+  // Generated files the reviewer has opened or folded, by contextKey.
+  generatedOpen: new Map<string, boolean>(),
   // Whether OS notifications will be shown, and report their clicks.
   native: false,
   // Where the reviewer was, per review and chapter. Persisted so a review
@@ -358,10 +360,20 @@ function rememberPlace(): void {
   void savePlace(state.place);
 }
 
-/** The index of the last page of the narrative, counting the unbundled
- *  section when there is one. */
+/** What no chapter claims, as the narrative's last pages: what the agent
+ *  left out, then generated files. */
+function extraPages(): { kind: "unbundled" | "generated"; refs: HunkRef[] }[] {
+  const cov = state.bundle?.coverage;
+  if (!cov) return [];
+  return [
+    { kind: "unbundled" as const, refs: cov.unbundled },
+    { kind: "generated" as const, refs: cov.generated },
+  ].filter((p) => p.refs.length > 0);
+}
+
+/** The index of the last page of the narrative, counting those. */
 function lastChapterIndex(): number {
-  return (state.bundle?.chapters.length ?? 0) + (state.bundle?.coverage.unbundled.length ? 1 : 0) - 1;
+  return (state.bundle?.chapters.length ?? 0) + extraPages().length - 1;
 }
 
 function fileKey(f: DiffFile | undefined): string | null {
@@ -1370,8 +1382,9 @@ function renderOutline(runs: FileRun[], files: boolean): HTMLElement | string {
           )
         : "",
       // A run of one hunk is its file row already; a hunk row under it
-      // would only say the same thing twice.
-      ...(files && run.hunks.length === 1 ? [] : run.hunks).map((e) =>
+      // would only say the same thing twice. A folded file has no hunks
+      // on the page to go to.
+      ...((files && run.hunks.length === 1) || folded(run.file) ? [] : run.hunks).map((e) =>
         h(
           "button",
           {
@@ -1466,7 +1479,9 @@ function fileRows(): (HTMLElement | string)[] {
           ...(f.binary
             ? [h("span", { class: "file-hunks", text: "binary" })]
             : [h("span", { class: "file-stat added", text: `+${f.additions}` }), h("span", { class: "file-stat removed", text: `−${f.deletions}` })]),
-          f.hunks.length > 1 ? h("span", { class: "file-hunks", text: `${f.hunks.length} hunks` }) : "",
+          f.generated
+            ? h("span", { class: "file-hunks", text: "generated" })
+            : f.hunks.length > 1 ? h("span", { class: "file-hunks", text: `${f.hunks.length} hunks` }) : "",
         ),
       ),
       // The open file's hunks, under it. Only when this is the page being
@@ -2534,6 +2549,38 @@ function renderMarkdownRun(run: FileRun): HTMLElement {
 }
 
 
+/** Whether a generated file is folded on this diff. */
+function folded(file: DiffFile): boolean {
+  if (!file.generated) return false;
+  const path = pathOf(file);
+  const noted = state.events.some((e) => {
+    if (e.kind !== "note" || e.in_reply_to != null) return false;
+    const at = placeOf(e);
+    return at?.file === path && at.status !== "outdated";
+  });
+  return isFolded(file, state.generatedOpen.get(contextKey(path)), noted);
+}
+
+/** Open a folded file, to go to a line in it. The caller renders when
+ *  this says it did. */
+function unfold(path: string): boolean {
+  const file = diffFileOf(path);
+  if (!file || !folded(file)) return false;
+  state.generatedOpen.set(contextKey(path), true);
+  return true;
+}
+
+/** What stands in for a folded file's lines. Keeps its first hunk's
+ *  address, so the navigator can still say this file is on screen. */
+function renderFolded(run: FileRun): HTMLElement {
+  return h(
+    "div",
+    { class: "generated-fold muted", "data-hunk": run.hunks[0]?.key },
+    h("span", { text: "Generated file, not shown." }),
+    h("button", { class: "btn small ghost", text: "Show it", onClick: () => { unfold(run.path); render(); } }),
+  );
+}
+
 /** Hunks in the order a chapter or section lists them, each with the gaps
  *  around it, a file band opening each file's run of them.
  *
@@ -2547,7 +2594,7 @@ function renderHunkRefs(refs: HunkRef[]): HTMLElement[] {
       "section",
       { class: "file-run", "data-run": String(k) },
       renderFileBand(run),
-      ...(showsRendered(run) ? [renderMarkdownRun(run)] : run.hunks.map((entry, j) => {
+      ...(folded(run.file) ? [renderFolded(run)] : showsRendered(run) ? [renderMarkdownRun(run)] : run.hunks.map((entry, j) => {
         // A slice of a hunk shows its own few lines of context and opens
         // no gaps: the code beside it is the rest of its hunk.
         if (entry.slice) return h("div", { class: "hunk-block" }, renderHunk(run.file, entry));
@@ -2599,7 +2646,11 @@ function renderFileBand(run: FileRun): HTMLElement {
             h("span", { class: "file-stat added", text: `+${run.added}` }),
             h("span", { class: "file-stat removed", text: `−${run.removed}` }),
           ]),
-      isMarkdown(run.path) && run.file.status !== "deleted"
+      run.file.generated ? h("span", { text: "generated", title: "Marked linguist-generated in .gitattributes" }) : "",
+      run.file.generated && !folded(run.file)
+        ? h("button", { class: "btn small ghost", text: "Hide", onClick: () => { state.generatedOpen.set(contextKey(run.path), false); render(); } })
+        : "",
+      isMarkdown(run.path) && run.file.status !== "deleted" && !folded(run.file)
         ? h(
             "span",
             { class: "toggle-group md-toggle" },
@@ -2686,9 +2737,26 @@ function renderNarrative(): HTMLElement {
   if (!b) return h("div", { class: "diff-empty muted", text: "Claude has not sent a narrative for this revision." });
 
   const n = b.chapters.length;
-  const showingUnbundled = state.activeChapter >= n;
+  const extra = extraPages()[state.activeChapter - n];
 
-  const body = showingUnbundled
+  const body = extra?.kind === "generated"
+    ? h(
+        "section",
+        { class: "chapter generated" },
+        h(
+          "div",
+          { class: "chapter-head" },
+          h("span", { class: "chapter-n", text: "–" }),
+          h(
+            "div",
+            {},
+            h("div", { class: "chapter-title", text: "Generated files" }),
+            h("div", { class: "chapter-summary", text: "This repo's .gitattributes marks these as generated, and no chapter includes them. They are part of the change you are approving." }),
+          ),
+        ),
+        ...renderHunkRefs(extra.refs),
+      )
+    : extra
     ? h(
         "section",
         { class: "chapter unbundled" },
@@ -2712,8 +2780,7 @@ function renderNarrative(): HTMLElement {
 
 /** Move to the next chapter without going back to the contents list. */
 function renderChapterNav(): HTMLElement | string {
-  const n = state.bundle?.chapters.length ?? 0;
-  const last = n + (state.bundle?.coverage.unbundled.length ? 1 : 0) - 1;
+  const last = lastChapterIndex();
   if (last <= 0) return "";
   const at = state.activeChapter;
   return h(
@@ -2742,11 +2809,11 @@ function renderDiffView(): HTMLElement {
   // Every gap, then every hunk: the file reads top to bottom, and each gap
   // opens in place between the hunks it separates.
   const run = fileRun(file);
-  if (showsRendered(run)) {
+  if (folded(file) || showsRendered(run)) {
     return h(
       "div",
       { class: "diff-view", "data-scroll": readingKey({ view2: "files", chapter: state.activeChapter, file: state.selectedFile }) },
-      h("section", { class: "file-run", "data-run": "0" }, renderFileBand(run), renderMarkdownRun(run)),
+      h("section", { class: "file-run", "data-run": "0" }, renderFileBand(run), folded(file) ? renderFolded(run) : renderMarkdownRun(run)),
     );
   }
   const parts: HTMLElement[] = [];
@@ -3769,6 +3836,7 @@ function renderModeBar(): HTMLElement | string {
         )
       : "",
     cov ? h("span", { class: `coverage${complete ? "" : " warn"}`, text: `${cov.claimed} of ${cov.total} hunks in a chapter` }) : "",
+    cov?.generated.length ? h("span", { class: "coverage", text: `· ${countRefs(cov.generated)} generated`, title: "In files .gitattributes marks as generated. Listed after the chapters." }) : "",
     cov?.phantom.length
       ? h("span", { class: "coverage warn", text: `· ${cov.phantom.length} chapter reference${cov.phantom.length === 1 ? "" : "s"} not in this diff` })
       : "",
@@ -3857,25 +3925,27 @@ function tocRows(): (HTMLElement | string)[] {
         // hunks at once would bury the chapters, which are the way through.
         return [row, active ? renderOutline(runs, true) : ""];
       }),
-      ...(state.bundle && state.bundle.coverage.unbundled.length
-        ? [
+      ...extraPages().flatMap(({ kind, refs }, k) => {
+        const page = chapters.length + k;
+        const active = state.activeChapter === page && state.view2 === "narrative";
+        return [
+          h(
+            "button",
+            {
+              class: `toc-row ${kind}${active ? " active" : ""}`,
+              onClick: () => (active ? jumpWithin(".chapter-head") : jumpToChapter(page)),
+            },
+            h("span", { class: `toc-n${kind === "unbundled" ? " warn" : ""}`, text: kind === "unbundled" ? "!" : "–" }),
             h(
-              "button",
-              {
-                class: `toc-row unbundled${(state.activeChapter === chapters.length && state.view2 === "narrative") ? " active" : ""}`,
-                onClick: () => ((state.activeChapter === chapters.length && state.view2 === "narrative") ? jumpWithin(".chapter-head") : jumpToChapter(chapters.length)),
-              },
-              h("span", { class: "toc-n warn", text: "!" }),
-              h(
-                "span",
-                { class: "toc-body" },
-                h("span", { class: "toc-label", text: "Not in any chapter" }),
-                h("span", { class: "toc-meta" }, h("span", { text: countRefs(state.bundle.coverage.unbundled) })),
-              ),
+              "span",
+              { class: "toc-body" },
+              h("span", { class: "toc-label", text: kind === "unbundled" ? "Not in any chapter" : "Generated files" }),
+              h("span", { class: "toc-meta" }, h("span", { text: countRefs(refs) })),
             ),
-            (state.activeChapter === chapters.length && state.view2 === "narrative") ? renderOutline(runsOf(state.bundle.coverage.unbundled, state.files), true) : "",
-          ]
-        : []),
+          ),
+          active ? renderOutline(runsOf(refs, state.files), true) : "",
+        ];
+      }),
   ];
 }
 
@@ -4854,7 +4924,12 @@ function goToLine(file: string, line: number, before = nav.back.length): void {
   const at = { file, line };
   // A line is a source line, which only the diff has.
   if (mdMode(at.file) === "rendered") setMdMode(at.file, "diff");
-  const i = chapterOfFile(at.file, at.line);
+  if (unfold(at.file)) render();
+  let i = chapterOfFile(at.file, at.line);
+  if (i < 0) {
+    const k = extraPages().findIndex((p) => p.refs.some((r) => r.file === at.file));
+    if (k >= 0) i = (state.bundle?.chapters.length ?? 0) + k;
+  }
   if (state.view2 === "narrative" && i >= 0) jumpToChapter(i);
   else {
     const f = state.files.findIndex((x) => fileKey(x) === at.file);
@@ -5011,7 +5086,7 @@ function searchables(): Searchable<FindTarget>[] {
       }
     };
     if (state.view2 === "narrative" && state.bundle) {
-      for (const refs of [...state.bundle.chapters.map((c) => c.hunks), state.bundle.coverage.unbundled]) {
+      for (const refs of [...state.bundle.chapters.map((c) => c.hunks), ...extraPages().map((p) => p.refs)]) {
         for (const run of runsOf(refs, state.files)) for (const e of run.hunks) take(run.file, e.index, e.slice);
       }
     }
@@ -5105,12 +5180,12 @@ function closeFind(): void {
 }
 
 /** The page of the narrative that shows a line hit: the chapter whose
- *  part of the hunk holds that very row, or "Not in any chapter" (the
- *  page after the last chapter). -1 if no page does. */
+ *  part of the hunk holds that very row, or one of the
+ *  pages after the last chapter. -1 if no page does. */
 function pageShowing(t: Extract<FindTarget, { kind: "line" }>): number {
   const b = state.bundle;
   if (!b) return -1;
-  const pages = [...b.chapters.map((c) => c.hunks), b.coverage.unbundled];
+  const pages = [...b.chapters.map((c) => c.hunks), ...extraPages().map((p) => p.refs)];
   return pages.findIndex((refs) =>
     runsOf(refs, state.files).some((run) =>
       fileKey(run.file) === t.file &&
@@ -5137,6 +5212,7 @@ function goToHit(index: number): void {
       setMdMode(t.file, "diff", false);
       find.shownAsDiff.add(t.file);
     }
+    unfold(t.file);
     const page = state.view2 === "narrative" ? pageShowing(t) : -1;
     if (page >= 0) jumpToChapter(page);
     else {
