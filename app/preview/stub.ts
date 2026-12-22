@@ -7,6 +7,8 @@ import { restartedAt, splitAtRestart } from "../src/threads";
 
 const path = (f: { new_path: string | null; old_path: string | null }) => f.new_path ?? f.old_path ?? "";
 const allHunks = files.flatMap((f) => f.hunks.map((h) => ({ file: path(f), header: h.header })));
+// ?generated: the files no chapter includes.
+const generated = files.filter((f) => f.generated).flatMap((f) => f.hunks.map((h) => ({ file: path(f), header: h.header })));
 const summary = {
   files_changed: files.length,
   lines_added: files.reduce((n, f) => n + f.additions, 0),
@@ -53,8 +55,8 @@ const handlers: Record<string, (a: any) => unknown> = {
     : { files, summary, source: "main...HEAD", pin: { base: "3f9e1c2b7a", head: "a71d0b4e19" }, digest: "9c1d", repos: [] },
   // ?split=gap: the imports part of covers.py's hunk is in no chapter.
   load_bundle: () => splitParam === "gap"
-    ? { chapters, coverage: { claimed: allHunks.length - 1, total: allHunks.length, unbundled: [{ ...chapters[0].hunks[0], lines: [1, 3] }], phantom: [] } }
-    : { chapters, coverage: { claimed: allHunks.length, total: allHunks.length, unbundled: [], phantom: [] } },
+    ? { chapters, coverage: { claimed: allHunks.length - 1, total: allHunks.length, unbundled: [{ ...chapters[0].hunks[0], lines: [1, 3] }], generated: [], phantom: [] } }
+    : { chapters, coverage: { claimed: allHunks.length - generated.length, total: allHunks.length - generated.length, unbundled: [], generated, phantom: [] } },
   chapter_states: (a) => (a.chapters as string[]).map((_, i) => {
     const fs = new Set(chapters[i]?.hunks.map((h) => h.file));
     // As the app does: a flag in a part of a split hunk counts only for

@@ -2,6 +2,12 @@
 
 What changed in Threshold, newest first, for anyone deciding whether to update.
 
+## 2026-12-22
+
+### Added
+
+- Generated files no longer fill the diff. A file your repo's `.gitattributes` marks `linguist-generated` is folded to its name and size, on the Mac and on your phone. **Show it** opens it, and you can comment on its lines as usual; one that already has a flag or a comment on a line starts open. Your agent can leave these files out of its chapters: they are then listed under **Generated files**, after the last chapter, instead of counting as missing. Reinstall the threshold-review skill so your agent knows.
+
 ## 2026-12-21
 
 ### Added

@@ -9,7 +9,7 @@ import "./style.css";
 import * as api from "./client";
 import type { ApiError, ChapterRow, DiffPayload, FreshReview, Machine, ReviewRow, SessionEvent, ThreadCard } from "./client";
 import type { Chapter, DiffFile, LineAnchor, Mark } from "../src/api";
-import { describeHunk, hunkRows, pathOf, runsOf, fileRun, type FileRun, type HunkEntry } from "../src/outline";
+import { describeHunk, hunkRows, isFolded, pathOf, runsOf, fileRun, type FileRun, type HunkEntry } from "../src/outline";
 import { spanOf } from "../src/context";
 import { h } from "../src/util";
 import { changesOf, isMarkdown, proseText, renderMarkdown, renderProse, renderProseInline, resolveRepoPath } from "../src/markdown";
@@ -93,6 +93,7 @@ type Page =
   | { kind: "brief" }
   | { kind: "chapter"; index: number; chapter: Chapter; runs: FileRun[] }
   | { kind: "unbundled"; runs: FileRun[] }
+  | { kind: "generated"; runs: FileRun[] }
   | { kind: "file"; run: FileRun };
 
 interface Review {
@@ -233,10 +234,16 @@ function pagesFor(diff: DiffPayload | null, bundle: api.BundlePayload | null): P
     // Never hidden: what the narrative leaves out is exactly what a
     // reviewer skimming the narrative would miss.
     if (bundle.coverage.unbundled.length) pages.push({ kind: "unbundled", runs: runsOf(bundle.coverage.unbundled, diff.files) });
+    if (bundle.coverage.generated.length) pages.push({ kind: "generated", runs: runsOf(bundle.coverage.generated, diff.files) });
   } else {
     diff.files.forEach((f) => pages.push({ kind: "file", run: fileRun(f) }));
   }
   return pages;
+}
+
+/** The files' hunks a page shows. */
+function runsIn(p: Page): FileRun[] {
+  return p.kind === "brief" ? [] : p.kind === "file" ? [p.run] : p.runs;
 }
 
 interface OpenAt {
@@ -304,7 +311,6 @@ async function openReview(name: string, opts: OpenAt = {}): Promise<void> {
  *  line, since a file can be split across chapters; else the first page
  *  with the file at all; else the chapter; else the brief. */
 function pageAt(r: Review, at: { file: string | null; line: number | null; chapter: string | null }): number {
-  const runsIn = (p: Page) => (p.kind === "chapter" || p.kind === "unbundled" ? p.runs : p.kind === "file" ? [p.run] : []);
   let page = -1;
   if (at.file) {
     page = r.pages.findIndex((p) =>
@@ -585,6 +591,9 @@ function renderRuns(r: Review, runs: FileRun[]): HTMLElement[] {
   return runs.map((run) => {
     const md = isMarkdown(run.path) && run.file.status !== "deleted" && !run.file.binary;
     const mode = md ? mdMode(r.name, run.path) : "diff";
+    const openKey = `${r.name}|${r.diff?.digest}|generated|${run.path}`;
+    const noted = () => roots(r.events).some((e) => { const w = whereIs(r, e); return !!w && !w.outdated && w.file === run.path; });
+    const folded = !!run.file.generated && isFolded(run.file, unfolded.has(openKey) || undefined, noted());
     return h(
       "div",
       { class: "run" },
@@ -592,7 +601,8 @@ function renderRuns(r: Review, runs: FileRun[]): HTMLElement[] {
         "div",
         { class: "file-head" },
         h("span", { class: "file-path", text: run.path }),
-        md
+        run.file.generated ? h("span", { class: "muted small", text: "generated" }) : "",
+        md && !folded
           ? h(
               "span",
               { class: "md-toggle" },
@@ -601,7 +611,9 @@ function renderRuns(r: Review, runs: FileRun[]): HTMLElement[] {
             )
           : "",
       ),
-      ...(run.file.binary
+      ...(folded
+        ? [h("button", { class: "md-fold", text: `Generated, not shown: ${run.file.binary ? "binary" : `+${run.added} −${run.removed}`}. Show it`, onClick: () => { unfolded.add(openKey); render(); } })]
+        : run.file.binary
         ? [renderBinary(r, run.file)]
         : md && mode === "rendered"
           ? [renderMarkdownRun(r, run)]
@@ -651,6 +663,12 @@ function renderPage(r: Review, p: Page, i: number): HTMLElement {
       h("p", { class: "warn", text: "Claude's narrative does not mention these changes. Read them anyway." }),
       ...renderRuns(r, p.runs),
     );
+  } else if (p.kind === "generated") {
+    body.push(
+      h("h2", { class: "chapter-title", text: "Generated files" }),
+      h("p", { class: "muted", text: "This repo's .gitattributes marks these as generated, and no chapter includes them. They are part of the change you are approving." }),
+      ...renderRuns(r, p.runs),
+    );
   } else {
     body.push(...renderRuns(r, [p.run]));
   }
@@ -658,7 +676,7 @@ function renderPage(r: Review, p: Page, i: number): HTMLElement {
 }
 
 function pageLabel(p: Page): string {
-  return p.kind === "brief" ? "Brief" : p.kind === "chapter" ? p.chapter.title : p.kind === "unbundled" ? "Not in any chapter" : p.run.path;
+  return p.kind === "brief" ? "Brief" : p.kind === "chapter" ? p.chapter.title : p.kind === "unbundled" ? "Not in any chapter" : p.kind === "generated" ? "Generated files" : p.run.path;
 }
 
 /** Flags Claude raised that want a look, in page order. */
@@ -668,10 +686,7 @@ function flagged(r: Review): { seq: number; page: number; key: string }[] {
     if (e.flag !== "attention" && e.flag !== "caution") continue;
     const w = whereIs(r, e);
     if (!w || w.outdated) continue;
-    const page = r.pages.findIndex((p) => {
-      const runs = p.kind === "chapter" || p.kind === "unbundled" ? p.runs : p.kind === "file" ? [p.run] : [];
-      return runs.some((run) => run.path === w.file);
-    });
+    const page = r.pages.findIndex((p) => runsIn(p).some((run) => run.path === w.file));
     if (page >= 0) out.push({ seq: e.seq, page, key: `${w.file}#${w.line}` });
   }
   return out.sort((a, b) => a.page - b.page || a.seq - b.seq);

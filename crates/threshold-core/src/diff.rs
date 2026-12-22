@@ -47,6 +47,11 @@ pub struct DiffFile {
     /// hunk standing for it (see [`parse_unified_diff`]).
     #[serde(default)]
     pub binary: bool,
+    /// The repo's `.gitattributes` marks the file `linguist-generated`.
+    /// The diff's text doesn't say, so [`parse_unified_diff`] leaves it
+    /// false and whoever ran git sets it.
+    #[serde(default)]
+    pub generated: bool,
 }
 
 impl DiffFile {
@@ -296,7 +301,7 @@ pub fn parse_unified_diff(text: &str) -> Vec<DiffFile> {
         if let Some(header) = &binary {
             hunks.push(Hunk { header: header.clone(), lines: Vec::new() });
         }
-        files.push(DiffFile { old_path, new_path, status, hunks, additions, deletions, binary: binary.is_some() });
+        files.push(DiffFile { old_path, new_path, status, hunks, additions, deletions, binary: binary.is_some(), generated: false });
     }
 
     files

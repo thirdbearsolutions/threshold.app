@@ -280,7 +280,8 @@ pub(crate) fn diff_at(path: &str, staged: bool, revision: Option<&str>, pin: Opt
             t
         }
     };
-    let files = parse_unified_diff(&text);
+    let mut files = parse_unified_diff(&text);
+    mark_generated(path, &mut files, staged && spec.is_none(), spec, pin);
     let summary = summarize(&files);
     Ok(DiffPayload {
         files,
@@ -290,6 +291,64 @@ pub(crate) fn diff_at(path: &str, staged: bool, revision: Option<&str>, pin: Opt
         digest: digest(&text),
         repos: vec![],
     })
+}
+
+/// Set `generated` on the files the repo's `.gitattributes` marks
+/// `linguist-generated`, as GitHub reads it.
+///
+/// Asked of git, so every rule about patterns, folders and precedence is
+/// git's own, and of the commit under review rather than whatever is
+/// checked out. When git can't say, nothing is marked: a file shown in
+/// full is the safe mistake.
+fn mark_generated(repo: &str, files: &mut [DiffFile], staged: bool, spec: Option<&str>, pin: Option<&Pin>) {
+    if files.is_empty() {
+        return;
+    }
+    let mut args: Vec<String> = ["check-attr", "-z", "--stdin"].map(String::from).to_vec();
+    if let Some(p) = pin.filter(|p| p.is_valid()) {
+        args.push(format!("--source={}", p.head));
+    } else if let Some(spec) = spec {
+        // One commit is compared with the working tree, whose attributes
+        // are what git reads unasked.
+        if let Range::MergeBase { right, .. } | Range::Endpoints { right, .. } = parse_range(spec) {
+            let Ok(head) = rev_parse_commit(repo, &right) else { return };
+            args.push(format!("--source={head}"));
+        }
+    } else if staged {
+        args.push("--cached".into());
+    }
+    args.push("linguist-generated".into());
+
+    let paths: Vec<u8> = files.iter().flat_map(|f| f.display_path().bytes().chain([0])).collect();
+    let Some(out) = git_with_input(repo, &args, paths) else { return };
+    // `<path> NUL <attribute> NUL <value> NUL`, in the order asked.
+    let text = String::from_utf8_lossy(&out);
+    let values: Vec<&str> = text.split('\0').skip(2).step_by(3).collect();
+    for (file, value) in files.iter_mut().zip(values) {
+        file.generated = matches!(value, "set" | "true");
+    }
+}
+
+/// `git`'s stdout, given `input`; `None` if it fails.
+fn git_with_input(repo: &str, args: &[String], input: Vec<u8>) -> Option<Vec<u8>> {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut child = git_command()
+        .arg("-C")
+        .arg(repo)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut stdin = child.stdin.take()?;
+    // From its own thread: git answers as it reads, and with enough paths
+    // both pipes would fill with each side waiting on the other.
+    let writer = std::thread::spawn(move || stdin.write_all(&input));
+    let out = child.wait_with_output().ok()?;
+    let _ = writer.join();
+    out.status.success().then_some(out.stdout)
 }
 
 /// Diff text by repo and pinned commits. Immutable, so never invalidated;
@@ -2479,6 +2538,35 @@ mod tests {
         let p = dir.path().to_str().unwrap();
         assert!(resolve_pin(p, "HEAD").unwrap().is_none());
         assert!(resolve_pin(p, "HEAD~1").unwrap().is_none());
+    }
+
+    #[test]
+    fn files_gitattributes_marks_generated_are_known_from_the_commit_under_review() {
+        let dir = repo();
+        let p = dir.path().to_str().unwrap();
+        let write = |f: &str, s: &str| {
+            let at = dir.path().join(f);
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::fs::write(at, s).unwrap();
+        };
+        write(".gitattributes", "gen/** linguist-generated=true\n*.lock linguist-generated\ngen/hand.ts linguist-generated=false\n");
+        for f in ["gen/api.ts", "gen/caf\u{e9}.ts", "gen/hand.ts", "deps.lock", "src.ts"] {
+            write(f, "x\n");
+        }
+        git(p, &["add", "."]).unwrap();
+        let generated = |d: DiffPayload| -> Vec<String> {
+            d.files.iter().filter(|f| f.generated).map(|f| f.display_path().to_string()).collect()
+        };
+        let want = ["deps.lock", "gen/api.ts", "gen/caf\u{e9}.ts"];
+        assert_eq!(generated(diff_at(p, true, None, None).unwrap()), want, "the index");
+
+        git(p, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "generated"]).unwrap();
+        let pin = resolve_pin(p, "HEAD~1..HEAD").unwrap().unwrap();
+        // What is checked out now has no say.
+        write(".gitattributes", "");
+        assert_eq!(generated(diff_at(p, false, Some("HEAD~1..HEAD"), Some(&pin)).unwrap()), want, "pinned");
+        assert_eq!(generated(diff_at(p, false, Some("HEAD~1..HEAD"), None).unwrap()), want, "a range not pinned yet");
+        assert!(generated(diff_at(p, false, Some("HEAD~1"), None).unwrap()).is_empty(), "against the working tree");
     }
 
     #[test]
