@@ -8,6 +8,7 @@ What changed in Threshold, newest first, for anyone deciding whether to update.
 
 - When your agent has stopped running, Threshold now tells you how to get an answer: resume its session and tell it there's a note in Threshold. **Ask for…** and **Ask for a split…** say so, and so does a note nobody has picked up after a minute. Reinstall the threshold-review skill and your agent also tells you when it stops watching.
 - In a stack or bundle, your agent no longer hides code in the merge that joins side-by-side parts, which no part's diff shows. It keeps parts side by side only when git merges them on its own, and otherwise asks to stack them, so that work is in a part you read. Reinstall the threshold-review skill.
+- Right-clicking a passage of a Markdown file shown rendered now asks about, or comments on, that passage's line, as it would in the diff. Before, it asked about the whole chapter, and you had to switch the file to **Diff** to point at a line.
 
 ## 2026-12-22
 

@@ -20,6 +20,7 @@
 import MarkdownIt from "markdown-it";
 import type Token from "markdown-it/lib/token.mjs";
 import type { DiffFile } from "./api";
+import { hunkRows } from "./outline.ts";
 
 /** Where `src`, written in the Markdown file at `doc`, points in the repo:
  *  resolved against the file's directory, or null if it climbs out of the
@@ -54,6 +55,9 @@ export interface Changes {
   /** Passages rewritten in place: the new-side lines `from`..`to`, and
    *  the lines they replaced. What the word-level marks are made from. */
   rewrites?: Rewrite[];
+  /** New-side lines the diff shows for this run: added and unchanged
+   *  lines of its hunks. A note can sit on these. */
+  shown?: Set<number>;
 }
 
 export interface Rewrite {
@@ -74,6 +78,7 @@ function firstLine(header: string): number {
 
 export function changesOf(file: DiffFile, hunks?: (number | { index: number; slice?: [number, number] })[]): Changes {
   const changed = new Set<number>();
+  const shown = new Set<number>();
   const removedBefore = new Map<number, number>();
   const removedText = new Map<number, string[]>();
   const rewrites: Rewrite[] = [];
@@ -113,8 +118,11 @@ export function changesOf(file: DiffFile, hunks?: (number | { index: number; sli
       n++;
     }
     if (removed.length) gone(n, removed);
+    // The lines the diff draws for this run: a part of a split hunk shows
+    // its own changes with a little context, as the diff view does.
+    for (const r of hunkRows(hunk, slice).rows) if (r.n != null) shown.add(r.n);
   }
-  return { changed, removedBefore, removedText, rewrites };
+  return { changed, removedBefore, removedText, rewrites, shown };
 }
 
 /** Block tokens that stand for something a reader sees as one unit. */
@@ -209,7 +217,9 @@ const md = createRenderer();
  *  `md-changed`; `md-removed` with `data-removed` (and `md-removed-after`
  *  when the removal follows the block); `md-noted` with `data-note-line`,
  *  the first noted line, for jumping to it in the diff. */
-export function renderMarkdown(source: string, changes: Changes, notedLines: number[] = []): string {
+/** With `sources`, every block also says which source lines it came
+ *  from (markSources), for the desktop's menu on a right click. */
+export function renderMarkdown(source: string, changes: Changes, notedLines: number[] = [], sources = false): string {
   const env = {};
   const tokens = md.parse(source, env);
   const blocks = blocksOf(tokens);
@@ -253,6 +263,7 @@ export function renderMarkdown(source: string, changes: Changes, notedLines: num
     }
   }
 
+  if (sources) markSources(blocks, changes);
   markRowCells(tokens);
   markWords(tokens, source.split("\n"), changes);
   return md.renderer.render(tokens, md.options, env);
@@ -552,6 +563,30 @@ function cellsOf(row: string): string[] {
   return inner.split(/(?<!\\)\|/);
 }
 
+/** Every block says which source lines it was written on (`data-src`,
+ *  "first-last"), and the line a note or a question about it should sit
+ *  on (`data-at`): its first changed line, else the first the diff shows,
+ *  else none, when the diff doesn't show it at all. */
+function markSources(blocks: Block[], changes: Changes): void {
+  for (const b of blocks) {
+    b.token.attrSet("data-src", `${b.from}-${b.to}`);
+    // A fenced block's own lines are between its fences: a question
+    // about it is about the code, not the line that opens it.
+    // A container (a list item, a quote) is asked about for its own
+    // words, which come before anything nested in it: a click on a
+    // parent item is not about its child's line.
+    const nested = b.container ? blocks.filter((x) => x !== b && x.from > b.from && x.to <= b.to).map((x) => x.from) : [];
+    const own: [number, number] = [b.from, nested.length ? Math.min(...nested) - 1 : b.to];
+    const inner: [number, number] = b.token.type === "fence" && b.to - b.from >= 2 ? [b.from + 1, b.to - 1] : own;
+    let at = 0;
+    for (const [from, to] of [inner, own]) {
+      for (let n = from; n <= to && !at; n++) if (changes.changed.has(n)) at = n;
+      for (let n = from; n <= to && !at; n++) if (changes.shown?.has(n)) at = n;
+    }
+    if (at) b.token.attrSet("data-at", String(at));
+  }
+}
+
 /** A marked table row carries its marks on its first cell as well
  *  (`md-row-mark`, with the row's `data-removed`), which is where they
  *  are drawn. A noted row names its first cell as where the note's
@@ -580,7 +615,7 @@ for (const kind of ["fence", "code_block"] as const) {
     const cls = t.attrGet("class");
     const attrs = [
       cls ? ` class="${md.utils.escapeHtml(cls)}"` : "",
-      ...["data-removed", "data-note-line"].map((a) => (t.attrGet(a) ? ` ${a}="${md.utils.escapeHtml(t.attrGet(a)!)}"` : "")),
+      ...["data-removed", "data-note-line", "data-src", "data-at"].map((a) => (t.attrGet(a) ? ` ${a}="${md.utils.escapeHtml(t.attrGet(a)!)}"` : "")),
     ].join("");
     if (!attrs) return base(tokens, idx, options, env, self);
     // Rendered without the marks, then wrapped, so the language class on

@@ -444,3 +444,48 @@ test("a file edited on thousands of lines still renders promptly", () => {
   assert.ok(Date.now() - t < 3000, `took ${Date.now() - t} ms`);
   assert.match(html, /<del class="md-del">old<\/del> <ins class="md-ins">new<\/ins> value here/);
 });
+
+test("with sources, each block names its lines and the line to ask about", () => {
+  const src = "# Title\n\nFirst para.\n\n- one\n- two\n  still two\n";
+  const file = { old_path: "a.md", new_path: "a.md", status: "modified", hunks: [{ header: "@@ -5,2 +5,3 @@", lines: [{ kind: "context", content: "- one" }, { kind: "removed", content: "- 2" }, { kind: "added", content: "- two" }, { kind: "added", content: "  still two" }] }] } as any;
+  const changes = changesOf(file);
+  assert.deepEqual([...changes.shown!], [5, 6, 7]);
+  const html = renderMarkdown(src, changes, [], true);
+  // A changed item asks about its first changed line, an unchanged one
+  // the diff shows about itself.
+  assert.match(html, /<li class="md-changed" data-src="6-7" data-at="6">/);
+  assert.match(html, /<li data-src="5-5" data-at="5"/);
+  // A passage the diff doesn't show has nowhere to sit.
+  assert.match(html, /<p data-src="3-3">First para\.<\/p>/);
+  assert.match(html, /<h1 data-src="1-1">Title<\/h1>/);
+  // Off by default: the phone and older callers get the same HTML.
+  assert.doesNotMatch(renderMarkdown(src, changes), /data-src/);
+});
+
+test("a code fence carries its source lines on its wrapper", () => {
+  const src = "Text.\n\n```ts\nconst a = 1;\n```\n";
+  const html = renderMarkdown(src, { changed: new Set([4]), removedBefore: new Map(), shown: new Set([4]) }, [], true);
+  assert.match(html, /<div class="md-changed" data-src="3-5" data-at="4"><pre>/);
+  // A new fence asks about its first line of code, not the fence itself.
+  const added = renderMarkdown(src, { changed: new Set([3, 4, 5]), removedBefore: new Map(), shown: new Set([3, 4, 5]) }, [], true);
+  assert.match(added, /data-src="3-5" data-at="4"/);
+});
+
+test("a parent item asks about its own line, not its child's", () => {
+  const src = "- parent\n  - child\n  - kid2\n";
+  const html = renderMarkdown(src, { changed: new Set([3]), removedBefore: new Map(), shown: new Set([2, 3]) }, [], true);
+  assert.match(html, /<li data-src="1-3">parent/, "its own line isn't in the diff: no line to ask about");
+  assert.match(html, /<li class="md-changed" data-src="3-3" data-at="3">kid2/);
+  const shownParent = renderMarkdown(src, { changed: new Set([3]), removedBefore: new Map(), shown: new Set([1, 2, 3]) }, [], true);
+  assert.match(shownParent, /<li data-src="1-3" data-at="1">parent/);
+});
+
+test("a part of a split hunk shows its changes with the context the diff draws", () => {
+  const file = { old_path: "a.md", new_path: "a.md", status: "modified", hunks: [{ header: "@@ -1,9 +1,9 @@", lines: [
+    ...["a", "b", "c", "d"].map((c) => ({ kind: "context", content: c })),
+    { kind: "removed", content: "e" }, { kind: "added", content: "E" },
+    ...["f", "g", "h", "i"].map((c) => ({ kind: "context", content: c })),
+  ] }] } as any;
+  const part = changesOf(file, [{ index: 0, slice: [5, 5] }]);
+  assert.deepEqual([...part.shown!].sort((x, y) => x - y), [2, 3, 4, 5, 6, 7, 8]);
+});

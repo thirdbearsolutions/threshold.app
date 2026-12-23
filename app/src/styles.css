@@ -1274,6 +1274,7 @@ button.item-card:hover { border-color: var(--agent); }
 /* The menu that asks for something to be made. */
 .ask-menu { position: fixed; z-index: 120; min-width: 220px; max-width: 360px; padding: 5px; background: var(--bg-2); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--shadow-overlay); }
 .ask-menu-head { padding: 6px 9px 7px; font-size: var(--fs-sm); color: var(--muted); overflow-wrap: anywhere; }
+.ask-menu-aside { padding: 0 9px 6px; font-size: var(--fs-sm); color: var(--muted); max-width: 260px; }
 .ask-menu button { display: block; width: 100%; padding: 6px 9px; text-align: left; font-size: var(--fs-md); border-radius: var(--r-sm); }
 .ask-menu button:hover, .ask-menu button:focus { background: var(--bg-4); outline: none; }
 .ask-menu-rule { height: 1px; margin: 5px 0; background: var(--line-soft); }
