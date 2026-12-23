@@ -20,6 +20,7 @@
 import MarkdownIt from "markdown-it";
 import type Token from "markdown-it/lib/token.mjs";
 import type { DiffFile } from "./api";
+import { hunkRows } from "./outline.ts";
 
 /** Where `src`, written in the Markdown file at `doc`, points in the repo:
  *  resolved against the file's directory, or null if it climbs out of the
@@ -114,12 +115,12 @@ export function changesOf(file: DiffFile, hunks?: (number | { index: number; sli
       if (removed.length && line.kind === "context") gone(n, removed);
       removed = [];
       if (line.kind === "added") changed.add(n);
-      // A part of a split hunk shows its own lines; the hunk's other
-      // unchanged lines may be left out of it.
-      if (!slice || (n >= slice[0] && n <= slice[1])) shown.add(n);
       n++;
     }
     if (removed.length) gone(n, removed);
+    // The lines the diff draws for this run: a part of a split hunk shows
+    // its own changes with a little context, as the diff view does.
+    for (const r of hunkRows(hunk, slice).rows) if (r.n != null) shown.add(r.n);
   }
   return { changed, removedBefore, removedText, rewrites, shown };
 }
@@ -571,9 +572,14 @@ function markSources(blocks: Block[], changes: Changes): void {
     b.token.attrSet("data-src", `${b.from}-${b.to}`);
     // A fenced block's own lines are between its fences: a question
     // about it is about the code, not the line that opens it.
-    const inner = b.token.type === "fence" && b.to - b.from >= 2 ? [b.from + 1, b.to - 1] : [b.from, b.to];
+    // A container (a list item, a quote) is asked about for its own
+    // words, which come before anything nested in it: a click on a
+    // parent item is not about its child's line.
+    const nested = b.container ? blocks.filter((x) => x !== b && x.from > b.from && x.to <= b.to).map((x) => x.from) : [];
+    const own: [number, number] = [b.from, nested.length ? Math.min(...nested) - 1 : b.to];
+    const inner: [number, number] = b.token.type === "fence" && b.to - b.from >= 2 ? [b.from + 1, b.to - 1] : own;
     let at = 0;
-    for (const [from, to] of [inner, [b.from, b.to]]) {
+    for (const [from, to] of [inner, own]) {
       for (let n = from; n <= to && !at; n++) if (changes.changed.has(n)) at = n;
       for (let n = from; n <= to && !at; n++) if (changes.shown?.has(n)) at = n;
     }

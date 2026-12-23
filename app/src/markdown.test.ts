@@ -470,3 +470,22 @@ test("a code fence carries its source lines on its wrapper", () => {
   const added = renderMarkdown(src, { changed: new Set([3, 4, 5]), removedBefore: new Map(), shown: new Set([3, 4, 5]) }, [], true);
   assert.match(added, /data-src="3-5" data-at="4"/);
 });
+
+test("a parent item asks about its own line, not its child's", () => {
+  const src = "- parent\n  - child\n  - kid2\n";
+  const html = renderMarkdown(src, { changed: new Set([3]), removedBefore: new Map(), shown: new Set([2, 3]) }, [], true);
+  assert.match(html, /<li data-src="1-3">parent/, "its own line isn't in the diff: no line to ask about");
+  assert.match(html, /<li class="md-changed" data-src="3-3" data-at="3">kid2/);
+  const shownParent = renderMarkdown(src, { changed: new Set([3]), removedBefore: new Map(), shown: new Set([1, 2, 3]) }, [], true);
+  assert.match(shownParent, /<li data-src="1-3" data-at="1">parent/);
+});
+
+test("a part of a split hunk shows its changes with the context the diff draws", () => {
+  const file = { old_path: "a.md", new_path: "a.md", status: "modified", hunks: [{ header: "@@ -1,9 +1,9 @@", lines: [
+    ...["a", "b", "c", "d"].map((c) => ({ kind: "context", content: c })),
+    { kind: "removed", content: "e" }, { kind: "added", content: "E" },
+    ...["f", "g", "h", "i"].map((c) => ({ kind: "context", content: c })),
+  ] }] } as any;
+  const part = changesOf(file, [{ index: 0, slice: [5, 5] }]);
+  assert.deepEqual([...part.shown!].sort((x, y) => x - y), [2, 3, 4, 5, 6, 7, 8]);
+});

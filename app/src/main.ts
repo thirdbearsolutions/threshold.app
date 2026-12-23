@@ -4605,7 +4605,8 @@ function subjectAt(t: HTMLElement): { about: Subject; comment: (() => void) | nu
     if (at) {
       const text = state.fileText.get(contextKey(mdPath));
       const content = Array.isArray(text) ? text[at - 1] ?? "" : "";
-      return { about: { name: `${mdPath}:${at}`, file: mdPath, line: at, content }, comment: () => commentInDiff(mdPath, at) };
+      // A comment needs a review to go into, as on a line of the diff.
+      return { about: { name: `${mdPath}:${at}`, file: mdPath, line: at, content }, comment: state.session ? () => commentInDiff(mdPath, at) : null };
     }
   }
   const row = t.closest<HTMLElement>("[data-item-line]");
