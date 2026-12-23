@@ -200,8 +200,8 @@ diff:
   opens in your browser, however you activate it; a path into the repo
   or an anchor does nothing. Threshold's own window never navigates
   anywhere. A right click on a passage of a rendered file is about its
-  source line, as in the diff: its first changed line, else the first
-  the diff shows. **Comment** there opens the file as a diff at that
+  source line, as in the diff: its first changed line (in a code block,
+  of code), else the first the diff shows. **Comment** there opens the file as a diff at that
   line. A passage the diff doesn't show is about the chapter, and the
   menu says so, with **Show as diff**.
 - **Finding.** **⌘S** (Edit ▸ Find in Review…) searches the whole

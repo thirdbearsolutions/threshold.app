@@ -569,9 +569,14 @@ function cellsOf(row: string): string[] {
 function markSources(blocks: Block[], changes: Changes): void {
   for (const b of blocks) {
     b.token.attrSet("data-src", `${b.from}-${b.to}`);
+    // A fenced block's own lines are between its fences: a question
+    // about it is about the code, not the line that opens it.
+    const inner = b.token.type === "fence" && b.to - b.from >= 2 ? [b.from + 1, b.to - 1] : [b.from, b.to];
     let at = 0;
-    for (let n = b.from; n <= b.to && !at; n++) if (changes.changed.has(n)) at = n;
-    for (let n = b.from; n <= b.to && !at; n++) if (changes.shown?.has(n)) at = n;
+    for (const [from, to] of [inner, [b.from, b.to]]) {
+      for (let n = from; n <= to && !at; n++) if (changes.changed.has(n)) at = n;
+      for (let n = from; n <= to && !at; n++) if (changes.shown?.has(n)) at = n;
+    }
     if (at) b.token.attrSet("data-at", String(at));
   }
 }

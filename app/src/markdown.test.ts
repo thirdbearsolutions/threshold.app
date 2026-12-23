@@ -466,4 +466,7 @@ test("a code fence carries its source lines on its wrapper", () => {
   const src = "Text.\n\n```ts\nconst a = 1;\n```\n";
   const html = renderMarkdown(src, { changed: new Set([4]), removedBefore: new Map(), shown: new Set([4]) }, [], true);
   assert.match(html, /<div class="md-changed" data-src="3-5" data-at="4"><pre>/);
+  // A new fence asks about its first line of code, not the fence itself.
+  const added = renderMarkdown(src, { changed: new Set([3, 4, 5]), removedBefore: new Map(), shown: new Set([3, 4, 5]) }, [], true);
+  assert.match(added, /data-src="3-5" data-at="4"/);
 });

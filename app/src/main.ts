@@ -4651,7 +4651,7 @@ function subjectAt(t: HTMLElement): { about: Subject; comment: (() => void) | nu
   }
   if (block && mdPath) {
     const inner = subjectAt(block.closest<HTMLElement>(".md-doc")!.parentElement ?? t.closest<HTMLElement>(".reading") ?? t);
-    return { ...inner, aside: { text: `This passage isn't in the diff, so this asks about ${inner.about.name}.`, label: "Show as diff", act: () => setMdMode(mdPath, "diff") } };
+    return { ...inner, aside: { text: `The diff doesn't show this passage's lines, so this asks about ${inner.about.name}.`, label: "Show as diff", act: () => setMdMode(mdPath, "diff") } };
   }
   if (t.closest(".reading")) {
     if (open) return { about: itemSubject(open, null), comment: () => composeSpot({ item: open.latest.seq }) };
