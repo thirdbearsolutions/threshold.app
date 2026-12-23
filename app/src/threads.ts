@@ -224,7 +224,13 @@ export const ALIVE_ONLY = "Claude answers only while its session is running.";
 export const BRING_BACK = "If its session has ended, resume it and tell it there's a note in Threshold.";
 /** For a note gone a minute without a word: the agent's wait may have
  *  stopped while its session runs, or the session may have ended. */
-const STOPPED = "If its wait stopped, nudge it in its session; if the session has ended, resume it and tell it there's a note in Threshold.";
+const STOPPED = "If its wait stopped, ask it in its session to keep waiting on the review; if the session has ended, resume it and tell it there's a note in Threshold.";
+
+/** The same, in a few words, for a row of a list. */
+export function pendingShort(p: { text: string; state: AckState | "unseen" | null }): string {
+  if (p.state === "unseen") return "not picked up yet";
+  return p.state === null ? "waiting for Claude…" : p.text;
+}
 
 /** What to say under a thread that is waiting on Claude, from where
  *  Claude has got with the reviewer's latest message in it. */
@@ -277,7 +283,8 @@ export function unseenDue(events: SessionEvent[], now: number): number | null {
   if (acking && busy(events)) return null;
   let due: number | null = null;
   for (const e of events) {
-    if (acking ? !candidate(events, e) : !(e.from === "human" && e.kind === "note")) continue;
+    // Where Claude never acks, a note it has said anything since needs no hint.
+    if (acking ? !candidate(events, e) : !(e.from === "human" && e.kind === "note") || events.some((x) => x.seq > e.seq && x.from === "agent")) continue;
     const at = e.at_ms + UNSEEN_AFTER_MS + 1;
     if (at > now && (due == null || at < due)) due = at;
   }

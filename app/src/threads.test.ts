@@ -186,7 +186,7 @@ test("a thread waiting on Claude says where it stands, and calls a note unseen o
   assert.equal(acksInUse([note, elsewhere]), true);
   assert.equal(pendingText([elsewhere, note], note, 10).state, null, "not yet");
   assert.equal(pendingText([elsewhere, note], note, late).state, "unseen");
-  assert.match(pendingText([elsewhere, note], note, late).text, /nudge it in its session; if the session has ended, resume it/, "says how to bring Claude back");
+  assert.match(pendingText([elsewhere, note], note, late).text, /ask it in its session to keep waiting on the review; if the session has ended, resume it/, "says how to bring Claude back");
   const working = { ...elsewhere, seq: 6, state: "working", of: [5] };
   assert.match(pendingText([elsewhere, note, working], note, late).text, /working on it/);
 });
@@ -203,6 +203,8 @@ test("a busy Claude isn't called unwatched, and the moment a note will be is kno
   assert.equal(unseenDue([other, seenOther, note], late), null, "already due");
   assert.equal(unseenDue([note], 10), UNSEEN_AFTER_MS + 1, "Claude never acks here: look again when the hint is due");
   assert.equal(unseenDue([note], late), null, "already shown");
+  const answered = { seq: 6, at_ms: 0, from: "agent", revision: null, kind: "reply", in_reply_to: 4, text: "!" } as any;
+  assert.equal(unseenDue([note, answered], 10), null, "Claude has spoken since: nothing to look again for");
 });
 
 test("a leftover working ack stops holding back the warning once Claude revises, and older notes aren't flagged", () => {

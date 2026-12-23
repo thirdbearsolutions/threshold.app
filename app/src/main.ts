@@ -12,7 +12,7 @@ import { listen } from "@tauri-apps/api/event";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { gapsAround, layout, open as openGap, sizeOf, spanOf, STEP, type Gap, type Opened } from "./context";
 import { DraftMemory } from "./drafts";
-import { ACK_MARK, ALIVE_ONLY, BRING_BACK, ackOf, firstUnread, openThreads, pendingText, unseenDue, repeatedFlags, resolutionOf, splitAtRestart } from "./threads";
+import { ACK_MARK, ALIVE_ONLY, BRING_BACK, ackOf, pendingShort, firstUnread, openThreads, pendingText, unseenDue, repeatedFlags, resolutionOf, splitAtRestart } from "./threads";
 import { arrange, collapseStacks, firstToRead, layerLabel, numberingProblems, projectName, projectsIn, setAside, type InboxView } from "./inbox";
 import { conditions, edges, groupFor, leaves, links, names, nextPart, partState, partsAbove, partsOn, pathTo, readable, tally, type Group, type Node as GroupPart } from "./group";
 import { countRefs, fileRun, hunkRows, isFolded, pathOf, runsOf, type FileRun, type HunkEntry } from "./outline";
@@ -4150,7 +4150,7 @@ function alongsideRows(): HTMLElement[] {
           "span",
           { class: "toc-body" },
           h("span", { class: "toc-label", text: `${e.ask}: ${askedAbout(e)}` }),
-          h("span", { class: "toc-meta" }, h("span", { text: last.from === "agent" ? "Claude replied" : pendingText(state.events, e, Date.now()).text })),
+          h("span", { class: "toc-meta" }, h("span", { text: last.from === "agent" ? "Claude replied" : pendingShort(pendingText(state.events, e, Date.now())) })),
         ),
       );
     }),
@@ -4986,7 +4986,7 @@ function ackMark(e: SessionEvent): HTMLElement | "" {
 function pendingNote(root: number, tag: "div" | "span" = "div"): HTMLElement {
   const t = threadOf(root);
   const p = pendingText(state.events, t[t.length - 1], Date.now());
-  return h(tag, { class: `note-pending${p.state ? ` ack-${p.state}` : ""}`, text: p.text, title: p.state === null ? `${ALIVE_ONLY} ${BRING_BACK}` : undefined });
+  return h(tag, { class: `note-pending${p.state ? ` ack-${p.state}` : ""}`, text: p.text, title: p.state === null || p.state === "seen" || p.state === "working" ? `${ALIVE_ONLY} ${BRING_BACK}` : undefined });
 }
 
 /** Waiting on Claude: the last word in the thread is the reviewer's. */

@@ -998,8 +998,9 @@ not be pinned; treat it as covering only what the log says was reviewed
 - **Say when you stop watching.** If you end before the verdict (the
   user said not to wait, or your session is ending), tell them in chat
   that notes, **Ask for…** and **Ask for a split…** in Threshold wait
-  until they resume this session and tell you there's a note, and give
-  the log's path, so the resumed session can find it. When they
+  until they resume this session and tell you there's a note. Say how to
+  resume it if you know (for example, your session's name or id), and
+  give the log's path in case the session has lost track of it. When they
   do, run `read` on the log and deal with what arrived, as in step 3,
   then `wait` again.
 - **Answer promptly.** An unanswered annotation shows as "waiting for
