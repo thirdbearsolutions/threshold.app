@@ -991,6 +991,12 @@ not be pinned; treat it as covering only what the log says was reviewed
   the inbox directory, so a review outlives both the window and you. If
   your session ends mid-review the user can still open it, read the whole
   conversation and decide — they simply get no further replies from you.
+- **Say when you stop watching.** If you end before the verdict (the
+  user said not to wait, or your session is ending), tell them in chat
+  that notes, **Ask for…** and **Ask for a split…** in Threshold wait
+  until they resume this session and tell you there's a note. When they
+  do, run `read` on the log and deal with what arrived, as in step 3,
+  then `wait` again.
 - **Answer promptly.** An unanswered annotation shows as "waiting for
   Claude…" in the UI. If you are going to be a while, say so in a reply.
 - **A narrative is not a substitute for the brief.** The brief says what

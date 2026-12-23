@@ -2,6 +2,12 @@
 
 What changed in Threshold, newest first, for anyone deciding whether to update.
 
+## 2026-12-23
+
+### Fixed
+
+- When your agent has stopped running, Threshold now tells you how to get an answer: resume its session and tell it there's a note in Threshold. **Ask for…**, **Ask for a split…** and a note that isn't picked up all say so. Reinstall the threshold-review skill and your agent also tells you when it stops watching.
+
 ## 2026-12-22
 
 ### Added

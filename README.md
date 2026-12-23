@@ -119,6 +119,12 @@ diff:
   anything in a review, a note that goes a minute without being picked
   up, while the agent isn't working on another, says so in red: its
   `wait` may have stopped.
+- **The agent answers only while it is running.** Nothing in a review
+  can start an agent. If its session has ended, because it handed the
+  review over and stopped there, a note, **Ask for…** or **Ask for a
+  split…** waits until you resume that session and tell it there's a
+  note in Threshold. It then reads the log and carries on. The dialogs
+  and the waiting line say so.
 - **Claude's questions.** When the agent needs a decision, it asks it
   as a question rather than burying it in a reply. Questions are
   numbered Q1, Q2… and listed above the conversation: each with where

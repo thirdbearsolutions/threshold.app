@@ -12,7 +12,7 @@ import { listen } from "@tauri-apps/api/event";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { gapsAround, layout, open as openGap, sizeOf, spanOf, STEP, type Gap, type Opened } from "./context";
 import { DraftMemory } from "./drafts";
-import { ACK_MARK, ackOf, firstUnread, openThreads, pendingText, unseenDue, repeatedFlags, resolutionOf, splitAtRestart } from "./threads";
+import { ACK_MARK, ALIVE_ONLY, BRING_BACK, ackOf, firstUnread, openThreads, pendingText, unseenDue, repeatedFlags, resolutionOf, splitAtRestart } from "./threads";
 import { arrange, collapseStacks, firstToRead, layerLabel, numberingProblems, projectName, projectsIn, setAside, type InboxView } from "./inbox";
 import { conditions, edges, groupFor, leaves, links, names, nextPart, partState, partsAbove, partsOn, pathTo, readable, tally, type Group, type Node as GroupPart } from "./group";
 import { countRefs, fileRun, hunkRows, isFolded, pathOf, runsOf, type FileRun, type HunkEntry } from "./outline";
@@ -4036,6 +4036,7 @@ function renderSplitDialog(): HTMLElement | "" {
         "div",
         { class: "modal-thread split-main" },
         h("p", { text: "Claude suggests how to break this into smaller changes, and makes them once you agree." }),
+        h("p", { class: "muted ask-alive", text: `${ALIVE_ONLY} ${BRING_BACK}` }),
         composer(splitKey(), "What are you after? For example: the refactor first, then the feature. (Optional)", 3, () => void sendSplit(), closeSplit, false),
       ),
       h(
@@ -4800,6 +4801,7 @@ function renderAskDialog(): HTMLElement | "" {
         { class: "modal-thread split-main" },
         a.about.quote ? h("pre", { class: "chat-code", text: a.about.quote }) : "",
         composer(askKey(), a.kind === "other" ? "What would help?" : "Anything in particular? (Optional)", 3, () => void sendAsk(), closeAsk, false),
+        h("p", { class: "muted ask-alive", text: `${ALIVE_ONLY} ${BRING_BACK}` }),
         h("details", { class: "ask-told" }, h("summary", { text: "What Claude is told" }), prose(askRequest(a.kind, a.about, "", a.replaces), "ask-told-text")),
       ),
       h(
@@ -4984,7 +4986,7 @@ function ackMark(e: SessionEvent): HTMLElement | "" {
 function pendingNote(root: number, tag: "div" | "span" = "div"): HTMLElement {
   const t = threadOf(root);
   const p = pendingText(state.events, t[t.length - 1], Date.now());
-  return h(tag, { class: `note-pending${p.state ? ` ack-${p.state}` : ""}`, text: p.text });
+  return h(tag, { class: `note-pending${p.state ? ` ack-${p.state}` : ""}`, text: p.text, title: p.state === "unseen" ? undefined : `${ALIVE_ONLY} ${BRING_BACK}` });
 }
 
 /** Waiting on Claude: the last word in the thread is the reviewer's. */

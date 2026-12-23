@@ -184,6 +184,7 @@ test("a thread waiting on Claude says where it stands, and calls a note unseen o
   assert.equal(acksInUse([note, elsewhere]), true);
   assert.equal(pendingText([elsewhere, note], note, 10).state, null, "not yet");
   assert.equal(pendingText([elsewhere, note], note, late).state, "unseen");
+  assert.match(pendingText([elsewhere, note], note, late).text, /resume it and tell it there's a note in Threshold/, "says how to bring Claude back");
   const working = { ...elsewhere, seq: 6, state: "working", of: [5] };
   assert.match(pendingText([elsewhere, note, working], note, late).text, /working on it/);
 });

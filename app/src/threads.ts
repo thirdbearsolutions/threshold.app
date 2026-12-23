@@ -218,6 +218,11 @@ export function acksInUse(events: SessionEvent[]): boolean {
  *  every two seconds, so a minute is generous. */
 export const UNSEEN_AFTER_MS = 60_000;
 
+/** How to reach an agent that isn't there to answer: it answers only
+ *  while its session runs, and nothing in the review can start one. */
+export const ALIVE_ONLY = "Claude answers only while its session is running.";
+export const BRING_BACK = "If its session has ended, resume it and tell it there's a note in Threshold.";
+
 /** What to say under a thread that is waiting on Claude, from where
  *  Claude has got with the reviewer's latest message in it. */
 export function pendingText(events: SessionEvent[], last: SessionEvent | undefined, now: number): { text: string; state: AckState | "unseen" | null } {
@@ -225,7 +230,7 @@ export function pendingText(events: SessionEvent[], last: SessionEvent | undefin
   if (state === "working") return { text: "⋯ Claude is working on it", state };
   if (state === "seen") return { text: "👀 Claude has picked this up", state };
   if (state === "done") return { text: "✓ Claude says it has dealt with this", state };
-  if (last && looksUnwatched(events, last, now)) return { text: "Claude hasn't picked this up in over a minute. Its wait may have stopped.", state: "unseen" };
+  if (last && looksUnwatched(events, last, now)) return { text: `Claude hasn't picked this up in over a minute. ${BRING_BACK}`, state: "unseen" };
   return { text: "waiting for Claude…", state: null };
 }
 
