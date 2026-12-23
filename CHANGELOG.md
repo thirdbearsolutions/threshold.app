@@ -2,6 +2,12 @@
 
 What changed in Threshold, newest first, for anyone deciding whether to update.
 
+## 2026-12-23
+
+### Fixed
+
+- In a stack or bundle, code written to fit side-by-side parts together is no longer left out of every part you review. Your agent now puts parts side by side only when git merges them on its own, and otherwise stacks one on the other, so that work shows up in the second part. Reinstall the threshold-review skill to get this.
+
 ## 2026-12-22
 
 ### Added

@@ -768,9 +768,23 @@ so you know which to answer in:
   part over as *Re-sending a review* says: `revised` with
   `"restart":true`, a brief, chapters and flags. Then `regroup`, which
   takes care of the others and skips the one you just sent.
-- **Two parts side by side can touch the same lines.** Settle that in
-  the branch that joins them, and say in the group's brief that whichever
-  lands second will need the same merge.
+- **Parts side by side must merge without your help.** The branch that
+  joins them (`features-merged` above) is in no part's diff: each part's
+  diff stops before it, and the next one's starts after it. So whatever
+  you write there, the reviewer never reads. It may hold only what git
+  merges by itself. Before sending the group, check each pair:
+
+  ```bash
+  git merge-tree --write-tree --name-only passkeys remember-me
+  ```
+
+  It exits 0 when they merge cleanly, and 1, listing the files, when they
+  conflict. For three or more, merge them one at a time in a scratch
+  worktree. If two parts conflict, or the merged code needs any edit to
+  build or pass its tests (a regenerated file counts), they aren't
+  independent: stack one on the other, so the second part's diff holds
+  what it takes to fit them together. The same goes when a fix to one
+  part stops them merging cleanly later.
 - **Each part has its own verdict, and the group has none.** Check each
   digest against that part's own range, as in step 4. Approving several
   at once writes one verdict for each, with its own digest and the
@@ -857,7 +871,10 @@ first. Start building only when both are answered.
    one isn't meant to pass on its own, the plan should have said so.
 3. Check that the parts together end where you agreed. With independent
    parts, merge them all into a scratch branch first, and run the tests
-   there. If they should add up to the change under review, this must
+   there. That merge must need nothing from you: if it stops on a
+   conflict, or needs an edit, those parts aren't independent, so stack
+   them instead (see *Sending a stack or a bundle*), and say so in the
+   plan if it has already been agreed. If they should add up to the change under review, this must
    print nothing and exit 0:
 
    ```bash
