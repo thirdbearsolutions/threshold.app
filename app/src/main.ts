@@ -4036,8 +4036,8 @@ function renderSplitDialog(): HTMLElement | "" {
         "div",
         { class: "modal-thread split-main" },
         h("p", { text: "Claude suggests how to break this into smaller changes, and makes them once you agree." }),
-        h("p", { class: "muted ask-alive", text: `${ALIVE_ONLY} ${BRING_BACK}` }),
         composer(splitKey(), "What are you after? For example: the refactor first, then the feature. (Optional)", 3, () => void sendSplit(), closeSplit, false),
+        h("p", { class: "muted ask-alive", text: `${ALIVE_ONLY} ${BRING_BACK}` }),
       ),
       h(
         "div",
@@ -4986,7 +4986,7 @@ function ackMark(e: SessionEvent): HTMLElement | "" {
 function pendingNote(root: number, tag: "div" | "span" = "div"): HTMLElement {
   const t = threadOf(root);
   const p = pendingText(state.events, t[t.length - 1], Date.now());
-  return h(tag, { class: `note-pending${p.state ? ` ack-${p.state}` : ""}`, text: p.text, title: p.state === "unseen" ? undefined : `${ALIVE_ONLY} ${BRING_BACK}` });
+  return h(tag, { class: `note-pending${p.state ? ` ack-${p.state}` : ""}`, text: p.text, title: p.state === null ? `${ALIVE_ONLY} ${BRING_BACK}` : undefined });
 }
 
 /** Waiting on Claude: the last word in the thread is the reviewer's. */

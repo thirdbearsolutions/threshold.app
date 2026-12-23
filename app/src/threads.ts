@@ -222,6 +222,9 @@ export const UNSEEN_AFTER_MS = 60_000;
  *  while its session runs, and nothing in the review can start one. */
 export const ALIVE_ONLY = "Claude answers only while its session is running.";
 export const BRING_BACK = "If its session has ended, resume it and tell it there's a note in Threshold.";
+/** For a note gone a minute without a word: the agent's wait may have
+ *  stopped while its session runs, or the session may have ended. */
+const STOPPED = "If its wait stopped, nudge it in its session; if the session has ended, resume it and tell it there's a note in Threshold.";
 
 /** What to say under a thread that is waiting on Claude, from where
  *  Claude has got with the reviewer's latest message in it. */
@@ -230,7 +233,10 @@ export function pendingText(events: SessionEvent[], last: SessionEvent | undefin
   if (state === "working") return { text: "⋯ Claude is working on it", state };
   if (state === "seen") return { text: "👀 Claude has picked this up", state };
   if (state === "done") return { text: "✓ Claude says it has dealt with this", state };
-  if (last && looksUnwatched(events, last, now)) return { text: `Claude hasn't picked this up in over a minute. ${BRING_BACK}`, state: "unseen" };
+  if (last && looksUnwatched(events, last, now)) return { text: `Claude hasn't picked this up in over a minute. ${STOPPED}`, state: "unseen" };
+  // Claude never acks here, so nothing says whether it read the note: an
+  // older skill, or an agent that handed the review over and stopped.
+  if (last && quietTooLong(events, last, now)) return { text: `waiting for Claude… ${ALIVE_ONLY} ${BRING_BACK}`, state: null };
   return { text: "waiting for Claude…", state: null };
 }
 
@@ -257,13 +263,21 @@ function busy(events: SessionEvent[]): boolean {
   return false;
 }
 
-/** When the next of the reviewer's notes will look unwatched, if one
- *  will: the moment to look again. */
+/** In a review where Claude never acks: whether the reviewer's note
+ *  `last` has waited a minute, long enough to say how to reach Claude. */
+function quietTooLong(events: SessionEvent[], last: SessionEvent, now: number): boolean {
+  return !acksInUse(events) && last.from === "human" && last.kind === "note" && now - last.at_ms > UNSEEN_AFTER_MS;
+}
+
+/** When the next of the reviewer's notes will look unwatched, or (where
+ *  Claude never acks) will have waited a minute, if one will: the moment
+ *  to look again. */
 export function unseenDue(events: SessionEvent[], now: number): number | null {
-  if (!acksInUse(events) || busy(events)) return null;
+  const acking = acksInUse(events);
+  if (acking && busy(events)) return null;
   let due: number | null = null;
   for (const e of events) {
-    if (!candidate(events, e)) continue;
+    if (acking ? !candidate(events, e) : !(e.from === "human" && e.kind === "note")) continue;
     const at = e.at_ms + UNSEEN_AFTER_MS + 1;
     if (at > now && (due == null || at < due)) due = at;
   }

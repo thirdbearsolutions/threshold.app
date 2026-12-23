@@ -368,6 +368,10 @@ Threshold reporting on a revision you pushed), and prints it the way
 `read` does. A line that arrived before the wait started counts, so it
 returns at once. Your own writes never wake it.
 
+**If you won't be waiting**, because the user said not to or your
+session is ending, say so in chat before you stop: see *Say when you
+stop watching* under Gotchas.
+
 **Run one wait per log.** `wait` counts lines as read as soon as it
 prints them, so its output is the only place they appear. When a
 background wait finishes, read its output; that is what arrived.
@@ -994,7 +998,8 @@ not be pinned; treat it as covering only what the log says was reviewed
 - **Say when you stop watching.** If you end before the verdict (the
   user said not to wait, or your session is ending), tell them in chat
   that notes, **Ask for…** and **Ask for a split…** in Threshold wait
-  until they resume this session and tell you there's a note. When they
+  until they resume this session and tell you there's a note, and give
+  the log's path, so the resumed session can find it. When they
   do, run `read` on the log and deal with what arrived, as in step 3,
   then `wait` again.
 - **Answer promptly.** An unanswered annotation shows as "waiting for
