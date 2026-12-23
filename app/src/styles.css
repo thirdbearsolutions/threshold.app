@@ -1279,6 +1279,7 @@ button.item-card:hover { border-color: var(--agent); }
 .ask-menu-rule { height: 1px; margin: 5px 0; background: var(--line-soft); }
 .ask-told summary { font-size: var(--fs-sm); color: var(--muted); cursor: pointer; }
 .ask-told-text { margin-top: 8px; font-size: var(--fs-sm); color: var(--muted); }
+.ask-alive { margin: 8px 0 0; font-size: var(--fs-sm); }
 
 /* A web page in its frame. The page around it doesn't scroll, so the
    frame stays put and scrolls inside itself. */
