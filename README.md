@@ -199,7 +199,11 @@ diff:
   are shown, before and after. A web or mail link in a rendered file
   opens in your browser, however you activate it; a path into the repo
   or an anchor does nothing. Threshold's own window never navigates
-  anywhere.
+  anywhere. A right click on a passage of a rendered file is about its
+  source line, as in the diff: its first changed line, else the first
+  the diff shows. **Comment** there opens the file as a diff at that
+  line. A passage the diff doesn't show is about the chapter, and the
+  menu says so, with **Show as diff**.
 - **Finding.** **⌘S** (Edit ▸ Find in Review…) searches the whole
   review: every line of the diff, and what has been said about it (the
   brief, chapter summaries, notes, flags, replies and Claude's

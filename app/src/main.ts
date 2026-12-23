@@ -110,7 +110,7 @@ const state = {
   // Where in an item the comment box is open, if it is.
   composingSpot: null as Spot | null,
   // The right-click menu, and what it is about.
-  askMenu: null as { x: number; y: number; about: Subject; comment: (() => void) | null; copy: string } | null,
+  askMenu: null as { x: number; y: number; about: Subject; comment: (() => void) | null; copy: string; aside?: MenuAside } | null,
   // The dialog that asks Claude to make something, and over which review.
   ask: null as { review: string; kind: AskKind; about: Subject; replaces: number | null } | null,
   // Parts of the open group that no longer sit on what they build on.
@@ -2509,9 +2509,10 @@ function renderMarkdownRun(run: FileRun): HTMLElement {
     .map(placeOf)
     .filter((at): at is NonNullable<typeof at> => !!at && at.file === run.path && at.status !== "outdated")
     .map((at) => at.line);
-  const html = renderMarkdown(text.join("\n"), changesOf(run.file, run.hunks), noted);
+  const html = renderMarkdown(text.join("\n"), changesOf(run.file, run.hunks), noted, true);
   const doc = h("div", {
     class: "md-doc",
+    "data-path": run.path,
     onClick: (e) => {
       const target = e.target as HTMLElement;
       const noteBtn = target.closest<HTMLElement>(".md-note-btn");
@@ -4586,7 +4587,7 @@ const itemSubject = (i: Item, file: string | null, more: Partial<Spot> = {}): Su
 
 /** What is under the pointer, for the menu: the most particular thing,
  *  down to the page. With it, how to comment there, where one can. */
-function subjectAt(t: HTMLElement): { about: Subject; comment: (() => void) | null } {
+function subjectAt(t: HTMLElement): { about: Subject; comment: (() => void) | null; aside?: MenuAside } {
   const line = t.closest<HTMLElement>(".main-col [data-line]");
   if (line?.dataset.line) {
     const cut = line.dataset.line.lastIndexOf("#");
@@ -4594,6 +4595,18 @@ function subjectAt(t: HTMLElement): { about: Subject; comment: (() => void) | nu
     const n = Number(line.dataset.line.slice(cut + 1));
     const content = (line.querySelector(".diff-text")?.textContent ?? "").slice(1);
     return { about: { name: `${file}:${n}`, file, line: n, content }, comment: () => line.click() };
+  }
+  // A block of a Markdown file shown rendered: the line it was written
+  // on, as the same file shown as a diff would give.
+  const block = t.closest<HTMLElement>(".main-col .md-doc[data-path] [data-src]");
+  const mdPath = block?.closest<HTMLElement>(".md-doc")?.dataset.path;
+  if (block && mdPath) {
+    const at = Number(block.dataset.at ?? 0);
+    if (at) {
+      const text = state.fileText.get(contextKey(mdPath));
+      const content = Array.isArray(text) ? text[at - 1] ?? "" : "";
+      return { about: { name: `${mdPath}:${at}`, file: mdPath, line: at, content }, comment: () => commentInDiff(mdPath, at) };
+    }
   }
   const row = t.closest<HTMLElement>("[data-item-line]");
   const open = state.view2 === "item" ? openItem() : null;
@@ -4636,6 +4649,10 @@ function subjectAt(t: HTMLElement): { about: Subject; comment: (() => void) | nu
     const file = cut < 0 ? null : rest.slice(cut + 1);
     if (i) return { about: itemSubject(i, file), comment: () => { openItemPage(i.id, file ?? ""); composeSpot({ item: i.latest.seq, file }); } };
   }
+  if (block && mdPath) {
+    const inner = subjectAt(block.closest<HTMLElement>(".md-doc")!.parentElement ?? t.closest<HTMLElement>(".reading") ?? t);
+    return { ...inner, aside: { text: `This passage isn't in the diff, so this asks about ${inner.about.name}.`, label: "Show as diff", act: () => setMdMode(mdPath, "diff") } };
+  }
   if (t.closest(".reading")) {
     if (open) return { about: itemSubject(open, null), comment: () => composeSpot({ item: open.latest.seq }) };
     const ch = state.view2 === "narrative" ? state.bundle?.chapters[state.activeChapter] : undefined;
@@ -4644,6 +4661,21 @@ function subjectAt(t: HTMLElement): { about: Subject; comment: (() => void) | nu
     if (file) return { about: { name: file }, comment: null };
   }
   return { about: wholeSubject(), comment: null };
+}
+
+/** A word in the menu about what it is asking about, with a way to
+ *  something more particular. */
+interface MenuAside { text: string; label: string; act: () => void }
+
+/** Comment on a line of a Markdown file shown rendered: the file is
+ *  shown as a diff, and that line's comment box opened, as a click on
+ *  it would. */
+function commentInDiff(path: string, line: number): void {
+  setMdMode(path, "diff");
+  const row = document.querySelector<HTMLElement>(`.main-col [data-line="${CSS.escape(`${path}#${line}`)}"]`);
+  if (!row) return;
+  row.scrollIntoView({ block: "center" });
+  row.click();
 }
 
 /** What was selected, and where on screen. */
@@ -4668,13 +4700,13 @@ function onContextMenu(e: MouseEvent): void {
   const inside = sel && (e.detail === 0 && !e.clientX ? true : sel.rects.some((r) => e.clientX >= r.left - 2 && e.clientX <= r.right + 2 && e.clientY >= r.top - 2 && e.clientY <= r.bottom + 2));
   const copy = sel && inside ? sel.text : "";
   if (!copy) getSelection()?.removeAllRanges();
-  const { about, comment } = subjectAt(t);
+  const { about, comment, aside } = subjectAt(t);
   const quote = copy.trim();
   if (quote) about.quote = quote;
   // A passage of something Claude made can be commented on as itself.
   const on = about.on;
   const onPassage = quote && on && about.parent == null && on.line == null ? () => composeSpot({ ...on, content: quote }) : comment;
-  state.askMenu = { x: e.clientX, y: e.clientY, about, comment: onPassage, copy };
+  state.askMenu = { x: e.clientX, y: e.clientY, about, comment: onPassage, copy, aside };
   render();
   document.querySelector<HTMLElement>(".ask-menu button")?.focus();
 }
@@ -4709,9 +4741,11 @@ function renderAskMenu(): HTMLElement | "" {
     "div",
     { class: "ask-menu", role: "menu", "aria-label": `About ${m.about.name}` },
     h("div", { class: "ask-menu-head" }, m.about.quote ? "About the selected text in " : "About ", h("span", { text: m.about.name })),
+    m.aside ? h("div", { class: "ask-menu-aside", text: m.aside.text }) : "",
+    m.aside ? row(m.aside.label, m.aside.act) : "",
     m.copy ? row("Copy", () => { void navigator.clipboard.writeText(m.copy); render(); }) : "",
     m.comment ? row("Comment", m.comment) : "",
-    m.copy || m.comment ? h("div", { class: "ask-menu-rule" }) : "",
+    m.copy || m.comment || m.aside ? h("div", { class: "ask-menu-rule" }) : "",
     ...ASK_MENU.map((k) => row(`${ASKS[k].title}…`, () => openAsk(k, m.about))),
   );
 }

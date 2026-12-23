@@ -2,6 +2,12 @@
 
 What changed in Threshold, newest first, for anyone deciding whether to update.
 
+## 2026-12-23
+
+### Fixed
+
+- Right-clicking a passage of a Markdown file shown rendered now asks about, or comments on, that passage's line, as it would in the diff. Before, it asked about the whole chapter, and you had to switch the file to **Diff** to point at a line.
+
 ## 2026-12-22
 
 ### Added

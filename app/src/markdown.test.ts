@@ -444,3 +444,26 @@ test("a file edited on thousands of lines still renders promptly", () => {
   assert.ok(Date.now() - t < 3000, `took ${Date.now() - t} ms`);
   assert.match(html, /<del class="md-del">old<\/del> <ins class="md-ins">new<\/ins> value here/);
 });
+
+test("with sources, each block names its lines and the line to ask about", () => {
+  const src = "# Title\n\nFirst para.\n\n- one\n- two\n  still two\n";
+  const file = { old_path: "a.md", new_path: "a.md", status: "modified", hunks: [{ header: "@@ -5,2 +5,3 @@", lines: [{ kind: "context", content: "- one" }, { kind: "removed", content: "- 2" }, { kind: "added", content: "- two" }, { kind: "added", content: "  still two" }] }] } as any;
+  const changes = changesOf(file);
+  assert.deepEqual([...changes.shown!], [5, 6, 7]);
+  const html = renderMarkdown(src, changes, [], true);
+  // A changed item asks about its first changed line, an unchanged one
+  // the diff shows about itself.
+  assert.match(html, /<li class="md-changed" data-src="6-7" data-at="6">/);
+  assert.match(html, /<li data-src="5-5" data-at="5"/);
+  // A passage the diff doesn't show has nowhere to sit.
+  assert.match(html, /<p data-src="3-3">First para\.<\/p>/);
+  assert.match(html, /<h1 data-src="1-1">Title<\/h1>/);
+  // Off by default: the phone and older callers get the same HTML.
+  assert.doesNotMatch(renderMarkdown(src, changes), /data-src/);
+});
+
+test("a code fence carries its source lines on its wrapper", () => {
+  const src = "Text.\n\n```ts\nconst a = 1;\n```\n";
+  const html = renderMarkdown(src, { changed: new Set([4]), removedBefore: new Map(), shown: new Set([4]) }, [], true);
+  assert.match(html, /<div class="md-changed" data-src="3-5" data-at="4"><pre>/);
+});
