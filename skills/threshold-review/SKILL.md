@@ -772,19 +772,32 @@ so you know which to answer in:
   joins them (`features-merged` above) is in no part's diff: each part's
   diff stops before it, and the next one's starts after it. So whatever
   you write there, the reviewer never reads. It may hold only what git
-  merges by itself. Before sending the group, check each pair:
+  merges by itself, and that has to build and pass its tests as it is.
+  Before sending the group, check both:
 
   ```bash
   git merge-tree --write-tree --name-only passkeys remember-me
   ```
 
-  It exits 0 when they merge cleanly, and 1, listing the files, when they
-  conflict. For three or more, merge them one at a time in a scratch
-  worktree. If two parts conflict, or the merged code needs any edit to
-  build or pass its tests (a regenerated file counts), they aren't
-  independent: stack one on the other, so the second part's diff holds
-  what it takes to fit them together. The same goes when a fix to one
-  part stops them merging cleanly later.
+  (git 2.38 or later) prints the merged tree's id and exits 0 when they
+  merge cleanly; it exits 1 when they conflict, listing the conflicted
+  files after that id. Then merge them in a scratch worktree and build
+  and run the tests there: a clean merge can still break, say when one
+  part renames a function the other calls. For three or more, merge them
+  one at a time.
+
+  If they conflict, or the merge needs any edit to build or pass (a
+  regenerated file counts), they aren't independent: stack one on the
+  other. Put the one that should land first at the bottom, and rebase
+  the other onto it, fitting them together in its commits, so the
+  second part's diff holds that work.
+- **When a fix stops parts merging cleanly** after you sent the group,
+  restack them the same way. A part whose base moved this way now
+  stands on a different branch, so its range changes: send it again as
+  *Re-sending a review* says (`revised` with `"restart":true` and the
+  new range in `to`, then a brief, chapters and flags), likewise any
+  part whose range named the old joining branch, then send the group's
+  new shape and `regroup`. `regroup` alone keeps each part's old range.
 - **Each part has its own verdict, and the group has none.** Check each
   digest against that part's own range, as in step 4. Approving several
   at once writes one verdict for each, with its own digest and the
@@ -872,9 +885,10 @@ first. Start building only when both are answered.
 3. Check that the parts together end where you agreed. With independent
    parts, merge them all into a scratch branch first, and run the tests
    there. That merge must need nothing from you: if it stops on a
-   conflict, or needs an edit, those parts aren't independent, so stack
-   them instead (see *Sending a stack or a bundle*), and say so in the
-   plan if it has already been agreed. If they should add up to the change under review, this must
+   conflict, or needs an edit to build or pass, those parts aren't
+   independent. Stack them instead (see *Sending a stack or a bundle*).
+   If the plan you agreed had them side by side, say in the thread what
+   changed and why before you send the reviews. If they should add up to the change under review, this must
    print nothing and exit 0:
 
    ```bash
