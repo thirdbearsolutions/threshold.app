@@ -755,7 +755,8 @@ so you know which to answer in:
   there.
 - **Changing a part** changes what the parts built on it stand on. Merge
   the fix into those branches, and any branch that joins them, and no
-  others. Then send one command, which re-pins the parts whose commits
+  others. A join that then conflicts, or needs an edit, can't be settled
+  there: see *Parts side by side must merge without your help*, below. Then send one command, which re-pins the parts whose commits
   moved, and the group:
 
   ```bash
@@ -772,9 +773,46 @@ so you know which to answer in:
   part over as *Re-sending a review* says: `revised` with
   `"restart":true`, a brief, chapters and flags. Then `regroup`, which
   takes care of the others and skips the one you just sent.
-- **Two parts side by side can touch the same lines.** Settle that in
-  the branch that joins them, and say in the group's brief that whichever
-  lands second will need the same merge.
+- **Parts side by side must merge without your help.** The branch that
+  joins them (`features-merged` above) is in no part's diff: each part's
+  diff stops before it, and the next one's starts after it. So whatever
+  you write there, the reviewer never reads. It may hold only what git
+  merges by itself, and that has to build and pass its tests as it is.
+  Before sending the group, check three things. For two parts:
+
+  ```bash
+  git merge-tree --write-tree --name-only passkeys remember-me
+  git rev-parse features-merged^{tree}
+  ```
+
+  `merge-tree` (git 2.38 or later) prints the merged tree's id and exits
+  0 when they merge cleanly; it exits 1 when they conflict, listing the
+  conflicted files after that id. The joining branch's tree must be that
+  same id: if it isn't, something was written on the join by hand. Then
+  build and run the tests on the joining branch: a clean merge can still
+  break, say when one part renames a function the other calls. For three
+  or more parts, make the joining branch with one `git merge` of each in
+  turn, which must stop on no conflict, and check that no commit on it is
+  your own (`git log --no-merges <base>..features-merged` lists only the
+  parts' commits).
+
+  If they conflict, or the merge needs any edit to build or pass (a
+  regenerated file counts), they aren't independent: stack one on the
+  other, rebasing the upper one onto the lower and fitting them together
+  in its commits, so its diff holds that work. Which goes at the bottom
+  depends on why the change was split: the part that can land sooner, or
+  is less risky. If the reviewer agreed to them side by side, ask before
+  restacking, as a `question` (see *Asking the reviewer to decide*):
+  stacked, a rejection of the lower part holds back the upper one, which
+  side by side it wouldn't.
+- **When a fix stops parts merging cleanly** after you sent the group,
+  ask the same question, then restack them the same way. A part whose
+  base moved this way now stands on a different branch, so its range
+  changes: send it again as *Re-sending a review* says (`revised` with
+  `"restart":true` and the new range in `to`, then a brief, chapters and
+  flags), likewise any part whose range named the old joining branch,
+  then send the group's new shape and `regroup`. `regroup` alone keeps
+  each part's old range.
 - **Each part has its own verdict, and the group has none.** Check each
   digest against that part's own range, as in step 4. Approving several
   at once writes one verdict for each, with its own digest and the
@@ -861,8 +899,12 @@ first. Start building only when both are answered.
    one isn't meant to pass on its own, the plan should have said so.
 3. Check that the parts together end where you agreed. With independent
    parts, merge them all into a scratch branch first, and run the tests
-   there. If they should add up to the change under review, this must
-   print nothing and exit 0:
+   there. That merge must need nothing from you: if it stops on a
+   conflict, or needs an edit to build or pass, those parts aren't
+   independent. Stack them instead (see *Sending a stack or a bundle*).
+   If the plan you agreed had them side by side, ask the reviewer before
+   you send the reviews, saying what changed and why. If they should add
+   up to the change under review, this must print nothing and exit 0:
 
    ```bash
    git diff --exit-code <head from the pinned line> <last or merged branch>

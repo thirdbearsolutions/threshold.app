@@ -290,6 +290,12 @@ verdict of its own.
   parts built on it, and only those. An approved part says whether it is
   ready to land or what it lands after. A part that doesn't contain the
   pinned commits of what it builds on is called out.
+- **Where parts side by side meet.** A part that builds on parts side
+  by side starts from a branch that merges them, and that merge is in no
+  part's diff. So the skill has the agent check that such parts merge
+  by themselves, and that the merge builds and passes its tests, and
+  stack them instead when they need any fitting together, so that work
+  is in a part you read.
 - **A note for another part.** Under a line's comment box and the box for
   the whole part, **For** picks the part a note goes to, or the whole
   group. It says which part it was written on and which line it was
