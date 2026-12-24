@@ -5,7 +5,7 @@
 import type { BundlePayload, Pairing, PhoneStatus, UiPlace, Update, Chapter, ChapterState, Decision, DiffFile, DiffSize, HunkRef, LineAnchor, Mark, NotificationTarget, Pin, Place, ReviewSummary, DiffFacts, SessionEvent, Verdict } from "./api";
 import { attachmentsLabel, brokenLabel, isVideo, stepIndex } from "./media";
 import { pinState, revisionLabel, reposLabel, shortName, type RepoView } from "./repos";
-import { activeReview, chapterStates, decide, hasSession, loadPlace, savePlace, initialRepo, initialRevision, lineAnchors, listDecisions, listReviews, fileText, loadBundle, loadDiff, markChapter, nativeNotifications, notify, openReview, phonePairing, phoneRevoke, phoneStatus, pickRepoFolder, postNote, reviewRepo, reviewSizes, sessionEvents, setArchived, deleteReview, fileImage, updateReady, restartForUpdate, approveStack, apartParts, type Apart, noteToLayer, type About, skillStatus, installSkill, revealSkill, startSample, isSample, openExternal, resolveThread, answerQuestion, saveAttachment, attachmentImage, citeCommits, citeCode, commitView, githubRemote, githubIssue, type CommitView, type Attachment, type SkillStatus, itemContent, markItem, revealItem, type ItemContent, type Spot } from "./api";
+import { activeReview, chapterStates, decide, hasSession, loadPlace, savePlace, initialRepo, initialRevision, lineAnchors, listDecisions, listReviews, fileText, loadBundle, loadDiff, markChapter, nativeNotifications, notify, openReview, phonePairing, phoneRevoke, phoneStatus, pickRepoFolder, postNote, reviewRepo, reviewSizes, sessionEvents, setArchived, deleteReview, fileImage, updateReady, restartForUpdate, approveStack, apartParts, type Apart, hiddenParts, hiddenView, type Hidden, noteToLayer, type About, skillStatus, installSkill, revealSkill, startSample, isSample, openExternal, resolveThread, answerQuestion, saveAttachment, attachmentImage, citeCommits, citeCode, commitView, githubRemote, githubIssue, type CommitView, type Attachment, type SkillStatus, itemContent, markItem, revealItem, type ItemContent, type Spot } from "./api";
 import { ASKS, ASK_MENU, askedFor, askRequest, clock, formLabel, formOf, hasScript, itemOf, itemsOf, lineOf, notesOn, parseTable, pendingAsks, spotLabel, type AskKind, type Item, type Subject } from "./alongside";
 import { splitRequest } from "./split";
 import { listen } from "@tauri-apps/api/event";
@@ -115,6 +115,8 @@ const state = {
   ask: null as { review: string; kind: AskKind; about: Subject; replaces: number | null } | null,
   // Parts of the open group that no longer sit on what they build on.
   apart: [] as Apart[],
+  /** Parts of the open group starting from a join with code in no part. */
+  hidden: [] as Hidden[],
   // A thread just opened for its new replies: the next render lands its
   // scrolling region on the first of them, once, instead of where it was
   // last left.
@@ -1034,10 +1036,28 @@ function sizeParts(added: number, removed: number): HTMLElement[] {
 /** Ask which parts of the open group have come apart. */
 async function refreshApart(): Promise<void> {
   const at = state.wholeStack?.back ?? state.activeReview;
-  const got = at && openGroup() ? await apartParts(at).catch(() => []) : [];
+  const [got, hid] = at && openGroup() ? await Promise.all([apartParts(at).catch(() => []), hiddenParts(at).catch(() => [])]) : [[], []];
   // Moved on while git was being asked.
-  if (at !== (state.wholeStack?.back ?? state.activeReview) || JSON.stringify(got) === JSON.stringify(state.apart)) return;
+  if (at !== (state.wholeStack?.back ?? state.activeReview) || (JSON.stringify(got) === JSON.stringify(state.apart) && JSON.stringify(hid) === JSON.stringify(state.hidden))) return;
   state.apart = got;
+  state.hidden = hid;
+  render();
+}
+
+/** Read the code a part's starting point holds that no part shows, in
+ *  the read-only diff a cited commit opens in. */
+async function openHidden(part: string, opener?: HTMLElement): Promise<void> {
+  const at = state.wholeStack?.back ?? state.activeReview;
+  if (!at) return;
+  const key = `no-part:${part}`;
+  state.commitView = { hash: key, opener };
+  render();
+  try {
+    const view = await hiddenView(at, part);
+    if (state.commitView?.hash === key) state.commitView.view = view;
+  } catch (err) {
+    if (state.commitView?.hash === key) state.commitView.error = String(err);
+  }
   render();
 }
 
@@ -1082,6 +1102,7 @@ async function selectReview(r: ReviewSummary, node = ""): Promise<void> {
   else if (state.view2 === "parts" || state.view2 === "item") state.view2 = "files";
   state.groupNode = node;
   state.apart = [];
+  state.hidden = [];
   void refreshApart();
   // Reviews navigates between reviews; the contents navigates within one.
   // Both open at once leaves the diff — the evidence — as the narrowest
@@ -2070,22 +2091,25 @@ function renderCommitView(): HTMLElement | "" {
   const cv = state.commitView;
   if (!cv) return "";
   const v = cv.view;
+  // Code in no part: not a commit of its own, but what a merge holds.
+  const noPart = cv.hash.startsWith("no-part:");
   const facts = v ? `${v.diff.summary.files_changed} file${v.diff.summary.files_changed === 1 ? "" : "s"}, +${v.diff.summary.lines_added} −${v.diff.summary.lines_removed}` : "";
   return h(
     "div",
     { class: "modal-backdrop commit-backdrop", onClick: (e) => { if (e.target === e.currentTarget) closeCommit(); } },
     h(
       "div",
-      { class: "modal commit-modal", role: "dialog", "aria-modal": "true", "aria-label": `Commit ${cv.hash}` },
+      { class: "modal commit-modal", role: "dialog", "aria-modal": "true", "aria-label": noPart ? "Code in no part" : `Commit ${cv.hash}` },
       h(
         "div",
         { class: "modal-head" },
         h(
           "div",
           { class: "modal-anchor" },
-          h("div", { class: "modal-where", text: v ? v.title || "(no message)" : `Commit ${cv.hash}` }),
-          v ? h("div", { class: "commit-meta" }, h("code", { text: v.oid.slice(0, 10) }), ` · ${v.author} · ${citeDate(v.date)}${v.repo ? ` · in ${v.repo}` : ""} · ${facts}`) : "",
-          v && v.parents > 1 ? h("div", { class: "commit-meta", text: "A merge: shown against its first parent, so this is what it brought in." }) : "",
+          h("div", { class: "modal-where", text: v ? v.title || "(no message)" : noPart ? "Code in no part" : `Commit ${cv.hash}` }),
+          v && noPart ? h("div", { class: "commit-meta" }, "In the merge ", h("code", { text: v.oid.slice(0, 10) }), ` starts from · ${facts}`) : "",
+          v && !noPart ? h("div", { class: "commit-meta" }, h("code", { text: v.oid.slice(0, 10) }), ` · ${v.author} · ${citeDate(v.date)}${v.repo ? ` · in ${v.repo}` : ""} · ${facts}`) : "",
+          v && v.parents > 1 && !noPart ? h("div", { class: "commit-meta", text: "A merge: shown against its first parent, so this is what it brought in." }) : "",
         ),
         h("button", { class: "btn ghost small commit-close", text: "Close", onClick: closeCommit }),
       ),
@@ -2102,7 +2126,7 @@ function renderCommitView(): HTMLElement | "" {
               ? h("div", { class: "commit-files" }, ...renderCommitFiles(v.diff.files))
               : h("div", { class: "commit-note muted", text: "This commit changes no files." }),
       ),
-      h("div", { class: "commit-foot muted", text: "Read only: this commit isn't part of the change under review. Esc closes." }),
+      h("div", { class: "commit-foot muted", text: noPart ? "Read only: this code is in no part's diff, so no verdict covers it. Esc closes." : "Read only: this commit isn't part of the change under review. Esc closes." }),
     ),
   );
 }
@@ -3412,6 +3436,12 @@ function renderGroupNotes(g: Group | null): HTMLElement | "" {
   if (g) {
     const whole = onGroupPage(g);
     for (const a of state.apart) if (whole || a.part === state.activeReview) notes.push(h("div", { class: "group-note warn", text: `${a.text} Claude has to merge it in and send it again.` }));
+    // Code in the merge a part starts from, which no part's diff shows:
+    // read it here, since approving every part wouldn't.
+    for (const x of state.hidden) {
+      if (!whole && x.part !== state.activeReview) continue;
+      notes.push(h("div", { class: "group-note warn" }, `${x.text} `, h("button", { class: "linkish", text: "Read it", title: "What that merge has that merging the parts by themselves doesn't. Read only.", onClick: (e) => void openHidden(x.part, e.currentTarget as HTMLElement) })));
+    }
     if (whole) for (const p of g.own ? g.problems : numberingProblems(g.parts)) notes.push(h("div", { class: "group-note warn", text: g.own ? `Sent wrong: ${p}.` : `The layers are numbered oddly: ${p}.` }));
   }
   return notes.length ? h("div", { class: "group-notes" }, ...notes) : "";

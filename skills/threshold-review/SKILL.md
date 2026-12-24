@@ -794,7 +794,9 @@ so you know which to answer in:
   or more parts, make the joining branch with one `git merge` of each in
   turn, which must stop on no conflict, and check that no commit on it is
   your own (`git log --no-merges <base>..features-merged` lists only the
-  parts' commits).
+  parts' commits). Threshold makes the same check once the parts are
+  pinned: a join that holds anything else is shown to the reviewer as
+  code in no part, and reported to you on the group's log.
 
   If they conflict, or the merge needs any edit to build or pass (a
   regenerated file counts), they aren't independent: stack one on the

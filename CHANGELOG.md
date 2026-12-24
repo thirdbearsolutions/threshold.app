@@ -2,6 +2,12 @@
 
 What changed in Threshold, newest first, for anyone deciding whether to update.
 
+## 2026-12-24
+
+### Added
+
+- When a change comes as parts side by side, you now see any code hidden in the merge that joins them. If that merge holds more than git makes of the parts on its own, such as a conflict fitted together by hand, the group's page says some code is in no part, and **Read it** shows that code.
+
 ## 2026-12-23
 
 ### Fixed

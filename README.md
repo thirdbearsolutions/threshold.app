@@ -299,7 +299,12 @@ verdict of its own.
   part's diff. So the skill has the agent check that such parts merge
   by themselves, and that the merge builds and passes its tests, and
   stack them instead when they need any fitting together, so that work
-  is in a part you read.
+  is in a part you read. Threshold checks it too, whoever made the
+  merge: when the commit a part starts from isn't exactly what `git
+  merge-tree` makes of the parts it joins (a conflict fitted together by
+  hand, an edit in the merge, a commit on top), the group's page and
+  that part say some code is in no part, and **Read it** shows that
+  code as a read-only diff. The agent is told as well.
 - **A note for another part.** Under a line's comment box and the box for
   the whole part, **For** picks the part a note goes to, or the whole
   group. It says which part it was written on and which line it was
