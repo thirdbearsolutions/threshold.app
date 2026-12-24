@@ -126,7 +126,9 @@ diff:
   writes when and why it stopped. The head of the conversation says
   **Claude is listening** (or **2 agents listening**), or **Claude
   stopped listening 4 min ago**, adding *to work on what you sent* when
-  it left to act on a note. The inbox marks reviews someone is
+  it left to act on a note (for up to 15 minutes). An agent that sets
+  `THRESHOLD_AGENT` is called by that name. The line sits above the
+  box for a message to the whole review. The inbox marks reviews someone is
   listening to, and the phone shows the same line. A note nobody is
   listening for says so at once, instead of after a minute. A file
   untouched for 15 seconds belongs to a wait that was killed, and is

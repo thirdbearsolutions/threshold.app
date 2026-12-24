@@ -153,6 +153,11 @@ pub fn presence(log: &Path, now: SystemTime) -> Option<Presence> {
         (Some((at, why)), None) => (Some(at), Some(if why == LeftBecause::Timeout { LeftBecause::Stopped } else { why })),
         (None, None) => (None, None),
     };
+    // Named as the last to say goodbye named itself, when it was the last.
+    let agents = match (&left, said, stale_at) {
+        (Some(l), Some((at, _)), s) if s.is_none_or(|s| at >= s) => l.agent.iter().filter(|a| !a.trim().is_empty()).cloned().collect(),
+        _ => agents,
+    };
     Some(Presence { listening: 0, agents, left_at_ms, left_because })
 }
 

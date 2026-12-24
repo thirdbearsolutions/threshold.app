@@ -113,6 +113,7 @@ watch_agent=${THRESHOLD_AGENT:-}
 # Plain printable text, with nothing that would need escaping in JSON.
 watch_agent=$(printf '%s' "$watch_agent" | tr -cd ' !#-[]-~' | cut -c1-60)
 watched=""
+read_dirs=""
 why=stopped
 
 # Start keeping a file for this wait in $1's folder, or touch it if it is
@@ -164,9 +165,21 @@ leave() {
     rm -f "$wf"
     wd=${wf%/*}
     [ -d "$wd" ] || continue
+    # Gone to read one part of a group: the others it simply left.
+    w=$why
+    if [ "$w" = read ] && [ -n "$read_dirs" ]; then
+      case "
+$read_dirs
+" in
+        *"
+$wd
+"*) ;;
+        *) w=stopped ;;
+      esac
+    fi
     a=""
     [ -n "$watch_agent" ] && a=",\"agent\":\"$watch_agent\""
-    printf '{"at_ms":%s000,"why":"%s"%s}\n' "$(date +%s)" "$why" "$a" > "$wd/left.$$" 2>/dev/null && mv "$wd/left.$$" "$wd/left" 2>/dev/null
+    printf '{"at_ms":%s000,"why":"%s"%s}\n' "$(date +%s)" "$w" "$a" > "$wd/left.$$" 2>/dev/null && mv "$wd/left.$$" "$wd/left" 2>/dev/null
   done
   IFS=$old_ifs
 }
@@ -774,6 +787,8 @@ case "$cmd" in
         fi
         found=1
         why=read
+        read_dirs="$read_dirs$f.watchers
+"
         IFS=$old_ifs
         echo "== $f ($(what "${entry%% *}"))"
         sh "$0" read "$f"

@@ -19,38 +19,50 @@ export function sinceText(ms: number, now: number): string {
 
 export type PresenceState = "listening" | "busy" | "away";
 
+/** How long an agent that went to work on what it read still counts as
+ *  busy rather than gone: past this, its session has more likely ended. */
+export const BUSY_FOR_MS = 15 * 60_000;
+
+/** Who to call it: the name its wait gave, Claude for Claude Code or none. */
+function who(p: Presence): string {
+  const names = p.agents.filter((a) => a && a !== "Claude Code");
+  return names.length === 1 && p.agents.length === 1 ? names[0] : "Claude";
+}
+
 /** The line a review shows about who is listening, or null when no agent
  *  has ever said (an older skill, or no agent at all). */
 export function presenceLine(p: Presence | null | undefined, now: number): { text: string; state: PresenceState; title: string } | null {
   if (!p) return null;
+  const name = who(p);
   if (p.listening > 0) {
     return {
-      text: p.listening === 1 ? "Claude is listening" : `${p.listening} agents listening`,
+      text: p.listening === 1 ? `${name} is listening` : `${p.listening} agents listening`,
       state: "listening",
       title: "An agent is waiting on this review now: a note gets to it within seconds.",
     };
   }
   const when = p.left_at_ms ? ` ${sinceText(p.left_at_ms, now)}` : "";
-  if (p.left_because === "read") {
+  if (p.left_because === "read" && (!p.left_at_ms || now - p.left_at_ms < BUSY_FOR_MS)) {
     return {
-      text: `Claude stopped listening${when} to work on what you sent`,
+      text: `${name} stopped listening${when} to work on what you sent`,
       state: "busy",
       title: "It reads anything new when it next looks at the review: before it writes here, or when it waits again.",
     };
   }
   return {
-    text: `Claude stopped listening${when}`,
+    text: `${name} stopped listening${when}`,
     state: "away",
     title: "Nothing is waiting on this review. A note stays here until its session is resumed and told there's a note in Threshold.",
   };
 }
 
-/** For a note of the reviewer's that Claude hasn't picked up, when the
- *  review says who is listening: what will happen to it. Null when
- *  presence says nothing, or someone is listening and will see it. */
+/** For a note of the reviewer's that the agent hasn't picked up, when the
+ *  review says who is listening: what will happen to it, in a few words
+ *  (the line above the message box says the rest). Null when presence
+ *  says nothing, or someone is listening and will see it. */
 export function unheardText(p: Presence | null | undefined, now: number): { text: string; away: boolean } | null {
   const line = presenceLine(p, now);
   if (!line || line.state === "listening") return null;
-  if (line.state === "busy") return { text: `${line.text}. It sees this when it next checks the review.`, away: false };
-  return { text: `Nobody will see this yet: ${line.text.charAt(0).toLowerCase()}${line.text.slice(1)}. If its session has ended, resume it and tell it there's a note in Threshold.`, away: true };
+  if (line.state === "busy") return { text: "Seen when Claude next checks the review.", away: false };
+  return { text: "Nobody is listening: this waits until Claude's session is resumed and told there's a note.", away: true };
 }

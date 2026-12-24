@@ -1059,8 +1059,10 @@ mod tests {
             assert!(out.status.success());
             for n in ["a", "b"] {
                 assert!(locks(&log(n)).is_empty(), "{n}");
-                assert_eq!(left(&log(n))["why"], "read", "{n}");
             }
+            // It went to read the part with the note; the other it only left.
+            assert_eq!(left(&log("a"))["why"], "read");
+            assert_eq!(left(&log("b"))["why"], "stopped");
         }
 
         #[test]

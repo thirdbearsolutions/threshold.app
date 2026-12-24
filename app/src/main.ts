@@ -5037,7 +5037,7 @@ function openPresence(): Presence | null {
 function presencePill(): HTMLElement | "" {
   const line = presenceLine(openPresence(), Date.now());
   if (!line) return "";
-  return h("span", { class: `presence presence-${line.state}`, title: line.title }, h("i", { class: "presence-dot" }), line.text);
+  return h("div", { class: `presence presence-${line.state}`, title: line.title }, h("i", { class: "presence-dot" }), line.text);
 }
 
 /** Under a thread that is waiting on Claude: whether Claude has seen the
@@ -5766,7 +5766,6 @@ function renderChannel(): HTMLElement {
       h(
         "span",
         { class: "chat-head-meta" },
-        presencePill(),
         waiting.length ? h("span", { class: "thread-count waiting", text: `${waiting.length} waiting on Claude` }) : "",
         unreadRoots.length ? h("button", { class: "unread-badge button", text: `${unreadRoots.length} unread ↓`, title: "Open the first thread with new replies", onClick: nextUnread }) : "",
       ),
@@ -5785,6 +5784,7 @@ function renderChannel(): HTMLElement {
     h(
       "div",
       { class: "chat-foot" },
+      presencePill(),
       composer("global", `Message Claude about ${about}…`, 2, () => void submitNote("global", inside ? { chapter: inside } : {}), () => (document.activeElement as HTMLElement | null)?.blur()),
       layerPicker("global"),
     ),
