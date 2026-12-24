@@ -168,13 +168,15 @@ pub fn delete_review(dir: &Path, review: &Path) -> Result<(), String> {
             .and_then(|_| std::fs::rename(&tmp, dir.join(ARCHIVE_FILE)))
             .map_err(|e| format!("updating the archive: {e}"))?;
     }
-    crate::watchers::remove(&review).map_err(|e| format!("deleting who was listening to {name}: {e}"))?;
     let assets = session::assets_dir(&review);
     match std::fs::symlink_metadata(&assets) {
         Ok(m) if m.is_dir() => std::fs::remove_dir_all(&assets).map_err(|e| format!("deleting {}: {e}", assets.display()))?,
         Ok(_) => { let _ = std::fs::remove_file(&assets); }
         Err(_) => {}
     }
+    // Last, and as far as it goes: a wait still running may be writing
+    // there, and stops within two seconds once it sees the review gone.
+    let _ = crate::watchers::remove(&review);
     Ok(())
 }
 

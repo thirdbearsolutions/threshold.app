@@ -218,7 +218,7 @@ export interface Presence {
   agents: string[];
   /** With nobody listening: when the last one stopped, and why. */
   left_at_ms: number | null;
-  left_because: "read" | "timeout" | "stopped" | null;
+  left_because: "read" | "elsewhere" | "timeout" | "stopped" | null;
 }
 
 export interface ReviewSummary {

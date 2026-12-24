@@ -997,8 +997,9 @@ mod tests {
             let mut one = spawn_wait(&["wait", l, "30"], Some("session-one"));
             let mut two = spawn_wait(&["wait", l, "30"], Some("session-two"));
             assert!(soon(|| locks(&log).len() == 2), "{:?}", locks(&log));
-            assert_eq!(locks(&log), vec!["session-one.lock", "session-two.lock"]);
-            let body: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(threshold_core::watchers::watchers_dir(&log).join("session-one.lock")).unwrap()).unwrap();
+            let names = locks(&log);
+            assert!(names[0].starts_with("session-one-") && names[1].starts_with("session-two-"), "{names:?}");
+            let body: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(threshold_core::watchers::watchers_dir(&log).join(&names[0])).unwrap()).unwrap();
             assert_eq!(body["session"], "session-one");
             assert_eq!(body["agent"], "Claude Code");
             assert_eq!(body["command"], "wait");
@@ -1052,7 +1053,8 @@ mod tests {
             let waiting = spawn_wait(&["wait-group", log("b").to_str().unwrap(), "30"], Some("grouped"));
             assert!(soon(|| locks(&log("a")).len() == 1 && locks(&log("b")).len() == 1));
             for n in ["a", "b"] {
-                assert_eq!(locks(&log(n)), vec!["grouped.lock"]);
+                let l = locks(&log(n));
+                assert!(l.len() == 1 && l[0].starts_with("grouped-"), "{l:?}");
             }
             append_line(&log("a"), r#"{"seq":2,"at_ms":1,"from":"human","kind":"note","text":"fix this in layer 1"}"#);
             let out = waiting.wait_with_output().unwrap();
@@ -1060,9 +1062,9 @@ mod tests {
             for n in ["a", "b"] {
                 assert!(locks(&log(n)).is_empty(), "{n}");
             }
-            // It went to read the part with the note; the other it only left.
+            // It went to act on the note in one part; it's busy with the group.
             assert_eq!(left(&log("a"))["why"], "read");
-            assert_eq!(left(&log("b"))["why"], "stopped");
+            assert_eq!(left(&log("b"))["why"], "elsewhere");
         }
 
         #[test]
@@ -1095,6 +1097,51 @@ mod tests {
             assert!(soon(|| locks(&log).len() == 1 && locks(&log)[0] != name), "{:?}", locks(&log));
             next.kill().unwrap();
             next.wait().unwrap();
+        }
+
+        #[test]
+        fn one_session_waiting_twice_keeps_two_files_and_counts_once() {
+            let tmp = tempfile::tempdir().unwrap();
+            let log = tmp.path().join("r.jsonl");
+            let l = log.to_str().unwrap();
+            run(&["append", l, r#"{"kind":"brief"}"#]);
+            let mut a = spawn_wait(&["wait", l, "30"], Some("same"));
+            let mut b = spawn_wait(&["wait", l, "30"], Some("same"));
+            assert!(soon(|| locks(&log).len() == 2), "{:?}", locks(&log));
+            assert_eq!(threshold_core::presence(&log, std::time::SystemTime::now()).unwrap().listening, 1);
+            for c in [&mut a, &mut b] {
+                c.kill().unwrap();
+                c.wait().unwrap();
+            }
+        }
+
+        #[test]
+        fn a_verdict_or_threshold_line_is_not_going_to_work_on_a_note() {
+            let tmp = tempfile::tempdir().unwrap();
+            let log = tmp.path().join("r.jsonl");
+            let l = log.to_str().unwrap();
+            run(&["append", l, r#"{"kind":"brief"}"#]);
+            let waiting = spawn_wait(&["wait", l, "30"], Some("v"));
+            assert!(soon(|| locks(&log).len() == 1));
+            append_line(&log, r#"{"seq":2,"at_ms":1,"from":"human","kind":"verdict","verdict":"approved"}"#);
+            waiting.wait_with_output().unwrap();
+            assert_eq!(left(&log)["why"], "stopped");
+        }
+
+        #[test]
+        fn a_wait_on_a_review_being_deleted_leaves_no_folder_behind() {
+            let tmp = tempfile::tempdir().unwrap();
+            let dir = tmp.path().join("inbox");
+            std::fs::create_dir(&dir).unwrap();
+            let log = dir.join("2026-01-01-x.jsonl");
+            let l = log.to_str().unwrap();
+            run(&["append", l, r#"{"kind":"brief"}"#]);
+            let waiting = spawn_wait(&["wait", l, "30"], Some("d"));
+            assert!(soon(|| locks(&log).len() == 1));
+            threshold_core::delete_review(&dir, &log).unwrap();
+            let out = waiting.wait_with_output().unwrap();
+            assert_eq!(out.status.code(), Some(5));
+            assert!(!threshold_core::watchers::watchers_dir(&log).exists());
         }
 
         #[test]

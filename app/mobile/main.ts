@@ -1208,7 +1208,7 @@ function renderInbox(): HTMLElement {
       { class: `row${r.decided ? " decided" : ""}`, "data-anchor": r.name, onClick: () => void go("inbox", r.name) },
       h("span", { class: "row-title", text: r.title }),
       h("span", { class: "row-meta muted", text: [r.project, r.revision && shortRevision(r.revision), ago(r.last_at_ms)].filter(Boolean).join(" · ") }),
-      r.presence?.listening ? h("span", { class: "row-listening", text: "● Claude is listening" }) : "",
+      r.presence?.listening ? h("span", { class: "row-listening", text: `● ${presenceLine(r.presence, Date.now())?.text ?? ""}` }) : "",
     );
   return h(
     "main",

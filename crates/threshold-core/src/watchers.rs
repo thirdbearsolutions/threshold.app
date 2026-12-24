@@ -35,6 +35,8 @@ pub fn watchers_dir(log: &Path) -> PathBuf {
 struct Lock {
     #[serde(default)]
     agent: Option<String>,
+    #[serde(default)]
+    session: Option<String>,
 }
 
 /// What the last watcher to leave wrote.
@@ -55,6 +57,9 @@ pub enum LeftBecause {
     /// Something new arrived, and it went to read it and act on it. It
     /// sees anything more when it next reads or writes the review.
     Read,
+    /// It watched a group, and went to act on a note in another part of
+    /// it: busy with the group, and back here when it waits again.
+    Elsewhere,
     /// Its time limit ran out. The skill has it start the next wait at
     /// once, so for a few seconds this still counts as listening.
     Timeout,
@@ -66,7 +71,9 @@ pub enum LeftBecause {
 /// Who is listening to a review now, or when the last of them stopped.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct Presence {
-    /// Watchers whose file is fresh. 0 when nobody is listening.
+    /// Agents listening now: their sessions, once each, however many
+    /// waits each runs (a wait with no session counts alone). 0 when
+    /// nobody is listening.
     pub listening: usize,
     /// The names they gave, once each, when they gave one.
     pub agents: Vec<String>,
@@ -79,6 +86,16 @@ pub struct Presence {
 
 fn ms(t: SystemTime) -> u64 {
     t.duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+/// Touched within [`LIVE_FOR`]. A time a little ahead of ours is fresh
+/// (a clock a second off); one far ahead is a clock that is wrong, and
+/// would otherwise say "listening" for ever.
+fn is_fresh(modified: SystemTime, now: SystemTime) -> bool {
+    match now.duration_since(modified) {
+        Ok(age) => age < LIVE_FOR,
+        Err(e) => e.duration() < LIVE_FOR,
+    }
 }
 
 fn locks(dir: &Path) -> Vec<(PathBuf, SystemTime)> {
@@ -107,15 +124,21 @@ pub fn presence(log: &Path, now: SystemTime) -> Option<Presence> {
         return None;
     }
     let mut live: Vec<Option<String>> = vec![];
+    let mut sessions: Vec<String> = vec![];
+    let mut lone = 0;
     // The newest file that went stale: a watcher that was killed, or
     // whose machine slept, stopped about when it last touched it.
     let mut stale_at: Option<u64> = None;
     for (path, modified) in locks(&dir) {
-        // A file from the future, a clock set back, counts as fresh.
-        let fresh = now.duration_since(modified).map_or(true, |age| age < LIVE_FOR);
+        let fresh = is_fresh(modified, now);
         if fresh {
             let lock: Lock = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(t.trim()).ok()).unwrap_or_default();
             live.push(lock.agent.filter(|a| !a.trim().is_empty()));
+            match lock.session.filter(|s| !s.is_empty()) {
+                Some(s) if !sessions.contains(&s) => sessions.push(s),
+                Some(_) => {}
+                None => lone += 1,
+            }
         } else {
             stale_at = stale_at.max(Some(ms(modified)));
         }
@@ -127,6 +150,7 @@ pub fn presence(log: &Path, now: SystemTime) -> Option<Presence> {
         if let Some(l) = left.as_ref().filter(|l| l.why.as_deref() == Some("timeout") && stale_at.is_none_or(|s| s <= l.at_ms)) {
             if ms(now).saturating_sub(l.at_ms) < LIVE_FOR.as_millis() as u64 {
                 live.push(l.agent.clone());
+                lone += 1;
             }
         }
     }
@@ -134,11 +158,12 @@ pub fn presence(log: &Path, now: SystemTime) -> Option<Presence> {
     agents.sort();
     agents.dedup();
     if !live.is_empty() {
-        return Some(Presence { listening: live.len(), agents, left_at_ms: None, left_because: None });
+        return Some(Presence { listening: sessions.len() + lone, agents, left_at_ms: None, left_because: None });
     }
     let said = left.as_ref().filter(|l| l.at_ms > 0).map(|l| {
         let why = match l.why.as_deref() {
             Some("read") => LeftBecause::Read,
+            Some("elsewhere") => LeftBecause::Elsewhere,
             Some("timeout") => LeftBecause::Timeout,
             _ => LeftBecause::Stopped,
         };
@@ -167,7 +192,7 @@ pub fn presence(log: &Path, now: SystemTime) -> Option<Presence> {
 /// can still say when its watcher stopped.
 pub fn sweep(log: &Path, now: SystemTime) {
     let dir = watchers_dir(log);
-    let stale: Vec<(PathBuf, SystemTime)> = locks(&dir).into_iter().filter(|(_, m)| now.duration_since(*m).is_ok_and(|age| age >= LIVE_FOR)).collect();
+    let stale: Vec<(PathBuf, SystemTime)> = locks(&dir).into_iter().filter(|(_, m)| !is_fresh(*m, now)).collect();
     let Some(newest) = stale.iter().map(|(_, m)| ms(*m)).max() else { return };
     let left = read_left(&dir).unwrap_or_default();
     if newest > left.at_ms {
@@ -301,6 +326,38 @@ mod tests {
         assert_eq!(p.left_at_ms, Some(1_990_000));
         sweep(&log, at(2100));
         assert_eq!(presence(&log, at(2100)).unwrap().left_at_ms, Some(1_990_000));
+    }
+
+    #[test]
+    fn one_session_waiting_twice_is_one_agent() {
+        let tmp = tempfile::tempdir().unwrap();
+        let log = tmp.path().join("r.jsonl");
+        let dir = watchers_dir(&log);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (id, session) in [("s-1", "s"), ("s-2", "s"), ("t-3", "t")] {
+            std::fs::write(dir.join(format!("{id}.lock")), format!("{{\"pid\":1,\"host\":\"h\",\"session\":\"{session}\"}}\n")).unwrap();
+        }
+        assert_eq!(presence(&log, SystemTime::now()).unwrap().listening, 2);
+    }
+
+    #[test]
+    fn a_file_far_in_the_future_is_a_wrong_clock_not_a_listener() {
+        let tmp = tempfile::tempdir().unwrap();
+        let log = tmp.path().join("r.jsonl");
+        let dir = watchers_dir(&log);
+        lock(&dir, "a", None, at(10_000));
+        assert_eq!(presence(&log, at(9_995)).unwrap().listening, 1, "a few seconds ahead is fine");
+        assert_eq!(presence(&log, at(1_000)).unwrap().listening, 0);
+        sweep(&log, at(1_000));
+        assert!(!dir.join("a.lock").exists());
+    }
+
+    #[test]
+    fn a_group_watcher_busy_in_another_part_says_so() {
+        let tmp = tempfile::tempdir().unwrap();
+        let log = tmp.path().join("r.jsonl");
+        left(&watchers_dir(&log), 1_000_000, "elsewhere");
+        assert_eq!(presence(&log, at(1100)).unwrap().left_because, Some(LeftBecause::Elsewhere));
     }
 
     #[test]

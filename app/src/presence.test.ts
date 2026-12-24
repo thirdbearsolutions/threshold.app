@@ -47,3 +47,9 @@ test("an agent that names itself is called that", () => {
   assert.equal(presenceLine({ listening: 1, agents: ["Claude Code"], left_at_ms: null, left_because: null }, now)?.text, "Claude is listening");
   assert.equal(presenceLine({ listening: 0, agents: ["Codex"], left_at_ms: now - 60_000, left_because: "stopped" }, now)?.text, "Codex stopped listening 1 min ago");
 });
+
+test("busy with another part of the group", () => {
+  const p = { listening: 0, agents: [], left_at_ms: now - 60_000, left_because: "elsewhere" as const };
+  assert.equal(presenceLine(p, now)?.text, "Claude stopped listening 1 min ago to work on another part");
+  assert.equal(unheardText(p, now)?.away, false);
+});

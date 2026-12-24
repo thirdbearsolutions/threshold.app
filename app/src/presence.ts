@@ -42,9 +42,9 @@ export function presenceLine(p: Presence | null | undefined, now: number): { tex
     };
   }
   const when = p.left_at_ms ? ` ${sinceText(p.left_at_ms, now)}` : "";
-  if (p.left_because === "read" && (!p.left_at_ms || now - p.left_at_ms < BUSY_FOR_MS)) {
+  if ((p.left_because === "read" || p.left_because === "elsewhere") && (!p.left_at_ms || now - p.left_at_ms < BUSY_FOR_MS)) {
     return {
-      text: `${name} stopped listening${when} to work on what you sent`,
+      text: `${name} stopped listening${when} to work on ${p.left_because === "read" ? "what you sent" : "another part"}`,
       state: "busy",
       title: "It reads anything new when it next looks at the review: before it writes here, or when it waits again.",
     };

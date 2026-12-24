@@ -3082,8 +3082,10 @@ function ago(ms: number): string {
 /** In the inbox, on a review someone is listening to (or any part of a
  *  group): a small mark, so you know which ones will answer. */
 function listeningMark(...rs: ReviewSummary[]): HTMLElement | "" {
-  if (!rs.some((r) => (r.presence?.listening ?? 0) > 0)) return "";
-  return h("span", { class: "review-listening", title: "Claude is listening: a note gets to it within seconds", "aria-label": "Claude is listening" }, h("i", { class: "presence-dot" }));
+  const r = rs.find((x) => (x.presence?.listening ?? 0) > 0);
+  const said = r ? presenceLine(r.presence, Date.now())?.text : undefined;
+  if (!said) return "";
+  return h("span", { class: "review-listening", title: `${said}: a note gets to it within seconds`, "aria-label": said }, h("i", { class: "presence-dot" }));
 }
 
 /** A delete is on its way; a second click waits for it. */

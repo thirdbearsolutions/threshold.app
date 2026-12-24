@@ -47,7 +47,8 @@
 # it is "Claude Code", and one file per session. Every command exits 5 once the reviewer has deleted the
 # review, and append will not write it back into being.
 #
-# Only POSIX sh, awk, wc, head, tail, od and date, plus osascript and
+# Only POSIX sh, awk, wc, head, tail, od, date, uname, kill, touch, mkdir
+# and cut, plus osascript and
 # shasum on a Mac (sha256sum elsewhere):
 # it runs on a Mac with nothing installed.
 
@@ -98,16 +99,17 @@ set_cursor() {
 # every look, so Threshold can tell a wait that is running (touched in the
 # last 15 seconds) from one that was killed. On the way out it removes its
 # file and writes <log>.watchers/left: when, and why ("read": it went to
-# act on something new; "timeout": its time limit ran out, and the next
-# wait follows; "stopped": anything else). The id is the session, so one
-# agent is one file however often it waits; with no session, host and pid.
+# act on a note from the reviewer; "elsewhere": wait-group went to act on
+# one in another part; "timeout": its time limit ran out, and the next
+# wait follows; "stopped": anything else). Each wait is its own file,
+# named by session (or host) and pid; Threshold counts sessions.
 safe() {
   printf '%s' "$1" | tr -c 'A-Za-z0-9._-' '_' | cut -c1-80
 }
 watch_host=$(safe "$(uname -n 2>/dev/null)")
 [ -n "$watch_host" ] || watch_host=host
 watch_session=$(safe "${CLAUDE_CODE_SESSION_ID:-}")
-if [ -n "$watch_session" ]; then watch_id=$watch_session; else watch_id="$watch_host-$$"; fi
+if [ -n "$watch_session" ]; then watch_id="$watch_session-$$"; else watch_id="$watch_host-$$"; fi
 watch_agent=${THRESHOLD_AGENT:-}
 [ -n "$watch_agent" ] || { [ -n "$watch_session" ] && watch_agent="Claude Code"; }
 # Plain printable text, with nothing that would need escaping in JSON.
@@ -128,20 +130,30 @@ watch() {
   # Never for a review that is gone, nor one being deleted.
   [ -f "$1" ] || return 0
   [ -d "$wd" ] || mkdir "$wd" 2>/dev/null || return 0
+  # Deleted while this was looking: leave nothing behind.
+  if [ ! -f "$1" ] || grep -q '^deleted' "$1.cursor" 2>/dev/null; then
+    rmdir "$wd" 2>/dev/null
+    return 0
+  fi
   # Files of waits on this machine that were killed without a word.
   for other in "$wd"/*.lock; do
     [ -f "$other" ] || continue
     [ "$other" = "$wf" ] && continue
     oh=$(sed -n 's/.*"host":"\([^"]*\)".*/\1/p' "$other" 2>/dev/null)
     op=$(sed -n 's/.*"pid":\([0-9][0-9]*\).*/\1/p' "$other" 2>/dev/null)
-    if [ "$oh" = "$watch_host" ] && [ -n "$op" ] && ! kill -0 "$op" 2>/dev/null; then
+    # Only a pid that is gone: one we may not signal (another user's)
+    # is still someone listening.
+    if [ "$oh" = "$watch_host" ] && [ -n "$op" ] && ! kill -0 "$op" 2>/dev/null \
+      && kill -0 "$op" 2>&1 | grep -qi 'no such'; then
       rm -f "$other"
     fi
   done
   extra=""
   [ -n "$watch_session" ] && extra="$extra,\"session\":\"$watch_session\""
   [ -n "$watch_agent" ] && extra="$extra,\"agent\":\"$watch_agent\""
-  printf '{"pid":%s,"host":"%s"%s,"started_at_ms":%s000,"command":"%s"}\n' "$$" "$watch_host" "$extra" "$(date +%s)" "$cmd" > "$wf" 2>/dev/null || return 0
+  # Whole or not at all, so Threshold never reads half of it.
+  printf '{"pid":%s,"host":"%s"%s,"started_at_ms":%s000,"command":"%s"}\n' "$$" "$watch_host" "$extra" "$(date +%s)" "$cmd" > "$wf.tmp" 2>/dev/null \
+    && mv "$wf.tmp" "$wf" 2>/dev/null || { rm -f "$wf.tmp"; return 0; }
   case "
 $watched
 " in
@@ -153,19 +165,18 @@ $wf
   esac
 }
 
-# On the way out, however it ends: remove this wait's files and say why
-# it went. A file another wait of the same session has taken over is left.
+# On the way out, however it ends: say why it went, then remove this
+# wait's files, so Threshold never sees neither.
 leave() {
   [ -n "$watched" ] || return 0
   old_ifs=$IFS
   IFS='
 '
   for wf in $watched; do
-    [ -f "$wf" ] && grep -q "\"pid\":$$," "$wf" 2>/dev/null || continue
-    rm -f "$wf"
+    [ -f "$wf" ] || continue
     wd=${wf%/*}
-    [ -d "$wd" ] || continue
-    # Gone to read one part of a group: the others it simply left.
+    # Gone to act on a note in one part of a group: busy with the group,
+    # not with the others.
     w=$why
     if [ "$w" = read ] && [ -n "$read_dirs" ]; then
       case "
@@ -174,14 +185,26 @@ $read_dirs
         *"
 $wd
 "*) ;;
-        *) w=stopped ;;
+        *) w=elsewhere ;;
       esac
     fi
     a=""
     [ -n "$watch_agent" ] && a=",\"agent\":\"$watch_agent\""
-    printf '{"at_ms":%s000,"why":"%s"%s}\n' "$(date +%s)" "$w" "$a" > "$wd/left.$$" 2>/dev/null && mv "$wd/left.$$" "$wd/left" 2>/dev/null
+    if [ -f "${wd%.watchers}" ]; then
+      printf '{"at_ms":%s000,"why":"%s"%s}\n' "$(date +%s)" "$w" "$a" > "$wd/left.$$" 2>/dev/null && mv "$wd/left.$$" "$wd/left" 2>/dev/null
+    fi
+    rm -f "$wf"
   done
   IFS=$old_ifs
+}
+
+# Whether the unread lines of log $1 hold something from the reviewer
+# other than a verdict: a note to act on.
+reviewer_spoke() {
+  rc=0
+  [ -f "$1.cursor" ] && rc=$(tr -dc '0-9' < "$1.cursor")
+  [ -n "$rc" ] || rc=0
+  awk -v c="$rc" 'NR>c && /^[{] *"seq": *[0-9]+, *"at_ms": *[0-9]+, *"from": *"human"/ && !/"kind": *"verdict"/ {f=1} END{exit !f}' "$1" 2>/dev/null
 }
 
 # An agent line starts the way every writer of the log starts one:
@@ -607,7 +630,9 @@ case "$cmd" in
     esac
     start=$(date +%s)
     trap leave EXIT
-    trap 'exit 130' INT TERM HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    trap 'exit 129' HUP
     while [ "$(unread_count "$(lines)")" -eq 0 ]; do
       # The reviewer deleted the review: no verdict is coming.
       [ -f "$log" ] || say_deleted
@@ -619,7 +644,9 @@ case "$cmd" in
       fi
       sleep 2
     done
-    why=read
+    # Gone to act on a note only if the reviewer wrote one: a verdict or
+    # Threshold's own lines say nothing about coming back.
+    if reviewer_spoke "$log"; then why=read; fi
     do_read
     ;;
   cursor)
@@ -767,7 +794,9 @@ case "$cmd" in
     stack_logs > /dev/null || exit 2
     start=$(date +%s)
     trap leave EXIT
-    trap 'exit 130' INT TERM HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    trap 'exit 129' HUP
     while :; do
       # The reviewer may delete this review, or the group and leave this.
       { [ -f "$log" ] && ! deleted; } || say_deleted
@@ -786,9 +815,11 @@ case "$cmd" in
           continue
         fi
         found=1
-        why=read
-        read_dirs="$read_dirs$f.watchers
+        if reviewer_spoke "$f"; then
+          why=read
+          read_dirs="$read_dirs$f.watchers
 "
+        fi
         IFS=$old_ifs
         echo "== $f ($(what "${entry%% *}"))"
         sh "$0" read "$f"
