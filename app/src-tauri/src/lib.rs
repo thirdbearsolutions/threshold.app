@@ -684,6 +684,27 @@ fn apart_parts(review: PathBuf) -> Vec<stack::Apart> {
     stack::members(&inbox(), &review).map(|m| stack::apart(&m)).unwrap_or_default()
 }
 
+/// Parts read with `review` whose starting point holds code no part
+/// shows. Off the UI thread, as with `apart_parts`.
+#[tauri::command(async)]
+fn hidden_parts(review: PathBuf) -> Vec<stack::Hidden> {
+    stack::members(&inbox(), &review).map(|m| stack::hidden(&m)).unwrap_or_default()
+}
+
+/// That code, to read: the part's starting point against git's own merge
+/// of the parts it joins, shown the way a cited commit is.
+#[tauri::command(async)]
+fn hidden_view(review: PathBuf, part: PathBuf) -> Result<cite::CommitView, String> {
+    let members = stack::members(&inbox(), &review)?;
+    let h = stack::hidden(&members).into_iter().find(|h| h.part == part).ok_or("that part's starting point no longer holds code outside the parts")?;
+    let diff = diff_at(&h.repo, false, None, Some(&threshold_core::Pin { base: h.merged.clone(), head: h.base.clone() }))?;
+    Ok(cite::CommitView {
+        cite: cite::CommitCite { oid: h.base.clone(), title: "Code in no part".into(), author: String::new(), date: String::new(), repo: None, parents: 0 },
+        body: format!("{} This is what the starting point has that merging the parts by themselves doesn't{}.", h.text, if h.conflicted { " (where git left a conflict in text, its markers are on the left, labelled with commit ids)" } else { "" }),
+        diff,
+    })
+}
+
 /// Send a note written while reading one layer of a stack to another
 /// layer of it. See [`stack::note_to_layer`].
 #[tauri::command]
@@ -2327,6 +2348,8 @@ pub fn run() {
             decide,
             approve_stack,
             apart_parts,
+            hidden_parts,
+            hidden_view,
             note_to_layer,
             session_events,
             load_bundle,

@@ -332,6 +332,13 @@ export const approveStack = (review: string, only: string[]) => invoke<ReviewSum
 /** A part that no longer starts from something it builds on, and why. */
 export interface Apart { part: string; text: string }
 export const apartParts = (review: string) => invoke<Apart[]>("apart_parts", { review });
+/** A part whose starting point merges parts beside it, and holds code
+ *  that merging them doesn't: code in no part's diff. */
+export interface Hidden { part: string; text: string; conflicted: boolean }
+export const hiddenParts = (review: string) => invoke<Hidden[]>("hidden_parts", { review });
+/** That code, as a diff to read: the part's starting point against git's
+ *  own merge of the parts it joins. */
+export const hiddenView = (review: string, part: string) => invoke<CommitView>("hidden_view", { review, part });
 /** Where a note written on one layer of a stack is about, when it is
  *  about a line. */
 export interface About { file: string; line: number; content: string | null }

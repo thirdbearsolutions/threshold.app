@@ -153,6 +153,19 @@ const handlers: Record<string, (a: any) => unknown> = {
   apart_parts: () => stackParam === "apart"
     ? [{ part: reviews[0].path, text: "This part no longer sits on “Add a storage client”." }]
     : [],
+  // ?stack=hidden: the middle part starts from a merge with code in it
+  // that no part's diff shows (the shape is a group's; the fixture's
+  // stack stands in for one).
+  hidden_parts: () => stackParam === "hidden"
+    ? [{ part: reviews[0].path, text: "“Move book covers into storage” starts from a merge of “Add a storage client” and “Add a placeholder cover” that isn't what git makes of them by itself. What it adds or takes away is in no part's diff.", conflicted: false }]
+    : [],
+  hidden_view: async () => {
+    await new Promise((r) => setTimeout(r, 200));
+    const f = files.slice(0, 1);
+    return { oid: "3f9e1c2b7a5d4c3b2a19087f6e5d4c3b2a190876", title: "Code in no part", author: "", date: "", repo: null, parents: 2,
+      body: "This is what the starting point has that merging the parts by themselves doesn't.",
+      diff: { files: f, summary: { ...summary, files_changed: f.length, lines_added: f.reduce((n, x) => n + x.additions, 0), lines_removed: f.reduce((n, x) => n + x.deletions, 0) }, source: null, pin: null, digest: "c1", repos: [] } };
+  },
   note_to_layer: (a) => {
     const to = reviews.find((r: any) => r.path === a.to) as any;
     if (!to || !to.stack) throw "that review is not a layer of this stack";

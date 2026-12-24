@@ -90,7 +90,7 @@ fn repos_of(log: &Path) -> Vec<(Option<String>, String)> {
 
 /// Run git in `repo`; its stdout, or `None` for any failure. A citation
 /// that doesn't resolve is plain text, not an error.
-fn git_quiet(repo: &str, args: &[&str]) -> Option<String> {
+pub(crate) fn git_quiet(repo: &str, args: &[&str]) -> Option<String> {
     let out = git_command().arg("-C").arg(repo).args(args).output().ok()?;
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
