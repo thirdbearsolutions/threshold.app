@@ -1,7 +1,8 @@
 // Which messages make up a conversation. Shared by the phone and its
 // tests; the desktop and the server group threads the same way.
 
-import type { AckState, SessionEvent } from "./api";
+import type { AckState, Presence, SessionEvent } from "./api";
+import { unheardText } from "./presence.ts";
 
 /** Every message in the thread rooted at `root`, root first.
  *
@@ -233,12 +234,19 @@ export function pendingShort(p: { text: string; state: AckState | "unseen" | nul
 }
 
 /** What to say under a thread that is waiting on Claude, from where
- *  Claude has got with the reviewer's latest message in it. */
-export function pendingText(events: SessionEvent[], last: SessionEvent | undefined, now: number): { text: string; state: AckState | "unseen" | null } {
+ *  Claude has got with the reviewer's latest message in it, and, when the
+ *  review says, whether anyone is listening for it. */
+export function pendingText(events: SessionEvent[], last: SessionEvent | undefined, now: number, presence?: Presence | null): { text: string; state: AckState | "unseen" | null } {
   const state = last ? ackOf(events, last.seq) : null;
   if (state === "working") return { text: "⋯ Claude is working on it", state };
   if (state === "seen") return { text: "👀 Claude has picked this up", state };
   if (state === "done") return { text: "✓ Claude says it has dealt with this", state };
+  // Known rather than guessed: nobody is waiting on the review, so say at
+  // once that the note waits, instead of after a minute.
+  const unheard = last && last.from === "human" && last.kind === "note" ? unheardText(presence, now) : null;
+  if (unheard) return { text: unheard.text, state: unheard.away ? "unseen" : null };
+  // Someone is listening: it will see the note within seconds.
+  if (presence && presence.listening > 0) return { text: "waiting for Claude…", state: null };
   if (last && looksUnwatched(events, last, now)) return { text: `Claude hasn't picked this up in over a minute. ${STOPPED}`, state: "unseen" };
   // Claude never acks here, so nothing says whether it read the note: an
   // older skill, or an agent that handed the review over and stopped.
@@ -278,7 +286,10 @@ function quietTooLong(events: SessionEvent[], last: SessionEvent, now: number): 
 /** When the next of the reviewer's notes will look unwatched, or (where
  *  Claude never acks) will have waited a minute, if one will: the moment
  *  to look again. */
-export function unseenDue(events: SessionEvent[], now: number): number | null {
+export function unseenDue(events: SessionEvent[], now: number, presence?: Presence | null): number | null {
+  // Who is listening is known: nothing turns with time but the wording,
+  // and a change in who is listening arrives on its own.
+  if (presence) return null;
   const acking = acksInUse(events);
   if (acking && busy(events)) return null;
   let due: number | null = null;

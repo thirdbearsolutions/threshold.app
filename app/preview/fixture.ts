@@ -349,6 +349,22 @@ export const reviews = [
   { path: "2026-10-27-110500-stacks.jsonl", title: "Bump Django to 5.2", repo: REPO, revision: rev, decided: true, last_at_ms: t - 90_000_000, events: 5, spoken: 4, archived: false },
 ];
 
+// ?presence=listening|two|busy|away: who is listening to the review, as
+// its agents' waits say. The second review always has someone listening,
+// to see the inbox's mark beside one that doesn't.
+const presenceParam = typeof location !== "undefined" ? new URLSearchParams(location.search).get("presence") : null;
+if (presenceParam !== null) {
+  const left = (why: string, ago: number) => ({ listening: 0, agents: [], left_at_ms: Date.now() - ago, left_because: why });
+  Object.assign(reviews[0], {
+    presence:
+      presenceParam === "two" ? { listening: 2, agents: ["Claude Code"], left_at_ms: null, left_because: null }
+      : presenceParam === "busy" ? left("read", 40_000)
+      : presenceParam === "away" ? left("stopped", 4 * 60_000)
+      : { listening: 1, agents: ["Claude Code"], left_at_ms: null, left_because: null },
+  });
+  Object.assign(reviews[1], { presence: { listening: 1, agents: ["Claude Code"], left_at_ms: null, left_because: null } });
+}
+
 // ?resent: the reviewer rejected the first version, and Claude reworked
 // it and re-sent the review in place. The settled thread and the old
 // flags go into the history; the unanswered question (9) stays in view.

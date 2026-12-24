@@ -1930,9 +1930,22 @@ fn watch(app: AppHandle) {
         // A cheap fingerprint of the inbox: enough to notice a review
         // arriving, being decided, or gaining events.
         let reviews = threshold_core::list_reviews(&inbox());
+        // Watchers that stopped without tidying up, now and then: what
+        // they leave says only when they went, which `sweep` keeps.
+        if tick % 15 == 0 {
+            let now = std::time::SystemTime::now();
+            for r in reviews.iter().filter(|r| r.presence.is_some()) {
+                threshold_core::watchers::sweep(&r.path, now);
+            }
+        }
+        // Who is listening is part of it: an agent starting or stopping
+        // its wait changes what the inbox and the open review say.
         let fingerprint: String = reviews
             .iter()
-            .map(|r| format!("{}:{}:{}:{};", r.path.display(), r.events, r.decided, r.archived))
+            .map(|r| {
+                let p = r.presence.as_ref().map(|p| format!("{}/{:?}/{:?}", p.listening, p.left_at_ms, p.left_because)).unwrap_or_default();
+                format!("{}:{}:{}:{}:{p};", r.path.display(), r.events, r.decided, r.archived)
+            })
             .collect();
         for r in &reviews {
             if seen_counts.insert(r.path.clone(), r.events) != Some(r.events) {

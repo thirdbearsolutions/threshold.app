@@ -2,7 +2,7 @@
 // the review itself (brief, narrative, threads, verdict). Also reviews a
 // repo's working tree, staged or revision diff directly. No framework.
 
-import type { BundlePayload, Pairing, PhoneStatus, UiPlace, Update, Chapter, ChapterState, Decision, DiffFile, DiffSize, HunkRef, LineAnchor, Mark, NotificationTarget, Pin, Place, ReviewSummary, DiffFacts, SessionEvent, Verdict } from "./api";
+import type { BundlePayload, Pairing, PhoneStatus, UiPlace, Update, Chapter, ChapterState, Decision, DiffFile, DiffSize, HunkRef, LineAnchor, Mark, NotificationTarget, Pin, Place, Presence, ReviewSummary, DiffFacts, SessionEvent, Verdict } from "./api";
 import { attachmentsLabel, brokenLabel, isVideo, stepIndex } from "./media";
 import { pinState, revisionLabel, reposLabel, shortName, type RepoView } from "./repos";
 import { activeReview, chapterStates, decide, hasSession, loadPlace, savePlace, initialRepo, initialRevision, lineAnchors, listDecisions, listReviews, fileText, loadBundle, loadDiff, markChapter, nativeNotifications, notify, openReview, phonePairing, phoneRevoke, phoneStatus, pickRepoFolder, postNote, reviewRepo, reviewSizes, sessionEvents, setArchived, deleteReview, fileImage, updateReady, restartForUpdate, approveStack, apartParts, type Apart, hiddenParts, hiddenView, type Hidden, noteToLayer, type About, skillStatus, installSkill, revealSkill, startSample, isSample, openExternal, resolveThread, answerQuestion, saveAttachment, attachmentImage, citeCommits, citeCode, commitView, githubRemote, githubIssue, type CommitView, type Attachment, type SkillStatus, itemContent, markItem, revealItem, type ItemContent, type Spot } from "./api";
@@ -12,6 +12,7 @@ import { listen } from "@tauri-apps/api/event";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { gapsAround, layout, open as openGap, sizeOf, spanOf, STEP, type Gap, type Opened } from "./context";
 import { DraftMemory } from "./drafts";
+import { presenceLine } from "./presence";
 import { ACK_MARK, ALIVE_ONLY, BRING_BACK, ackOf, pendingShort, firstUnread, openThreads, pendingText, unseenDue, repeatedFlags, resolutionOf, splitAtRestart } from "./threads";
 import { arrange, collapseStacks, firstToRead, layerLabel, numberingProblems, projectName, projectsIn, setAside, type InboxView } from "./inbox";
 import { conditions, edges, groupFor, leaves, links, names, nextPart, partState, partsAbove, partsOn, pathTo, readable, tally, type Group, type Node as GroupPart } from "./group";
@@ -3105,6 +3106,15 @@ function ago(ms: number): string {
   return `${Math.round(s / 86400)}d ago`;
 }
 
+/** In the inbox, on a review someone is listening to (or any part of a
+ *  group): a small mark, so you know which ones will answer. */
+function listeningMark(...rs: ReviewSummary[]): HTMLElement | "" {
+  const r = rs.find((x) => (x.presence?.listening ?? 0) > 0);
+  const said = r ? presenceLine(r.presence, Date.now())?.text : undefined;
+  if (!said) return "";
+  return h("span", { class: "review-listening", title: `${said}: a note gets to it within seconds`, "aria-label": said }, h("i", { class: "presence-dot" }));
+}
+
 /** A delete is on its way; a second click waits for it. */
 let deleting = false;
 
@@ -3692,6 +3702,7 @@ function renderInbox(): HTMLElement {
             h("span", { class: "review-layers", text: g ? tally(g, layers) : "Nothing to review" }),
             entry.repo && grouping !== "project" ? h("span", { class: "review-repo", text: projectName(entry.repo) }) : "",
             h("span", { class: "review-age", text: ago(entry.last_at_ms) }),
+            listeningMark(entry, ...layers),
           ),
           g ? h("div", { class: "part-dots", role: "img", "aria-label": layers.map((r) => `${r.title}: ${partState(g, r).text || "to review"}`).join("; ") }, ...layers.map((r) => h("i", { class: `part-dot ${partState(g, r).kind}`, title: [r.title, partState(g, r).text].filter(Boolean).join(": ") }))) : "",
           !entry.decided && sized.length
@@ -3728,6 +3739,7 @@ function renderInbox(): HTMLElement {
           reposLabel(r.repos) && grouping !== "project" ? h("span", { class: "review-repo", title: "One review across these repositories", text: reposLabel(r.repos) }) : "",
           r.revision ? h("span", { class: "review-rev", text: r.revision }) : "",
           h("span", { class: "review-age", text: ago(r.last_at_ms) }),
+          listeningMark(r),
         ),
         // Only for what is waiting: the size is for budgeting the read.
         !r.decided && !r.archived && state.sizes[r.path]
@@ -4185,7 +4197,7 @@ function alongsideRows(): HTMLElement[] {
           "span",
           { class: "toc-body" },
           h("span", { class: "toc-label", text: `${e.ask}: ${askedAbout(e)}` }),
-          h("span", { class: "toc-meta" }, h("span", { text: last.from === "agent" ? "Claude replied" : pendingShort(pendingText(state.events, e, Date.now())) })),
+          h("span", { class: "toc-meta" }, h("span", { text: last.from === "agent" ? "Claude replied" : pendingShort(pendingText(state.events, e, Date.now(), openPresence())) })),
         ),
       );
     }),
@@ -5050,11 +5062,25 @@ function ackMark(e: SessionEvent): HTMLElement | "" {
   return h("span", { class: `ack-mark ${st}`, title: `Claude: ${m.word}`, text: `${m.glyph} ${m.word}` });
 }
 
+/** Who is listening to the open review, as its watchers' files say:
+ *  null when no agent's wait has ever said. */
+function openPresence(): Presence | null {
+  return state.reviews.find((r) => r.path === state.activeReview)?.presence ?? null;
+}
+
+/** Whether anyone is listening to the open review, for the head of its
+ *  conversation: the thing to know before writing a note. */
+function presencePill(): HTMLElement | "" {
+  const line = presenceLine(openPresence(), Date.now());
+  if (!line) return "";
+  return h("div", { class: `presence presence-${line.state}`, title: line.title }, h("i", { class: "presence-dot" }), line.text);
+}
+
 /** Under a thread that is waiting on Claude: whether Claude has seen the
  *  reviewer's latest message, is working on it, or hasn't picked it up. */
 function pendingNote(root: number, tag: "div" | "span" = "div"): HTMLElement {
   const t = threadOf(root);
-  const p = pendingText(state.events, t[t.length - 1], Date.now());
+  const p = pendingText(state.events, t[t.length - 1], Date.now(), openPresence());
   return h(tag, { class: `note-pending${p.state ? ` ack-${p.state}` : ""}`, text: p.text, title: p.state === null || p.state === "seen" || p.state === "working" ? `${ALIVE_ONLY} ${BRING_BACK}` : undefined });
 }
 
@@ -5794,6 +5820,7 @@ function renderChannel(): HTMLElement {
     h(
       "div",
       { class: "chat-foot" },
+      presencePill(),
       composer("global", `Message Claude about ${about}…`, 2, () => void submitNote("global", inside ? { chapter: inside } : {}), () => (document.activeElement as HTMLElement | null)?.blur()),
       layerPicker("global"),
     ),
@@ -6163,7 +6190,9 @@ function scheduleUnseen(): void {
   if (unseenTimer) clearTimeout(unseenTimer);
   unseenTimer = null;
   const now = Date.now();
-  const due = unseenDue(state.events, now);
+  const presence = openPresence();
+  // "Stopped listening 4 min ago" counts up by itself.
+  const due = presence && !presence.listening && presence.left_at_ms ? now + 60_000 : unseenDue(state.events, now, presence);
   if (due != null) unseenTimer = setTimeout(() => { unseenTimer = null; render(); }, Math.max(250, due - now + 50));
 }
 

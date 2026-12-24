@@ -368,6 +368,18 @@ Threshold reporting on a revision you pushed), and prints it the way
 `read` does. A line that arrived before the wait started counts, so it
 returns at once. Your own writes never wake it.
 
+**Threshold shows that you're listening.** While `wait` (or
+`wait-group`) runs, it keeps a file for you in `<log>.watchers/` beside
+the log, and the reviewer sees "Claude is listening". When it returns,
+it removes the file and records why: to read something new, or because
+its time limit ran out. If it is killed, the file goes stale within 15
+seconds. So the reviewer sees "Claude stopped listening" whenever no
+`wait` is running: between dealing with a note and the next `wait`,
+that is true, and it is why you start the next one promptly. With
+`CLAUDE_CODE_SESSION_ID` set, the file is named by your session;
+otherwise by host and process. Set `THRESHOLD_AGENT` to name yourself
+there if you aren't Claude Code. You don't manage these files.
+
 **If you won't be waiting**, because the user said not to or your
 session is ending, say so in chat before you stop: see *Say when you
 stop watching* under Gotchas.

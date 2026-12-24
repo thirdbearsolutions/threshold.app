@@ -313,3 +313,10 @@ button.push-row { border-left: 4px solid var(--machine); }
 /* Four actions on a card: each keeps its words on one line, and the row wraps. */
 .card-actions { flex-wrap: wrap; }
 .card-actions button { white-space: nowrap; }
+
+/* Who is listening to a review, as the Mac shows it. */
+.presence { margin: 12px 16px 0; font-size: 13px; color: var(--muted, #888); }
+.presence::before { content: "●"; margin-right: 6px; }
+.presence-listening::before, .row-listening { color: #2f9e5b; }
+.presence-away { color: #d08a1a; }
+.row-listening { display: block; font-size: 12px; margin-top: 2px; }
