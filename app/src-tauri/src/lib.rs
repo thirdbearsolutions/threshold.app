@@ -698,10 +698,9 @@ fn hidden_view(review: PathBuf, part: PathBuf) -> Result<cite::CommitView, Strin
     let members = stack::members(&inbox(), &review)?;
     let h = stack::hidden(&members).into_iter().find(|h| h.part == part).ok_or("that part's starting point no longer holds code outside the parts")?;
     let diff = diff_at(&h.repo, false, None, Some(&threshold_core::Pin { base: h.merged.clone(), head: h.base.clone() }))?;
-    let parents = cite::git_quiet(&h.repo, &["rev-list", "--parents", "-n", "1", &h.base]).map(|l| l.split_whitespace().count().saturating_sub(1)).unwrap_or(0);
     Ok(cite::CommitView {
-        cite: cite::CommitCite { oid: h.base.clone(), title: "Code in no part".into(), author: String::new(), date: String::new(), repo: None, parents },
-        body: format!("{} This is what the starting point has that merging the parts by themselves doesn't{}.", h.text, if h.conflicted { " (where git left a conflict, its markers are on the left, labelled with the parts' commits)" } else { "" }),
+        cite: cite::CommitCite { oid: h.base.clone(), title: "Code in no part".into(), author: String::new(), date: String::new(), repo: None, parents: 0 },
+        body: format!("{} This is what the starting point has that merging the parts by themselves doesn't{}.", h.text, if h.conflicted { " (where git left a conflict in text, its markers are on the left, labelled with commit ids)" } else { "" }),
         diff,
     })
 }

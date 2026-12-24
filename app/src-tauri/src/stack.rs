@@ -134,8 +134,14 @@ pub(crate) fn hidden(members: &[Member]) -> Vec<Hidden> {
         });
         let mut heads: Vec<String> = tips.iter().map(|(_, h)| h.to_string()).collect();
         if let Some(gb) = group_base {
-            let extra: Vec<String> = outside(repo, &pin.base, &heads).into_iter().filter(|p| contains(repo, &gb, p)).collect();
-            heads.extend(extra);
+            let mut extra: Vec<String> = outside(repo, &pin.base, &heads);
+            // A join begun from a newer main, rather than merging it in.
+            if let Some(mb) = git_line(repo, &["merge-base", &pin.base, &gb]) {
+                if !heads.iter().any(|t| t == &mb || contains(repo, t, &mb)) && !extra.contains(&mb) {
+                    extra.push(mb);
+                }
+            }
+            heads.extend(extra.into_iter().filter(|p| contains(repo, &gb, p)));
         }
         let Some((merged, conflicted)) = merged_tree(repo, &heads) else { continue };
         let Some(base_tree) = git_line(repo, &["rev-parse", "--verify", "--quiet", &format!("{}^{{tree}}", pin.base)]) else { continue };
@@ -207,14 +213,13 @@ fn merged_tree(repo: &str, heads: &[String]) -> Option<(String, bool)> {
     let mut conflicted = false;
     let mut tree = String::new();
     for (i, h) in heads.iter().enumerate().skip(1) {
-        let Some((t, c)) = merge(&acc, h) else {
-            KNOWN.lock().unwrap().insert(key, None);
-            return None;
-        };
+        // A failure isn't remembered: a lock or a fetch may clear it.
+        let Some((t, c)) = merge(&acc, h) else { return None };
         conflicted |= c;
         tree = t;
         if i + 1 < heads.len() {
-            acc = git_line(repo, &["commit-tree", &tree, "-p", &acc, "-p", h, "-m", "threshold: parts merged"])?;
+            // Named, since a repo may have no identity configured.
+            acc = git_line(repo, &["-c", "user.name=Threshold", "-c", "user.email=threshold@localhost", "commit-tree", &tree, "-p", &acc, "-p", h, "-m", "threshold: parts merged"])?;
         }
     }
     let got = Some((tree, conflicted));
@@ -279,9 +284,15 @@ pub(crate) fn approve_all(dir: &Path, decisions: &Path, review: &Path, only: Opt
         return Err(a.text);
     }
     // Approving all at once is the one way to approve without having
-    // looked: not over code no part shows.
-    if let Some(h) = hidden(&all).into_iter().find(|h| plan.iter().any(|(p, ..)| p == &h.part)) {
-        return Err(format!("{} Read it on that part's page, then approve the part on its own.", h.text));
+    // looked: a part over code no part shows is left for the reviewer to
+    // read and approve on its own.
+    let unseen = hidden(&all);
+    let left_out = unseen.iter().find(|h| plan.iter().any(|(p, ..)| p == &h.part)).map(|h| h.text.clone());
+    plan.retain(|(p, ..)| !unseen.iter().any(|h| &h.part == p));
+    if plan.is_empty() {
+        if let Some(t) = left_out {
+            return Err(format!("{t} Read it on that part's page, then approve the part on its own."));
+        }
     }
     if plan.is_empty() {
         return Err("nothing here is waiting for a verdict that can be given now".into());
@@ -567,10 +578,12 @@ mod tests {
         assert_eq!(found[0].part, at("last"));
         assert!(!found[0].conflicted);
         assert!(found[0].text.starts_with("“last” starts from a merge of “left” and “right” that isn't what git makes"), "{}", found[0].text);
-        // Approving everything at once would approve it unread.
+        // Approving everything at once leaves it for the reviewer to read.
+        approve_all(&dir, &tmp.path().join("d.json"), &at("whole"), None).unwrap();
+        let got: Vec<usize> = ["first", "left", "right", "last"].iter().map(|n| verdicts(&at(n)).len()).collect();
+        assert_eq!(got, [1, 1, 1, 0]);
         let e = approve_all(&dir, &tmp.path().join("d.json"), &at("whole"), None).unwrap_err();
         assert!(e.contains("approve the part on its own"), "{e}");
-        assert!(verdicts(&at("first")).is_empty(), "nothing approved");
         // The agent is told too.
         assert!(group_problems(&dir, &at("whole")).iter().any(|p| p.contains("Stack one part on the other")));
         // And the reviewer can read exactly that code.
@@ -595,6 +608,40 @@ mod tests {
         });
         let at = |n: &str| dir.join(format!("{n}.jsonl"));
         assert!(hidden(&members(&dir, &at("whole")).unwrap()).is_empty());
+    }
+
+    #[test]
+    fn a_join_begun_from_a_newer_main_is_not_code_in_no_part() {
+        let (_tmp, dir) = group_joined(|_, _| {}, |repo| {
+            git(repo, &["checkout", "-q", "main"]);
+            std::fs::write(repo.join("hotfix"), "fixed on main\n").unwrap();
+            git(repo, &["add", "."]);
+            git(repo, &["commit", "-qm", "hotfix"]);
+            git(repo, &["branch", "-qD", "both"]);
+            git(repo, &["checkout", "-qb", "both", "main"]);
+            git(repo, &["merge", "-q", "--no-edit", "left", "right"]);
+        });
+        let at = |n: &str| dir.join(format!("{n}.jsonl"));
+        assert!(hidden(&members(&dir, &at("whole")).unwrap()).is_empty());
+    }
+
+    #[test]
+    fn a_branch_merged_alongside_the_parts_is_found_with_no_identity_configured() {
+        let (_tmp, dir) = group_joined(|_, _| {}, |repo| {
+            git(repo, &["checkout", "-qb", "mid", "first"]);
+            std::fs::write(repo.join("mid"), "mid\n").unwrap();
+            git(repo, &["add", "."]);
+            git(repo, &["commit", "-qm", "mid"]);
+            git(repo, &["checkout", "-q", "both"]);
+            git(repo, &["merge", "-q", "--no-edit", "right", "mid"]);
+            git(repo, &["config", "--unset", "user.name"]);
+            git(repo, &["config", "--unset", "user.email"]);
+        });
+        let at = |n: &str| dir.join(format!("{n}.jsonl"));
+        // mid isn't a part, and isn't on main: code in no part, found
+        // with no git identity configured.
+        let found = hidden(&members(&dir, &at("whole")).unwrap());
+        assert_eq!(found.len(), 1, "{found:?}");
     }
 
     #[test]

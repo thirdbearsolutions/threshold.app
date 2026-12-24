@@ -3544,22 +3544,26 @@ function renderGroupActions(g: Group): HTMLElement {
       nextButton(g, null),
     );
   }
+  // A part over code no part shows is approved on its own, once read.
+  const unseen = open.filter((r) => state.hidden.some((x) => x.part === r.path));
+  const together = open.filter((r) => !unseen.includes(r));
   const why = !g.own && wholeRevision(g) !== state.revision ? "Still loading these as they stand."
     : state.apart.some((a) => open.some((r) => r.path === a.part)) ? "Some parts no longer fit together."
-    : state.hidden.some((x) => open.some((r) => r.path === x.part)) ? "Some code is in no part: read it on that part's page, then approve that part on its own." : open.some((r) => !r.pin && !r.repos?.length) ? "Still being pinned; a few seconds." : "";
+    : !together.length ? "Some code is in no part: read it on that part's page, then approve that part on its own." : open.some((r) => !r.pin && !r.repos?.length) ? "Still being pinned; a few seconds." : "";
   const cancel = () => { state.confirmApproveAll = false; render(); document.querySelector<HTMLElement>(".approve-all")?.focus(); };
-  const label = open.length === 1 ? "Approve the last one" : `Approve all ${open.length}`;
+  const label = together.length === 1 ? (unseen.length ? "Approve the other one" : "Approve the last one") : unseen.length ? `Approve the other ${together.length}` : `Approve all ${together.length}`;
   if (state.confirmApproveAll && !why) {
     return h(
       "div",
       { class: "action-bar approve-all-confirm", role: "group", "aria-label": label, onKeyDown: (e) => { if ((e as KeyboardEvent).key === "Escape") { e.preventDefault(); e.stopPropagation(); cancel(); } } },
-      h("p", { text: `Approve ${open.length === 1 ? "this" : `these ${open.length}`}, as they stand now?` }),
-      h("ul", {}, ...open.map((r) => h("li", { text: layerLabel(r) }))),
+      h("p", { text: `Approve ${together.length === 1 ? "this" : `these ${together.length}`}, as they stand now?` }),
+      h("ul", {}, ...together.map((r) => h("li", { text: layerLabel(r) }))),
+      unseen.length ? h("p", { class: "part-note", text: `Not ${unseen.map(layerLabel).join(", ")}: some code it starts from is in no part. Read it on its page and approve it on its own.` }) : "",
       h(
         "div",
         { class: "action-row" },
         h("button", { class: "btn approve-all-cancel", text: "Cancel", onClick: cancel }),
-        h("button", { class: "btn primary", text: label, disabled: state.submitting, onClick: () => void approveAll(open) }),
+        h("button", { class: "btn primary", text: label, disabled: state.submitting, onClick: () => void approveAll(together) }),
       ),
     );
   }
@@ -3567,7 +3571,8 @@ function renderGroupActions(g: Group): HTMLElement {
     "div",
     { class: "action-bar" },
     h("p", { class: "part-note", text: `${tally(g, all)}.${held ? ` ${held} held back by a rejection.` : ""}` }),
-    why ? h("p", { class: "part-note link", text: state.hidden.some((x) => open.some((r) => r.path === x.part)) && why.startsWith("Some code") ? why : `${why} Read them one by one, or wait to approve them together.` }) : "",
+    why ? h("p", { class: "part-note link", text: !together.length && unseen.length ? why : `${why} Read them one by one, or wait to approve them together.` }) : "",
+    !why && unseen.length ? h("p", { class: "part-note link", text: `${unseen.map(layerLabel).join(", ")} starts from code no part shows: approve it on its own, once you've read it.` }) : "",
     h(
       "div",
       { class: "action-row" },
