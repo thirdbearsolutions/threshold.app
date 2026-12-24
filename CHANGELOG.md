@@ -6,8 +6,8 @@ What changed in Threshold, newest first, for anyone deciding whether to update.
 
 ### Added
 
-- When a change comes as parts side by side, you now see any code hidden in the merge that joins them. If that merge holds more than git makes of the parts on its own, such as a conflict fitted together by hand, the group's page says some code is in no part, and **Read it** shows that code. **Approve all** leaves that part for you to approve on its own.
-- You can now tell whether anything will answer before you write a note. A review's conversation says "Claude is listening" while your agent waits on it, or "Claude stopped listening 4 min ago" once it has gone, and the inbox marks reviews someone is listening to. Your phone shows the same. Reinstall the threshold-review skill.
+- When a change arrives as several reviews, two built separately and a third on a merge of them, you now see code written in that merge, such as a conflict resolved by hand. No review's diff shows it. The third review warns you, and **Read it** shows that code. **Approve all** leaves that review for you to approve yourself.
+- Before you write a note, you can now see whether your agent will answer. Above the message box: "Claude is listening" while it waits on the review, or "Claude stopped listening 4 min ago": a note then waits until you resume the agent's session. Reinstall the threshold-review skill in your agent to turn this on.
 
 ## 2026-12-23
 
