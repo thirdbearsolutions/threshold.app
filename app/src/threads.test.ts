@@ -273,3 +273,18 @@ test("a settled question's new comment is where it lands, not its title", () => 
   assert.equal(firstUnread(thread, 0), 2);
   assert.equal(firstUnread(thread, 0, true), 3);
 });
+
+test("with presence known, a note nobody is listening for says so at once", () => {
+  const events = [ev(1, { kind: "brief" }), ev(2, { from: "human", kind: "note", text: "why?", at_ms: 1000 })];
+  const away = { listening: 0, agents: [], left_at_ms: 0 + 1, left_because: "stopped" as const };
+  const p = pendingText(events, events[1], 2000, away);
+  assert.equal(p.state, "unseen");
+  assert.match(p.text, /^Nobody is listening/);
+  const here = { listening: 1, agents: [], left_at_ms: null, left_because: null };
+  // Listening: no guess, however long it has been.
+  assert.deepEqual(pendingText(events, events[1], 1000 + 10 * UNSEEN_AFTER_MS, here), { text: "waiting for Claude…", state: null });
+  assert.equal(unseenDue(events, 1500, here), null);
+  // Picked up: that wins over who is listening.
+  const acked = [...events, ev(3, { kind: "ack", state: "seen", of: [2] })];
+  assert.equal(pendingText(acked, events[1], 2000, away).state, "seen");
+});

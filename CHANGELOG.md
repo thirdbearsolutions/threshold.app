@@ -2,6 +2,12 @@
 
 What changed in Threshold, newest first, for anyone deciding whether to update.
 
+## 2026-12-24
+
+### Added
+
+- You can now tell whether anything will answer before you write a note. A review's conversation says "Claude is listening" while your agent waits on it, or "Claude stopped listening 4 min ago" once it has gone, and the inbox marks reviews someone is listening to. Your phone shows the same. Reinstall the threshold-review skill.
+
 ## 2026-12-23
 
 ### Fixed

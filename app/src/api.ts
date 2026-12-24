@@ -209,6 +209,18 @@ export interface GroupShape {
   problems: string[];
 }
 
+/** Who is listening to a review: agents' waits keep a file beside the log
+ *  while they run. See presence.ts. */
+export interface Presence {
+  /** Waits running now. 0 when nobody is listening. */
+  listening: number;
+  /** The names they gave, once each. */
+  agents: string[];
+  /** With nobody listening: when the last one stopped, and why. */
+  left_at_ms: number | null;
+  left_because: "read" | "elsewhere" | "timeout" | "stopped" | null;
+}
+
 export interface ReviewSummary {
   path: string;
   title: string;
@@ -237,6 +249,9 @@ export interface ReviewSummary {
   in_group?: string | null;
   /** The log of the group this review was split into. */
   split_into?: string | null;
+  /** Who is listening to it now, or when the last of them stopped; null
+   *  when no agent's wait has ever said (an older skill, or no agent). */
+  presence?: Presence | null;
   /** Filled in by the inbox for the one entry that stands for a stack:
    *  its layers, bottom first. Never sent by the backend. */
   layers?: ReviewSummary[];

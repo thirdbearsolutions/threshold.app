@@ -16,6 +16,7 @@ import { changesOf, isMarkdown, proseText, renderMarkdown, renderProse, renderPr
 import { linkAction } from "../src/links";
 import { foldUnchanged } from "../src/mdfold";
 import { repeatedFlags, splitAtRestart, threadOf } from "../src/threads";
+import { presenceLine } from "../src/presence";
 import { currentDiagnostics } from "../src/diagnostics";
 import { pinState } from "../src/repos";
 
@@ -1207,6 +1208,7 @@ function renderInbox(): HTMLElement {
       { class: `row${r.decided ? " decided" : ""}`, "data-anchor": r.name, onClick: () => void go("inbox", r.name) },
       h("span", { class: "row-title", text: r.title }),
       h("span", { class: "row-meta muted", text: [r.project, r.revision && shortRevision(r.revision), ago(r.last_at_ms)].filter(Boolean).join(" · ") }),
+      r.presence?.listening ? h("span", { class: "row-listening", text: `● ${presenceLine(r.presence, Date.now())?.text ?? ""}` }) : "",
     );
   return h(
     "main",
@@ -1219,11 +1221,19 @@ function renderInbox(): HTMLElement {
   );
 }
 
+/** Whether anyone is listening to this review, as the Mac says it: the
+ *  thing to know before asking Claude something. */
+function presenceRow(name: string): HTMLElement | "" {
+  const line = presenceLine(state.reviews.find((x) => x.name === name)?.presence, Date.now());
+  return line ? h("p", { class: `presence presence-${line.state}`, title: line.title, text: line.text }) : "";
+}
+
 function renderThreads(r: Review): HTMLElement {
   const rs = roots(r.events).slice().reverse();
   return h(
     "main",
     { class: "threads", "data-keep": `threads:${r.name}` },
+    presenceRow(r.name),
     h("button", { class: "new-note", text: "+ Ask Claude something", onClick: () => openSheet({ kind: "note", title: "To Claude", at: {} }) }),
     ...(rs.length
       ? rs.map((e) => {

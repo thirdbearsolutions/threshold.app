@@ -222,6 +222,8 @@ struct ReviewRow {
     decided: bool,
     archived: bool,
     last_at_ms: u64,
+    /// Who is listening to it, as the Mac shows it.
+    presence: Option<threshold_core::Presence>,
 }
 
 async fn reviews(_: Paired, State(ctx): State<Ctx>) -> ApiResult<Vec<ReviewRow>> {
@@ -242,6 +244,7 @@ async fn reviews(_: Paired, State(ctx): State<Ctx>) -> ApiResult<Vec<ReviewRow>>
                     decided: r.decided,
                     archived: r.archived,
                     last_at_ms: r.last_at_ms,
+                    presence: r.presence,
                 })
             })
             .collect())
