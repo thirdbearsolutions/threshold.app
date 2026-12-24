@@ -6,7 +6,7 @@ What changed in Threshold, newest first, for anyone deciding whether to update.
 
 ### Added
 
-- When a change arrives as several reviews, two built separately and a third on a merge of them, you now see code written in that merge, such as a conflict resolved by hand. No review's diff shows it. The third review warns you, and **Read it** shows that code. **Approve all** leaves that review for you to approve yourself.
+- When a change arrives as several reviews, two built separately and a third on a merge of them, you now see code written in that merge, such as a conflict resolved by hand. No review's diff shows it. The third review warns you, and **Read it** shows that code. **Approve all** leaves that review to you.
 - Before you write a note, you can now see whether your agent will answer. Above the message box: "Claude is listening" while it waits on the review, or "Claude stopped listening 4 min ago": a note then waits until you resume the agent's session. Reinstall the threshold-review skill in your agent to turn this on.
 
 ## 2026-12-23
