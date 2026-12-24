@@ -157,7 +157,7 @@ const handlers: Record<string, (a: any) => unknown> = {
   // that no part's diff shows (the shape is a group's; the fixture's
   // stack stands in for one).
   hidden_parts: () => stackParam === "hidden"
-    ? [{ part: reviews[0].path, text: "“Move book covers into storage” starts from a merge of “Add a storage client” and “Add a placeholder cover” that has code in it git's own merge doesn't. That code is in no part's diff.", conflicted: false }]
+    ? [{ part: reviews[0].path, text: "“Move book covers into storage” starts from a merge of “Add a storage client” and “Add a placeholder cover” that isn't what git makes of them by itself. What it adds or takes away is in no part's diff.", conflicted: false }]
     : [],
   hidden_view: async () => {
     await new Promise((r) => setTimeout(r, 200));

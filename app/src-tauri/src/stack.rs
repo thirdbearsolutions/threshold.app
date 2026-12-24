@@ -124,7 +124,20 @@ pub(crate) fn hidden(members: &[Member]) -> Vec<Hidden> {
         if tips.len() < 2 || tips.iter().any(|(_, h)| !contains(repo, &pin.base, h)) {
             continue;
         }
-        let Some((merged, conflicted)) = merged_tree(repo, &tips.iter().map(|(_, h)| h.to_string()).collect::<Vec<_>>()) else { continue };
+        // A join can also merge in something that is no part at all, say
+        // main after a fix landed there: that is already reviewed, or
+        // nobody's to review here, so it goes into git's merge too.
+        // Only what the group as a whole starts from: a branch nobody
+        // reviewed, merged in on the way, is still code in no part.
+        let group_base = m.review.in_group.as_ref().and_then(|g| {
+            threshold_core::list_reviews(g.parent()?).into_iter().find(|r| &r.path == g)?.pin.map(|p| p.base)
+        });
+        let mut heads: Vec<String> = tips.iter().map(|(_, h)| h.to_string()).collect();
+        if let Some(gb) = group_base {
+            let extra: Vec<String> = outside(repo, &pin.base, &heads).into_iter().filter(|p| contains(repo, &gb, p)).collect();
+            heads.extend(extra);
+        }
+        let Some((merged, conflicted)) = merged_tree(repo, &heads) else { continue };
         let Some(base_tree) = git_line(repo, &["rev-parse", "--verify", "--quiet", &format!("{}^{{tree}}", pin.base)]) else { continue };
         if base_tree == merged {
             continue;
@@ -138,11 +151,32 @@ pub(crate) fn hidden(members: &[Member]) -> Vec<Hidden> {
         let text = if conflicted {
             format!("{} starts from a merge of {joined}, which git can't make by itself. How they were fitted together is in no part's diff.", label(&m.review))
         } else {
-            format!("{} starts from a merge of {joined} that has code in it git's own merge doesn't. That code is in no part's diff.", label(&m.review))
+            format!("{} starts from a merge of {joined} that isn't what git makes of them by itself. What it adds or takes away is in no part's diff.", label(&m.review))
         };
         out.push(Hidden { part: m.review.path.clone(), text, conflicted, repo: repo.to_string(), merged, base: pin.base.clone() });
     }
     out
+}
+
+/// Commits a join at `base` merged in that are not parts: the other
+/// parents of the merges along its first-parent line, back to the parts,
+/// that no part's history holds.
+fn outside(repo: &str, base: &str, tips: &[String]) -> Vec<String> {
+    let mut args = vec!["rev-list".to_string(), "--first-parent".into(), "--parents".into(), base.to_string()];
+    args.extend(tips.iter().map(|t| format!("^{t}")));
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let Some(out) = crate::cite::git_quiet(repo, &refs) else { return vec![] };
+    let mut found: Vec<String> = Vec::new();
+    for line in out.lines() {
+        let r: Vec<&str> = line.split_whitespace().collect();
+        for p in r.iter().skip(2) {
+            if tips.iter().any(|t| t == p || contains(repo, t, p)) || found.iter().any(|f| f == p) {
+                continue;
+            }
+            found.push(p.to_string());
+        }
+    }
+    found
 }
 
 /// One line of git's answer, when git answers.
@@ -243,6 +277,11 @@ pub(crate) fn approve_all(dir: &Path, decisions: &Path, review: &Path, only: Opt
     }
     if let Some(a) = apart(&all).into_iter().find(|a| plan.iter().any(|(p, ..)| p == &a.part)) {
         return Err(a.text);
+    }
+    // Approving all at once is the one way to approve without having
+    // looked: not over code no part shows.
+    if let Some(h) = hidden(&all).into_iter().find(|h| plan.iter().any(|(p, ..)| p == &h.part)) {
+        return Err(format!("{} Read it on that part's page, then approve the part on its own.", h.text));
     }
     if plan.is_empty() {
         return Err("nothing here is waiting for a verdict that can be given now".into());
@@ -527,7 +566,11 @@ mod tests {
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(found[0].part, at("last"));
         assert!(!found[0].conflicted);
-        assert!(found[0].text.starts_with("“last” starts from a merge of “left” and “right” that has code in it"), "{}", found[0].text);
+        assert!(found[0].text.starts_with("“last” starts from a merge of “left” and “right” that isn't what git makes"), "{}", found[0].text);
+        // Approving everything at once would approve it unread.
+        let e = approve_all(&dir, &tmp.path().join("d.json"), &at("whole"), None).unwrap_err();
+        assert!(e.contains("approve the part on its own"), "{e}");
+        assert!(verdicts(&at("first")).is_empty(), "nothing approved");
         // The agent is told too.
         assert!(group_problems(&dir, &at("whole")).iter().any(|p| p.contains("Stack one part on the other")));
         // And the reviewer can read exactly that code.
@@ -536,6 +579,37 @@ mod tests {
         let names: Vec<_> = diff.files.iter().filter_map(|f| f.new_path.clone()).collect();
         assert_eq!(names, vec!["glue.txt".to_string()]);
         let _ = tmp;
+    }
+
+    #[test]
+    fn main_merged_into_the_join_is_not_code_in_no_part() {
+        let (_tmp, dir) = group_joined(|_, _| {}, |repo| {
+            // A fix lands on main meanwhile, and the join takes it in.
+            git(repo, &["checkout", "-q", "main"]);
+            std::fs::write(repo.join("hotfix"), "fixed on main\n").unwrap();
+            git(repo, &["add", "."]);
+            git(repo, &["commit", "-qm", "hotfix"]);
+            git(repo, &["checkout", "-q", "both"]);
+            git(repo, &["merge", "-q", "--no-edit", "right"]);
+            git(repo, &["merge", "-q", "--no-edit", "main"]);
+        });
+        let at = |n: &str| dir.join(format!("{n}.jsonl"));
+        assert!(hidden(&members(&dir, &at("whole")).unwrap()).is_empty());
+    }
+
+    #[test]
+    fn a_branch_nobody_reviewed_merged_into_the_join_is_code_in_no_part() {
+        let (_tmp, dir) = group_joined(|_, _| {}, |repo| {
+            git(repo, &["checkout", "-qb", "stray", "first"]);
+            std::fs::write(repo.join("stray"), "never reviewed\n").unwrap();
+            git(repo, &["add", "."]);
+            git(repo, &["commit", "-qm", "stray"]);
+            git(repo, &["checkout", "-q", "both"]);
+            git(repo, &["merge", "-q", "--no-edit", "right"]);
+            git(repo, &["merge", "-q", "--no-edit", "stray"]);
+        });
+        let at = |n: &str| dir.join(format!("{n}.jsonl"));
+        assert_eq!(hidden(&members(&dir, &at("whole")).unwrap()).len(), 1);
     }
 
     #[test]

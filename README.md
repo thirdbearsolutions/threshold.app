@@ -304,7 +304,10 @@ verdict of its own.
   merge-tree` makes of the parts it joins (a conflict fitted together by
   hand, an edit in the merge, a commit on top), the group's page and
   that part say some code is in no part, and **Read it** shows that
-  code as a read-only diff. The agent is told as well.
+  code as a read-only diff. **Approve all** won't approve such a part:
+  read it, then approve it on its own. A join may also merge in what
+  the group as a whole starts from, such as main after a fix there.
+  The agent is told as well.
 - **A note for another part.** Under a line's comment box and the box for
   the whole part, **For** picks the part a note goes to, or the whole
   group. It says which part it was written on and which line it was

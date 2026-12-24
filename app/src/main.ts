@@ -2030,7 +2030,10 @@ function closeCommit(): void {
   render();
   // Back to the link that opened it, or the one drawn in its place.
   const hash = opener?.dataset.hash;
-  const back = opener?.isConnected ? opener : hash ? document.querySelector<HTMLElement>(`a[data-cite="commit"][data-hash="${CSS.escape(hash)}"]`) : null;
+  const part = opener?.dataset.noPart;
+  const back = opener?.isConnected ? opener
+    : hash ? document.querySelector<HTMLElement>(`a[data-cite="commit"][data-hash="${CSS.escape(hash)}"]`)
+    : part ? document.querySelector<HTMLElement>(`button[data-no-part="${CSS.escape(part)}"]`) : null;
   back?.focus();
 }
 
@@ -2107,7 +2110,7 @@ function renderCommitView(): HTMLElement | "" {
           "div",
           { class: "modal-anchor" },
           h("div", { class: "modal-where", text: v ? v.title || "(no message)" : noPart ? "Code in no part" : `Commit ${cv.hash}` }),
-          v && noPart ? h("div", { class: "commit-meta" }, "In the merge ", h("code", { text: v.oid.slice(0, 10) }), ` starts from · ${facts}`) : "",
+          v && noPart ? h("div", { class: "commit-meta" }, `In the merge “${titleOf(cv.hash.slice("no-part:".length))}” starts from, `, h("code", { text: v.oid.slice(0, 10) }), ` · ${facts}`) : "",
           v && !noPart ? h("div", { class: "commit-meta" }, h("code", { text: v.oid.slice(0, 10) }), ` · ${v.author} · ${citeDate(v.date)}${v.repo ? ` · in ${v.repo}` : ""} · ${facts}`) : "",
           v && v.parents > 1 && !noPart ? h("div", { class: "commit-meta", text: "A merge: shown against its first parent, so this is what it brought in." }) : "",
         ),
@@ -3440,7 +3443,7 @@ function renderGroupNotes(g: Group | null): HTMLElement | "" {
     // read it here, since approving every part wouldn't.
     for (const x of state.hidden) {
       if (!whole && x.part !== state.activeReview) continue;
-      notes.push(h("div", { class: "group-note warn" }, `${x.text} `, h("button", { class: "linkish", text: "Read it", title: "What that merge has that merging the parts by themselves doesn't. Read only.", onClick: (e) => void openHidden(x.part, e.currentTarget as HTMLElement) })));
+      notes.push(h("div", { class: "group-note warn" }, `${x.text} `, h("button", { class: "linkish", text: "Read it", "data-no-part": x.part, title: "What that merge has that merging the parts by themselves doesn't. Read only.", onClick: (e) => void openHidden(x.part, e.currentTarget as HTMLElement) })));
     }
     if (whole) for (const p of g.own ? g.problems : numberingProblems(g.parts)) notes.push(h("div", { class: "group-note warn", text: g.own ? `Sent wrong: ${p}.` : `The layers are numbered oddly: ${p}.` }));
   }
@@ -3532,7 +3535,8 @@ function renderGroupActions(g: Group): HTMLElement {
     );
   }
   const why = !g.own && wholeRevision(g) !== state.revision ? "Still loading these as they stand."
-    : state.apart.some((a) => open.some((r) => r.path === a.part)) ? "Some parts no longer fit together." : open.some((r) => !r.pin && !r.repos?.length) ? "Still being pinned; a few seconds." : "";
+    : state.apart.some((a) => open.some((r) => r.path === a.part)) ? "Some parts no longer fit together."
+    : state.hidden.some((x) => open.some((r) => r.path === x.part)) ? "Some code is in no part: read it on that part's page, then approve the part on its own." : open.some((r) => !r.pin && !r.repos?.length) ? "Still being pinned; a few seconds." : "";
   const cancel = () => { state.confirmApproveAll = false; render(); document.querySelector<HTMLElement>(".approve-all")?.focus(); };
   const label = open.length === 1 ? "Approve the last one" : `Approve all ${open.length}`;
   if (state.confirmApproveAll && !why) {
@@ -5894,6 +5898,8 @@ function renderActionBar(): HTMLElement {
     "div",
     { class: "action-bar" },
     state.view2 === "item" ? h("div", { class: "item-verdict", text: "Your verdict is on the code only." }) : "",
+    // Beside the verdict too: the note over the diff scrolls away.
+    ...state.hidden.filter((x) => x.part === state.activeReview).map((x) => h("p", { class: "part-note bad" }, "This part starts from code no part shows. ", h("button", { class: "linkish", text: "Read it", "data-no-part": x.part, onClick: (e) => void openHidden(x.part, e.currentTarget as HTMLElement) }))),
     ...(g && me ? partRelations(g, me) : []),
     // Counted, not enforced: approving with a question left open is the
     // reviewer's call, and they should make it knowing the number.

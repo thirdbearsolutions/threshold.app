@@ -701,7 +701,7 @@ fn hidden_view(review: PathBuf, part: PathBuf) -> Result<cite::CommitView, Strin
     let parents = cite::git_quiet(&h.repo, &["rev-list", "--parents", "-n", "1", &h.base]).map(|l| l.split_whitespace().count().saturating_sub(1)).unwrap_or(0);
     Ok(cite::CommitView {
         cite: cite::CommitCite { oid: h.base.clone(), title: "Code in no part".into(), author: String::new(), date: String::new(), repo: None, parents },
-        body: format!("{} This is what the starting point has that merging the parts by themselves doesn't{}.", h.text, if h.conflicted { " (where git left a conflict, its markers are on the left)" } else { "" }),
+        body: format!("{} This is what the starting point has that merging the parts by themselves doesn't{}.", h.text, if h.conflicted { " (where git left a conflict, its markers are on the left, labelled with the parts' commits)" } else { "" }),
         diff,
     })
 }
