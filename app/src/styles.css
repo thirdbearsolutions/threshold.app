@@ -1306,3 +1306,13 @@ button.item-card:hover { border-color: var(--agent); }
 .picker-pref label { display: flex; flex-direction: column; gap: 2px; font-size: var(--fs-md); cursor: pointer; }
 .picker-pref input { margin-top: 4px; }
 .picker-pref.lit { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+
+/* Who is listening to a review: a dot that is green while an agent's wait
+   runs, quiet while it works on what it read, and amber once it has gone. */
+.presence { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+.presence-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: 0 0 auto; }
+.presence-listening .presence-dot, .review-listening .presence-dot { background: #2f9e5b; box-shadow: 0 0 0 2px rgba(47, 158, 91, 0.18); }
+.presence-busy .presence-dot { background: var(--muted); }
+.presence-away { color: #b26a00; }
+.presence-away .presence-dot { background: #d08a1a; }
+.review-listening { display: inline-flex; align-items: center; margin-left: 2px; }

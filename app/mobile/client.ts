@@ -6,7 +6,7 @@
 // a machine record or a cache. Nothing here can talk to a Mac other than
 // the one that served this page.
 
-import type { BundlePayload, ChapterState, DiffPayload, LineAnchor, Mark, SessionEvent } from "../src/api";
+import type { BundlePayload, ChapterState, DiffPayload, LineAnchor, Mark, Presence, SessionEvent } from "../src/api";
 
 export interface Machine { id: string; name: string; color: string }
 
@@ -18,6 +18,8 @@ export interface ReviewRow {
   decided: boolean;
   archived: boolean;
   last_at_ms: number;
+  /** Who is listening to it, as the Mac shows it. */
+  presence?: Presence | null;
 }
 
 export interface ChapterRow extends ChapterState { title: string }

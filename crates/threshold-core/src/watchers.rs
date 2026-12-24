@@ -1,0 +1,310 @@
+//! Who is listening to a review.
+//!
+//! While an agent's `threshold-log wait` or `wait-group` runs on a log, it
+//! keeps one file for itself in a folder beside that log,
+//! `<log>.watchers/<id>.lock`, and touches it every time it looks for
+//! something new (every two seconds). Two agents on one review keep two
+//! files; one agent waiting on five reviews keeps five. When the wait
+//! ends, it removes its file and writes `<log>.watchers/left`: when it
+//! left, and why.
+//!
+//! Nothing here is in the log. The log is the conversation, and who
+//! happens to be reading it is not something anyone said. An agent on an
+//! older skill writes no folder at all, and then this has nothing to say:
+//! Threshold falls back to guessing from how long a note has gone
+//! unacknowledged.
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+/// A watcher whose file hasn't been touched for this long has stopped,
+/// however it ended. `wait` touches it every two seconds, so this leaves
+/// room for a slow disk or a busy machine.
+pub const LIVE_FOR: Duration = Duration::from_secs(15);
+
+/// The folder beside a log that its watchers keep their files in.
+pub fn watchers_dir(log: &Path) -> PathBuf {
+    let mut p = log.as_os_str().to_owned();
+    p.push(".watchers");
+    PathBuf::from(p)
+}
+
+/// What one watcher says about itself, in its file. Every field is
+/// optional: a file someone else wrote is read as far as it can be.
+#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)]
+struct Lock {
+    #[serde(default)]
+    agent: Option<String>,
+}
+
+/// What the last watcher to leave wrote.
+#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)]
+struct Left {
+    #[serde(default)]
+    at_ms: u64,
+    #[serde(default)]
+    why: Option<String>,
+    #[serde(default)]
+    agent: Option<String>,
+}
+
+/// Why the last watcher went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LeftBecause {
+    /// Something new arrived, and it went to read it and act on it. It
+    /// sees anything more when it next reads or writes the review.
+    Read,
+    /// Its time limit ran out. The skill has it start the next wait at
+    /// once, so for a few seconds this still counts as listening.
+    Timeout,
+    /// It was stopped, or its file went stale without a word: killed,
+    /// the session ended, the machine slept.
+    Stopped,
+}
+
+/// Who is listening to a review now, or when the last of them stopped.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct Presence {
+    /// Watchers whose file is fresh. 0 when nobody is listening.
+    pub listening: usize,
+    /// The names they gave, once each, when they gave one.
+    pub agents: Vec<String>,
+    /// With nobody listening: when the last watcher stopped, if anyone
+    /// ever was.
+    pub left_at_ms: Option<u64>,
+    /// And why.
+    pub left_because: Option<LeftBecause>,
+}
+
+fn ms(t: SystemTime) -> u64 {
+    t.duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+fn locks(dir: &Path) -> Vec<(PathBuf, SystemTime)> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return vec![] };
+    entries
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "lock"))
+        .filter_map(|p| {
+            let m = std::fs::symlink_metadata(&p).ok().filter(|m| m.is_file())?;
+            Some((p, m.modified().ok()?))
+        })
+        .collect()
+}
+
+fn read_left(dir: &Path) -> Option<Left> {
+    let text = std::fs::read_to_string(dir.join("left")).ok()?;
+    serde_json::from_str(text.trim()).ok()
+}
+
+/// Who is listening to `log` at `now`. `None` when no watcher has ever
+/// kept a file for it: an older skill, or no agent at all.
+pub fn presence(log: &Path, now: SystemTime) -> Option<Presence> {
+    let dir = watchers_dir(log);
+    if !std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
+        return None;
+    }
+    let mut live: Vec<Option<String>> = vec![];
+    // The newest file that went stale: a watcher that was killed, or
+    // whose machine slept, stopped about when it last touched it.
+    let mut stale_at: Option<u64> = None;
+    for (path, modified) in locks(&dir) {
+        // A file from the future, a clock set back, counts as fresh.
+        let fresh = now.duration_since(modified).map_or(true, |age| age < LIVE_FOR);
+        if fresh {
+            let lock: Lock = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(t.trim()).ok()).unwrap_or_default();
+            live.push(lock.agent.filter(|a| !a.trim().is_empty()));
+        } else {
+            stale_at = stale_at.max(Some(ms(modified)));
+        }
+    }
+    let left = read_left(&dir);
+    if live.is_empty() {
+        // A wait that ran out of time is followed at once by the next:
+        // between the two, it is still listening.
+        if let Some(l) = left.as_ref().filter(|l| l.why.as_deref() == Some("timeout") && stale_at.is_none_or(|s| s <= l.at_ms)) {
+            if ms(now).saturating_sub(l.at_ms) < LIVE_FOR.as_millis() as u64 {
+                live.push(l.agent.clone());
+            }
+        }
+    }
+    let mut agents: Vec<String> = live.iter().flatten().cloned().collect();
+    agents.sort();
+    agents.dedup();
+    if !live.is_empty() {
+        return Some(Presence { listening: live.len(), agents, left_at_ms: None, left_because: None });
+    }
+    let said = left.as_ref().filter(|l| l.at_ms > 0).map(|l| {
+        let why = match l.why.as_deref() {
+            Some("read") => LeftBecause::Read,
+            Some("timeout") => LeftBecause::Timeout,
+            _ => LeftBecause::Stopped,
+        };
+        (l.at_ms, why)
+    });
+    // Whichever happened last: a watcher that said goodbye, or one that
+    // went quiet. One that went quiet after its time limit ran out was
+    // never followed by another wait.
+    let (left_at_ms, left_because) = match (said, stale_at) {
+        (Some((at, why)), Some(s)) if at >= s => (Some(at), Some(if why == LeftBecause::Timeout { LeftBecause::Stopped } else { why })),
+        (_, Some(s)) => (Some(s), Some(LeftBecause::Stopped)),
+        (Some((at, why)), None) => (Some(at), Some(if why == LeftBecause::Timeout { LeftBecause::Stopped } else { why })),
+        (None, None) => (None, None),
+    };
+    Some(Presence { listening: 0, agents, left_at_ms, left_because })
+}
+
+/// Remove the files of watchers that have stopped without removing them,
+/// so the folder doesn't fill with every wait that was ever killed. The
+/// time the newest of them went quiet is kept in `left`, so the review
+/// can still say when its watcher stopped.
+pub fn sweep(log: &Path, now: SystemTime) {
+    let dir = watchers_dir(log);
+    let stale: Vec<(PathBuf, SystemTime)> = locks(&dir).into_iter().filter(|(_, m)| now.duration_since(*m).is_ok_and(|age| age >= LIVE_FOR)).collect();
+    let Some(newest) = stale.iter().map(|(_, m)| ms(*m)).max() else { return };
+    let left = read_left(&dir).unwrap_or_default();
+    if newest > left.at_ms {
+        let line = serde_json::json!({ "at_ms": newest, "why": "stopped" }).to_string();
+        let tmp = dir.join("left.sweep");
+        if std::fs::write(&tmp, format!("{line}\n")).and_then(|_| std::fs::rename(&tmp, dir.join("left"))).is_err() {
+            // Without the time kept, removing them would lose it.
+            return;
+        }
+    }
+    for (p, _) in stale {
+        let _ = std::fs::remove_file(p);
+    }
+}
+
+/// Remove a review's watchers folder, when the review itself is deleted.
+/// Only a real folder is removed; a link there is unlinked, not followed.
+pub fn remove(log: &Path) -> std::io::Result<()> {
+    let dir = watchers_dir(log);
+    match std::fs::symlink_metadata(&dir) {
+        Ok(m) if m.is_dir() => std::fs::remove_dir_all(&dir),
+        Ok(_) => std::fs::remove_file(&dir),
+        Err(_) => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(secs: u64) -> SystemTime {
+        UNIX_EPOCH + Duration::from_secs(secs)
+    }
+
+    fn lock(dir: &Path, id: &str, agent: Option<&str>, touched: SystemTime) {
+        std::fs::create_dir_all(dir).unwrap();
+        let p = dir.join(format!("{id}.lock"));
+        let body = match agent {
+            Some(a) => format!("{{\"pid\":1,\"host\":\"h\",\"agent\":\"{a}\",\"started_at_ms\":0,\"command\":\"wait\"}}\n"),
+            None => "{\"pid\":1,\"host\":\"h\",\"started_at_ms\":0,\"command\":\"wait\"}\n".into(),
+        };
+        std::fs::write(&p, body).unwrap();
+        std::fs::File::options().write(true).open(&p).unwrap().set_modified(touched).unwrap();
+    }
+
+    fn left(dir: &Path, at_ms: u64, why: &str) {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("left"), format!("{{\"at_ms\":{at_ms},\"why\":\"{why}\",\"agent\":\"Claude Code\"}}\n")).unwrap();
+    }
+
+    #[test]
+    fn a_review_nobody_ever_watched_says_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let log = tmp.path().join("r.jsonl");
+        assert_eq!(presence(&log, at(1000)), None);
+    }
+
+    #[test]
+    fn two_agents_on_one_review_are_two_listeners() {
+        let tmp = tempfile::tempdir().unwrap();
+        let log = tmp.path().join("r.jsonl");
+        let dir = watchers_dir(&log);
+        lock(&dir, "a", Some("Claude Code"), at(1000));
+        lock(&dir, "b", Some("Claude Code"), at(995));
+        let p = presence(&log, at(1001)).unwrap();
+        assert_eq!(p.listening, 2);
+        assert_eq!(p.agents, vec!["Claude Code".to_string()], "one name, however many of it");
+        assert_eq!(p.left_at_ms, None);
+    }
+
+    #[test]
+    fn a_file_untouched_for_fifteen_seconds_has_stopped() {
+        let tmp = tempfile::tempdir().unwrap();
+        let log = tmp.path().join("r.jsonl");
+        let dir = watchers_dir(&log);
+        lock(&dir, "a", None, at(1000));
+        assert_eq!(presence(&log, at(1014)).unwrap().listening, 1);
+        let p = presence(&log, at(1015)).unwrap();
+        assert_eq!(p.listening, 0);
+        assert_eq!(p.left_at_ms, Some(1_000_000));
+        assert_eq!(p.left_because, Some(LeftBecause::Stopped));
+    }
+
+    #[test]
+    fn a_watcher_that_left_to_read_says_so() {
+        let tmp = tempfile::tempdir().unwrap();
+        let log = tmp.path().join("r.jsonl");
+        left(&watchers_dir(&log), 1_000_000, "read");
+        let p = presence(&log, at(1300)).unwrap();
+        assert_eq!((p.listening, p.left_at_ms, p.left_because), (0, Some(1_000_000), Some(LeftBecause::Read)));
+    }
+
+    #[test]
+    fn between_one_timed_out_wait_and_the_next_it_is_still_listening() {
+        let tmp = tempfile::tempdir().unwrap();
+        let log = tmp.path().join("r.jsonl");
+        left(&watchers_dir(&log), 1_000_000, "timeout");
+        let p = presence(&log, at(1005)).unwrap();
+        assert_eq!(p.listening, 1);
+        assert_eq!(p.agents, vec!["Claude Code".to_string()]);
+        // No next wait came: it stopped when the last one ran out.
+        let p = presence(&log, at(1100)).unwrap();
+        assert_eq!((p.listening, p.left_at_ms, p.left_because), (0, Some(1_000_000), Some(LeftBecause::Stopped)));
+    }
+
+    #[test]
+    fn a_stale_file_newer_than_the_last_goodbye_wins() {
+        let tmp = tempfile::tempdir().unwrap();
+        let log = tmp.path().join("r.jsonl");
+        let dir = watchers_dir(&log);
+        left(&dir, 900_000, "read");
+        lock(&dir, "killed", None, at(1000));
+        let p = presence(&log, at(2000)).unwrap();
+        assert_eq!((p.left_at_ms, p.left_because), (Some(1_000_000), Some(LeftBecause::Stopped)));
+    }
+
+    #[test]
+    fn sweeping_removes_stale_files_and_keeps_when_they_stopped() {
+        let tmp = tempfile::tempdir().unwrap();
+        let log = tmp.path().join("r.jsonl");
+        let dir = watchers_dir(&log);
+        lock(&dir, "killed", None, at(1000));
+        lock(&dir, "alive", None, at(1990));
+        sweep(&log, at(2000));
+        assert!(!dir.join("killed.lock").exists());
+        assert!(dir.join("alive.lock").exists());
+        let p = presence(&log, at(2000)).unwrap();
+        assert_eq!(p.listening, 1);
+        // Once the live one goes stale too, the newer time is the one kept.
+        let p = presence(&log, at(2100)).unwrap();
+        assert_eq!(p.left_at_ms, Some(1_990_000));
+        sweep(&log, at(2100));
+        assert_eq!(presence(&log, at(2100)).unwrap().left_at_ms, Some(1_990_000));
+    }
+
+    #[test]
+    fn removing_takes_the_folder_away() {
+        let tmp = tempfile::tempdir().unwrap();
+        let log = tmp.path().join("r.jsonl");
+        lock(&watchers_dir(&log), "a", None, at(1000));
+        remove(&log).unwrap();
+        assert!(!watchers_dir(&log).exists());
+        remove(&log).unwrap();
+    }
+}

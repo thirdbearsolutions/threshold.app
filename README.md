@@ -118,7 +118,21 @@ diff:
   says the same in a line under it. Once an agent has acknowledged
   anything in a review, a note that goes a minute without being picked
   up, while the agent isn't working on another, says so in red: its
-  `wait` may have stopped, or its session ended.
+  `wait` may have stopped, or its session ended. That is a guess, for
+  an agent on an older skill; see *Who is listening*.
+- **Who is listening.** While an agent's `threshold-log wait` (or
+  `wait-group`) runs on a review, it keeps a file for itself in
+  `<log>.watchers/`, touched every two seconds, and on the way out
+  writes when and why it stopped. The head of the conversation says
+  **Claude is listening** (or **2 agents listening**), or **Claude
+  stopped listening 4 min ago**, adding *to work on what you sent* when
+  it left to act on a note. The inbox marks reviews someone is
+  listening to, and the phone shows the same line. A note nobody is
+  listening for says so at once, instead of after a minute. A file
+  untouched for 15 seconds belongs to a wait that was killed, and is
+  cleared. Nothing of this is in the log, and an agent on an older
+  skill writes no files: then Threshold says nothing about it, and
+  guesses as above.
 - **The agent answers only while it is running.** Nothing in a review
   can start an agent. If its session has ended, because it handed the
   review over and stopped there, a note, **Ask for…** or **Ask for a
@@ -244,7 +258,7 @@ diff:
 Reviews can be archived. An archived review that should never have
 existed, a test or one sent to the wrong repo, can be deleted for good
 from the Archived list: **Delete…** names it and asks first, and warns
-when it has no verdict yet. Its log, images and archive line go; an
+when it has no verdict yet. Its log, images, watchers folder and archive line go; an
 agent still waiting on it is told the review is gone, once it has the current threshold-review skill. **History** shows
 every past verdict and what it was about.
 

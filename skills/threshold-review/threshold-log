@@ -40,7 +40,11 @@
 # writes cannot step over a reviewer's note. It checks the event is JSON
 # (with osascript on a Mac, node or python3 elsewhere) and has a "kind".
 # `wait` exits 124 if the optional time limit passes with nothing new;
-# run it again. Every command exits 5 once the reviewer has deleted the
+# run it again. While `wait` or `wait-group` runs, it keeps a file in
+# <log>.watchers/ beside each log it watches, so the reviewer can see
+# someone is listening, and says when and why it stopped (`left`).
+# THRESHOLD_AGENT names the agent there; with CLAUDE_CODE_SESSION_ID set
+# it is "Claude Code", and one file per session. Every command exits 5 once the reviewer has deleted the
 # review, and append will not write it back into being.
 #
 # Only POSIX sh, awk, wc, head, tail, od and date, plus osascript and
@@ -87,6 +91,84 @@ set_cursor() {
   deleted && return 0
   tmp="$cursor_file.$$"
   echo "$1" > "$tmp" && mv "$tmp" "$cursor_file"
+}
+
+# Who is listening. While a wait runs on a log it keeps
+# <log>.watchers/<id>.lock, one JSON line about itself, and touches it on
+# every look, so Threshold can tell a wait that is running (touched in the
+# last 15 seconds) from one that was killed. On the way out it removes its
+# file and writes <log>.watchers/left: when, and why ("read": it went to
+# act on something new; "timeout": its time limit ran out, and the next
+# wait follows; "stopped": anything else). The id is the session, so one
+# agent is one file however often it waits; with no session, host and pid.
+safe() {
+  printf '%s' "$1" | tr -c 'A-Za-z0-9._-' '_' | cut -c1-80
+}
+watch_host=$(safe "$(uname -n 2>/dev/null)")
+[ -n "$watch_host" ] || watch_host=host
+watch_session=$(safe "${CLAUDE_CODE_SESSION_ID:-}")
+if [ -n "$watch_session" ]; then watch_id=$watch_session; else watch_id="$watch_host-$$"; fi
+watch_agent=${THRESHOLD_AGENT:-}
+[ -n "$watch_agent" ] || { [ -n "$watch_session" ] && watch_agent="Claude Code"; }
+# Plain printable text, with nothing that would need escaping in JSON.
+watch_agent=$(printf '%s' "$watch_agent" | tr -cd ' !#-[]-~' | cut -c1-60)
+watched=""
+why=stopped
+
+# Start keeping a file for this wait in $1's folder, or touch it if it is
+# already this wait's.
+watch() {
+  wd="$1.watchers"
+  wf="$wd/$watch_id.lock"
+  if [ -f "$wf" ] && grep -q "\"pid\":$$," "$wf" 2>/dev/null; then
+    touch "$wf" 2>/dev/null
+    return 0
+  fi
+  # Never for a review that is gone, nor one being deleted.
+  [ -f "$1" ] || return 0
+  [ -d "$wd" ] || mkdir "$wd" 2>/dev/null || return 0
+  # Files of waits on this machine that were killed without a word.
+  for other in "$wd"/*.lock; do
+    [ -f "$other" ] || continue
+    [ "$other" = "$wf" ] && continue
+    oh=$(sed -n 's/.*"host":"\([^"]*\)".*/\1/p' "$other" 2>/dev/null)
+    op=$(sed -n 's/.*"pid":\([0-9][0-9]*\).*/\1/p' "$other" 2>/dev/null)
+    if [ "$oh" = "$watch_host" ] && [ -n "$op" ] && ! kill -0 "$op" 2>/dev/null; then
+      rm -f "$other"
+    fi
+  done
+  extra=""
+  [ -n "$watch_session" ] && extra="$extra,\"session\":\"$watch_session\""
+  [ -n "$watch_agent" ] && extra="$extra,\"agent\":\"$watch_agent\""
+  printf '{"pid":%s,"host":"%s"%s,"started_at_ms":%s000,"command":"%s"}\n' "$$" "$watch_host" "$extra" "$(date +%s)" "$cmd" > "$wf" 2>/dev/null || return 0
+  case "
+$watched
+" in
+    *"
+$wf
+"*) ;;
+    *) watched="$watched$wf
+" ;;
+  esac
+}
+
+# On the way out, however it ends: remove this wait's files and say why
+# it went. A file another wait of the same session has taken over is left.
+leave() {
+  [ -n "$watched" ] || return 0
+  old_ifs=$IFS
+  IFS='
+'
+  for wf in $watched; do
+    [ -f "$wf" ] && grep -q "\"pid\":$$," "$wf" 2>/dev/null || continue
+    rm -f "$wf"
+    wd=${wf%/*}
+    [ -d "$wd" ] || continue
+    a=""
+    [ -n "$watch_agent" ] && a=",\"agent\":\"$watch_agent\""
+    printf '{"at_ms":%s000,"why":"%s"%s}\n' "$(date +%s)" "$why" "$a" > "$wd/left.$$" 2>/dev/null && mv "$wd/left.$$" "$wd/left" 2>/dev/null
+  done
+  IFS=$old_ifs
 }
 
 # An agent line starts the way every writer of the log starts one:
@@ -511,15 +593,20 @@ case "$cmd" in
       ''|*[!0-9]*) echo "threshold-log: the time limit is a whole number of seconds" >&2; exit 2 ;;
     esac
     start=$(date +%s)
+    trap leave EXIT
+    trap 'exit 130' INT TERM HUP
     while [ "$(unread_count "$(lines)")" -eq 0 ]; do
       # The reviewer deleted the review: no verdict is coming.
       [ -f "$log" ] || say_deleted
+      watch "$log"
       if [ "$limit" -gt 0 ] && [ $(( $(date +%s) - start )) -ge "$limit" ]; then
         echo "threshold-log: nothing new after ${limit}s; wait again" >&2
+        why=timeout
         exit 124
       fi
       sleep 2
     done
+    why=read
     do_read
     ;;
   cursor)
@@ -666,6 +753,8 @@ case "$cmd" in
     esac
     stack_logs > /dev/null || exit 2
     start=$(date +%s)
+    trap leave EXIT
+    trap 'exit 130' INT TERM HUP
     while :; do
       # The reviewer may delete this review, or the group and leave this.
       { [ -f "$log" ] && ! deleted; } || say_deleted
@@ -676,8 +765,15 @@ case "$cmd" in
 '
       for entry in $logs; do
         f=${entry#* }
-        [ "$(unread_in "$f")" -gt 0 ] || continue
+        if [ "$(unread_in "$f")" -eq 0 ]; then
+          IFS=$old_ifs
+          watch "$f"
+          IFS='
+'
+          continue
+        fi
         found=1
+        why=read
         IFS=$old_ifs
         echo "== $f ($(what "${entry%% *}"))"
         sh "$0" read "$f"
@@ -688,6 +784,7 @@ case "$cmd" in
       [ "$found" -eq 1 ] && exit 0
       if [ "$limit" -gt 0 ] && [ $(( $(date +%s) - start )) -ge "$limit" ]; then
         echo "threshold-log: nothing new in any of them after ${limit}s; wait again" >&2
+        why=timeout
         exit 124
       fi
       sleep 2

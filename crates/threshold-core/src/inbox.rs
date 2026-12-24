@@ -69,6 +69,9 @@ pub struct ReviewSummary {
     pub in_group: Option<PathBuf>,
     /// The group this review was split into, which stands in for it.
     pub split_into: Option<PathBuf>,
+    /// Who is listening to it now, or when the last of them stopped;
+    /// `None` when no agent's wait has ever said. See [`crate::watchers`].
+    pub presence: Option<crate::watchers::Presence>,
 }
 
 /// Whether an event is someone saying something in a review. Threshold's
@@ -165,6 +168,7 @@ pub fn delete_review(dir: &Path, review: &Path) -> Result<(), String> {
             .and_then(|_| std::fs::rename(&tmp, dir.join(ARCHIVE_FILE)))
             .map_err(|e| format!("updating the archive: {e}"))?;
     }
+    crate::watchers::remove(&review).map_err(|e| format!("deleting who was listening to {name}: {e}"))?;
     let assets = session::assets_dir(&review);
     match std::fs::symlink_metadata(&assets) {
         Ok(m) if m.is_dir() => std::fs::remove_dir_all(&assets).map_err(|e| format!("deleting {}: {e}", assets.display()))?,
@@ -237,6 +241,7 @@ fn summarise(path: &Path, archive: &Archive) -> ReviewSummary {
         }),
         in_group: None,
         split_into: None,
+        presence: crate::watchers::presence(path, std::time::SystemTime::now()),
     }
 }
 
@@ -437,9 +442,16 @@ mod tests {
         std::fs::write(dir.join("2026-01-01-seed.jsonl.cursor"), "1").unwrap();
         set_archived(&dir, &r, true).unwrap();
         set_archived(&dir, &keep, true).unwrap();
+        for l in [&r, &keep] {
+            let w = crate::watchers::watchers_dir(l);
+            std::fs::create_dir_all(&w).unwrap();
+            std::fs::write(w.join("s.lock"), "{}").unwrap();
+        }
 
         delete_review(&dir, &r).unwrap();
         assert!(!r.exists() && !crate::session::assets_dir(&r).exists());
+        assert!(!crate::watchers::watchers_dir(&r).exists(), "who was listening goes with it");
+        assert!(crate::watchers::watchers_dir(&keep).exists());
         assert_eq!(std::fs::read_to_string(dir.join("2026-01-01-seed.jsonl.cursor")).unwrap().trim(), session::DELETED_MARK, "the cursor marks it deleted");
         assert!(append(&r, Author::Threshold, None, Body::Reply { text: "late check".into(), in_reply_to: None }).is_err(), "no writer brings it back");
         assert!(!r.exists());

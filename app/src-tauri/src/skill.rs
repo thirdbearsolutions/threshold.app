@@ -954,6 +954,147 @@ mod tests {
             assert!(!log.exists(), "not written back");
         }
 
+        /// A wait as an agent would start one: in the background, as a
+        /// session or as no session at all.
+        fn spawn_wait(args: &[&str], session: Option<&str>) -> std::process::Child {
+            let mut c = Command::new("sh");
+            c.arg(SCRIPT).args(args).env_remove("CLAUDE_CODE_SESSION_ID").env_remove("THRESHOLD_AGENT");
+            if let Some(s) = session {
+                c.env("CLAUDE_CODE_SESSION_ID", s);
+            }
+            c.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().unwrap()
+        }
+
+        fn locks(log: &Path) -> Vec<String> {
+            let mut v: Vec<String> = std::fs::read_dir(threshold_core::watchers::watchers_dir(log))
+                .map(|d| d.filter_map(Result::ok).map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.ends_with(".lock")).collect())
+                .unwrap_or_default();
+            v.sort();
+            v
+        }
+
+        fn left(log: &Path) -> serde_json::Value {
+            serde_json::from_str(&std::fs::read_to_string(threshold_core::watchers::watchers_dir(log).join("left")).unwrap()).unwrap()
+        }
+
+        /// Wait for `f` to hold, for up to five seconds.
+        fn soon(f: impl Fn() -> bool) -> bool {
+            for _ in 0..50 {
+                if f() {
+                    return true;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            false
+        }
+
+        #[test]
+        fn two_agents_waiting_on_one_review_keep_a_file_each_and_say_why_they_left() {
+            let tmp = tempfile::tempdir().unwrap();
+            let log = tmp.path().join("r.jsonl");
+            let l = log.to_str().unwrap();
+            run(&["append", l, r#"{"kind":"brief"}"#]);
+            let mut one = spawn_wait(&["wait", l, "30"], Some("session-one"));
+            let mut two = spawn_wait(&["wait", l, "30"], Some("session-two"));
+            assert!(soon(|| locks(&log).len() == 2), "{:?}", locks(&log));
+            assert_eq!(locks(&log), vec!["session-one.lock", "session-two.lock"]);
+            let body: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(threshold_core::watchers::watchers_dir(&log).join("session-one.lock")).unwrap()).unwrap();
+            assert_eq!(body["session"], "session-one");
+            assert_eq!(body["agent"], "Claude Code");
+            assert_eq!(body["command"], "wait");
+            assert!(body["pid"].as_u64().is_some() && body["host"].as_str().is_some_and(|h| !h.is_empty()));
+            let p = threshold_core::presence(&log, std::time::SystemTime::now()).unwrap();
+            assert_eq!(p.listening, 2);
+
+            // A note: whichever reads it goes to work on it, and says so.
+            // (Both may: they share the review's read position.)
+            append_line(&log, r#"{"seq":2,"at_ms":1,"from":"human","kind":"note","text":"why?"}"#);
+            assert!(soon(|| locks(&log).len() < 2), "one went to read it");
+            assert_eq!(left(&log)["why"], "read");
+            // Any still waiting is stopped by its session: its file goes too.
+            for c in [&mut one, &mut two] {
+                if c.try_wait().unwrap().is_none() {
+                    Command::new("kill").arg(c.id().to_string()).status().unwrap();
+                    c.wait().unwrap();
+                    assert_eq!(left(&log)["why"], "stopped");
+                } else {
+                    c.wait().unwrap();
+                }
+            }
+            assert!(locks(&log).is_empty());
+            let p = threshold_core::presence(&log, std::time::SystemTime::now()).unwrap();
+            assert_eq!(p.listening, 0);
+            assert!(p.left_at_ms.is_some());
+        }
+
+        #[test]
+        fn a_wait_that_runs_out_of_time_says_so_and_the_next_follows() {
+            let tmp = tempfile::tempdir().unwrap();
+            let log = tmp.path().join("r.jsonl");
+            let l = log.to_str().unwrap();
+            run(&["append", l, r#"{"kind":"brief"}"#]);
+            let out = spawn_wait(&["wait", l, "1"], Some("s")).wait_with_output().unwrap();
+            assert_eq!(out.status.code(), Some(124));
+            assert!(locks(&log).is_empty());
+            assert_eq!(left(&log)["why"], "timeout");
+            // Still listening, for the moment it takes to start the next wait.
+            assert_eq!(threshold_core::presence(&log, std::time::SystemTime::now()).unwrap().listening, 1);
+        }
+
+        #[test]
+        fn wait_group_keeps_a_file_in_every_log_it_watches() {
+            let tmp = tempfile::tempdir().unwrap();
+            let log = |n: &str| tmp.path().join(format!("{n}.jsonl"));
+            for (name, layer) in [("a", 1), ("b", 2)] {
+                let brief = format!(r#"{{"kind":"brief","revision":"x","title":"{name}","summary":"s","repo":"/r","stack":"S","layer":{layer}}}"#);
+                assert!(run(&["append", log(name).to_str().unwrap(), &brief]).status.success());
+            }
+            let waiting = spawn_wait(&["wait-group", log("b").to_str().unwrap(), "30"], Some("grouped"));
+            assert!(soon(|| locks(&log("a")).len() == 1 && locks(&log("b")).len() == 1));
+            for n in ["a", "b"] {
+                assert_eq!(locks(&log(n)), vec!["grouped.lock"]);
+            }
+            append_line(&log("a"), r#"{"seq":2,"at_ms":1,"from":"human","kind":"note","text":"fix this in layer 1"}"#);
+            let out = waiting.wait_with_output().unwrap();
+            assert!(out.status.success());
+            for n in ["a", "b"] {
+                assert!(locks(&log(n)).is_empty(), "{n}");
+                assert_eq!(left(&log(n))["why"], "read", "{n}");
+            }
+        }
+
+        #[test]
+        fn a_killed_wait_goes_stale_by_age_and_by_pid_and_a_wait_with_no_session_is_named_by_host_and_pid() {
+            let tmp = tempfile::tempdir().unwrap();
+            let log = tmp.path().join("r.jsonl");
+            let l = log.to_str().unwrap();
+            run(&["append", l, r#"{"kind":"brief"}"#]);
+            // No session: the file is named by host and pid, and has no
+            // session or name in it.
+            let mut killed = spawn_wait(&["wait", l, "30"], None);
+            let pid = killed.id();
+            assert!(soon(|| locks(&log).len() == 1));
+            let name = locks(&log).remove(0);
+            assert!(name.ends_with(&format!("-{pid}.lock")), "{name}");
+            let body: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(threshold_core::watchers::watchers_dir(&log).join(&name)).unwrap()).unwrap();
+            assert!(body.get("session").is_none() && body.get("agent").is_none(), "{body}");
+            assert_eq!(body["pid"].as_u64(), Some(pid as u64));
+
+            // Killed outright: nothing tidies up, and the file stays.
+            killed.kill().unwrap();
+            killed.wait().unwrap();
+            assert_eq!(locks(&log), vec![name.clone()]);
+            let later = std::time::SystemTime::now() + threshold_core::watchers::LIVE_FOR;
+            let p = threshold_core::presence(&log, later).unwrap();
+            assert_eq!((p.listening, p.left_because), (0, Some(threshold_core::LeftBecause::Stopped)), "stale by age");
+
+            // The next wait on this machine sees its pid is gone and clears it.
+            let mut next = spawn_wait(&["wait", l, "30"], None);
+            assert!(soon(|| locks(&log).len() == 1 && locks(&log)[0] != name), "{:?}", locks(&log));
+            next.kill().unwrap();
+            next.wait().unwrap();
+        }
+
         #[test]
         fn a_line_still_being_written_is_not_read() {
             let tmp = tempfile::tempdir().unwrap();
