@@ -3453,7 +3453,7 @@ function renderGroupNotes(g: Group | null): HTMLElement | "" {
     // read it here, since approving every part wouldn't.
     for (const x of state.hidden) {
       if (!whole && x.part !== state.activeReview) continue;
-      notes.push(h("div", { class: "group-note warn" }, `${x.text} `, h("button", { class: "linkish", text: "Read it", "data-no-part": x.part, "data-at": "note", title: "What that merge has that merging the parts by themselves doesn't. Read only.", onClick: (e) => void openHidden(x.part, e.currentTarget as HTMLElement) })));
+      notes.push(h("div", { class: "group-note warn" }, `${x.text} `, h("button", { class: "linkish", text: "Read it", "data-no-part": x.part, "data-at": "note", title: "What this part starts from that no part's diff shows. Read only.", onClick: (e) => void openHidden(x.part, e.currentTarget as HTMLElement) })));
     }
     if (whole) for (const p of g.own ? g.problems : numberingProblems(g.parts)) notes.push(h("div", { class: "group-note warn", text: g.own ? `Sent wrong: ${p}.` : `The layers are numbered oddly: ${p}.` }));
   }

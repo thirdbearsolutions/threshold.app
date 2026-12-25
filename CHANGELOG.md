@@ -2,6 +2,12 @@
 
 What changed in Threshold, newest first, for anyone deciding whether to update.
 
+## 2026-12-25
+
+### Added
+
+- When one review in a stack starts from the review below it plus something extra, such as a fix committed on a branch in between, Threshold now shows you that extra code. Neither review's diff holds it. The upper review warns you, **Read it** shows the code, and **Approve all** leaves that review to you.
+
 ## 2026-12-24
 
 ### Added

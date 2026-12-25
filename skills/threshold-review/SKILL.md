@@ -712,7 +712,11 @@ enough to take in at a glance. If it isn't, suggest landing some first.
 
 **Send one review per part**, each in its own log with its own brief,
 chapters and flags. A part's revision shows only its own change: from
-what it builds on to itself. One that comes after a bundle starts from
+what it builds on to itself. A stacked part starts exactly at the head
+of the part below: a commit between the two (a fix on a branch in
+between) is in neither diff, so Threshold shows it to the reviewer as
+code in no part and tells you on the group's log. Put it in one of the
+parts instead. One that comes after a bundle starts from
 a branch with the bundle's parts merged.
 
 | Part | Builds on | Revision |
