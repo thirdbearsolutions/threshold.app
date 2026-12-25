@@ -311,6 +311,15 @@ verdict of its own.
   parts built on it, and only those. An approved part says whether it is
   ready to land or what it lands after. A part that doesn't contain the
   pinned commits of what it builds on is called out.
+- **Between two stacked parts.** A part stacked on another should start
+  exactly where that one ends. When it starts from that part with more
+  on top, such as a fix committed on a branch in between, those commits
+  are in neither part's diff. The part and the group's page say so,
+  **Read it** shows that code, and **Approve all** leaves the part to be
+  approved on its own, as for a join below. What the group as a whole
+  starts from, such as main merged in (even after the group was sent),
+  doesn't count. The reviewer sees this in the older kind of stack too;
+  the agent is told only in a group, which has a log to tell it in.
 - **Where parts side by side meet.** A part that builds on parts side
   by side starts from a branch that merges them, and that merge is in no
   part's diff. So the skill has the agent check that such parts merge

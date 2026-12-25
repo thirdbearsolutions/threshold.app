@@ -70,7 +70,11 @@ pub(crate) fn apart(members: &[Member]) -> Vec<Apart> {
                 || threshold_core::read_session(&b.path).iter().any(|e| matches!(&e.body, Body::Pinned { head: old, .. } if threshold_core::is_object_id(old) && old != head && contains(repo, &pin.base, old)))
         };
         let missing = if m.review.in_group.is_none() {
-            i.checked_sub(1).map(|b| &members[b].review).filter(|b| b.pin.as_ref().is_some_and(|b| b.head != pin.base))
+            // Starting from the layer below with more on top isn't this:
+            // [`hidden`] says that, since the layer below is all there.
+            i.checked_sub(1).map(|b| &members[b].review).filter(|b| {
+                b.pin.as_ref().is_some_and(|b| b.head != pin.base && m.review.repo.as_deref().is_none_or(|repo| !contains(repo, &pin.base, &b.head)))
+            })
         } else {
             m.on.iter().filter_map(|p| members.iter().find(|x| &x.review.path == p)).map(|x| &x.review).find(|b| {
                 b.repo == m.review.repo && b.pin.as_ref().is_some_and(|p| m.review.repo.as_deref().is_some_and(|repo| !contains(repo, &pin.base, &p.head) && outdated(b, repo, &p.head)))
@@ -83,11 +87,12 @@ pub(crate) fn apart(members: &[Member]) -> Vec<Apart> {
     out
 }
 
-/// A part whose starting point joins parts beside each other, and holds
-/// code that merging them doesn't: a conflict fitted together by hand, a
-/// fix made in the merge, anything committed on top of it. That code is
-/// in no part's diff, so the reviewer would approve every part without
-/// reading it.
+/// A part whose starting point holds code that no part's diff shows. For
+/// a part on parts beside each other: what merging them doesn't make, a
+/// conflict fitted together by hand, a fix made in the merge, anything
+/// committed on top of it. For a part stacked on one other: commits
+/// between the two, a fix made on a branch in between, say. Either way
+/// the reviewer would approve every part without reading it.
 #[derive(Debug, Clone, serde::Serialize)]
 pub(crate) struct Hidden {
     pub part: PathBuf,
@@ -95,6 +100,11 @@ pub(crate) struct Hidden {
     /// Git can't merge the parts by itself: the code is how they were
     /// fitted together.
     pub conflicted: bool,
+    /// It starts from one part, not a join of several.
+    pub stacked: bool,
+    /// For a stacked part, the commits in between, as `abc1234 subject`.
+    #[serde(skip)]
+    pub commits: Vec<String>,
     /// What to diff to read it: the tree git's own merge makes, and the
     /// commit the part starts from.
     #[serde(skip)]
@@ -105,13 +115,15 @@ pub(crate) struct Hidden {
     pub base: String,
 }
 
-/// Each part whose starting point merges two or more parts beside each
-/// other, in one repo, and isn't exactly what git makes of merging them.
-/// Parts not yet pinned, or already said to have come apart, are left to
-/// [`apart`]. A git that can't say (older than 2.38) says nothing.
+/// Each part whose starting point isn't exactly what it builds on, in one
+/// repo, allowing for what the group as a whole starts from ([`group_starts`]):
+/// the head of the part below it, or what git makes of merging the
+/// parts beside each other that it joins. Parts not yet pinned, or
+/// already said to have come apart, are left to [`apart`]. A git that
+/// can't say (older than 2.38, for a join) says nothing.
 pub(crate) fn hidden(members: &[Member]) -> Vec<Hidden> {
     let mut out = Vec::new();
-    for m in members.iter().filter(|m| m.review.in_group.is_some()) {
+    for m in members {
         let (Some(pin), Some(repo)) = (&m.review.pin, m.review.repo.as_deref()) else { continue };
         let ons: Vec<&ReviewSummary> = m.on.iter().filter_map(|p| members.iter().find(|x| &x.review.path == p)).map(|x| &x.review).filter(|b| b.repo.as_deref() == Some(repo)).collect();
         if ons.iter().any(|b| b.pin.is_none()) {
@@ -121,27 +133,33 @@ pub(crate) fn hidden(members: &[Member]) -> Vec<Hidden> {
         // what those already build on.
         let heads: Vec<(&ReviewSummary, &str)> = ons.iter().map(|b| (*b, b.pin.as_ref().unwrap().head.as_str())).collect();
         let tips: Vec<(&ReviewSummary, &str)> = heads.iter().filter(|(_, h)| !heads.iter().any(|(_, o)| o != h && contains(repo, o, h))).copied().collect();
-        if tips.len() < 2 || tips.iter().any(|(_, h)| !contains(repo, &pin.base, h)) {
+        if tips.is_empty() || tips.iter().any(|(_, h)| !contains(repo, &pin.base, h)) {
             continue;
+        }
+        // Stacked straight on the part below: nothing to ask git.
+        if let [(_, h)] = tips.as_slice() {
+            if *h == pin.base {
+                continue;
+            }
         }
         // A join can also merge in something that is no part at all, say
         // main after a fix landed there: that is already reviewed, or
         // nobody's to review here, so it goes into git's merge too.
         // Only what the group as a whole starts from: a branch nobody
         // reviewed, merged in on the way, is still code in no part.
-        let group_base = m.review.in_group.as_ref().and_then(|g| {
-            threshold_core::list_reviews(g.parent()?).into_iter().find(|r| &r.path == g)?.pin.map(|p| p.base)
-        });
+        let starts = group_starts(members, m, repo);
         let mut heads: Vec<String> = tips.iter().map(|(_, h)| h.to_string()).collect();
-        if let Some(gb) = group_base {
+        if !starts.is_empty() {
             let mut extra: Vec<String> = outside(repo, &pin.base, &heads);
             // A join begun from a newer main, rather than merging it in.
-            if let Some(mb) = git_line(repo, &["merge-base", &pin.base, &gb]) {
-                if !heads.iter().any(|t| t == &mb || contains(repo, t, &mb)) && !extra.contains(&mb) {
-                    extra.push(mb);
+            for gb in &starts {
+                if let Some(mb) = git_line(repo, &["merge-base", &pin.base, gb]) {
+                    if !heads.iter().any(|t| t == &mb || contains(repo, t, &mb)) && !extra.contains(&mb) {
+                        extra.push(mb);
+                    }
                 }
             }
-            heads.extend(extra.into_iter().filter(|p| contains(repo, &gb, p)));
+            heads.extend(extra.into_iter().filter(|p| starts.iter().any(|gb| contains(repo, gb, p))));
         }
         let Some((merged, conflicted)) = merged_tree(repo, &heads) else { continue };
         let Some(base_tree) = git_line(repo, &["rev-parse", "--verify", "--quiet", &format!("{}^{{tree}}", pin.base)]) else { continue };
@@ -149,20 +167,87 @@ pub(crate) fn hidden(members: &[Member]) -> Vec<Hidden> {
             continue;
         }
         let names = tips.iter().map(|(b, _)| label(b)).collect::<Vec<_>>();
+        let stacked = names.len() == 1;
         let joined = match names.as_slice() {
             [a, b] => format!("{a} and {b}"),
             [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-            [] => String::new(),
+            _ => String::new(),
         };
-        let text = if conflicted {
+        let (commits, count) = if stacked { between(repo, &pin.base, &heads) } else { (Vec::new(), 0) };
+        let text = if stacked {
+            let more = match count {
+                0 => "something in between is".to_string(),
+                1 => "a commit in between is".to_string(),
+                n => format!("{n} commits in between are"),
+            };
+            format!("{} doesn't start where {} ends: {more} in neither part's diff.", label(&m.review), names[0])
+        } else if conflicted {
             format!("{} starts from a merge of {joined}, which git can't make by itself. How they were fitted together is in no part's diff.", label(&m.review))
         } else {
             format!("{} starts from a merge of {joined} that isn't what git makes of them by itself. What it adds or takes away is in no part's diff.", label(&m.review))
         };
-        out.push(Hidden { part: m.review.path.clone(), text, conflicted, repo: repo.to_string(), merged, base: pin.base.clone() });
+        out.push(Hidden { part: m.review.path.clone(), text, conflicted, stacked, commits, repo: repo.to_string(), merged, base: pin.base.clone() });
     }
     out
 }
+
+/// What a group as a whole starts from, as commits: its own pinned base
+/// (for an older stack, its bottom layer's), and what the bottom part's
+/// range starts from now (the `main` of `main...low`), so main merged in
+/// after the group was sent doesn't count either. Only `repo`'s.
+fn group_starts(members: &[Member], m: &Member, repo: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    match &m.review.in_group {
+        Some(g) => out.extend(g.parent().and_then(|d| threshold_core::list_reviews(d).into_iter().find(|r| &r.path == g)?.pin.map(|p| p.base))),
+        None => out.extend(members.first().and_then(|b| b.review.pin.as_ref()).map(|p| p.base.clone())),
+    }
+    for b in members.iter().filter(|b| b.on.is_empty() && b.review.repo.as_deref() == Some(repo)) {
+        let Some(from) = b.review.revision.as_deref().and_then(|r| r.split("..").next()).map(str::trim).filter(|f| !f.is_empty() && !f.starts_with('-')) else { continue };
+        if let Some(at) = git_line(repo, &["rev-parse", "--verify", "--quiet", "--end-of-options", &format!("{from}^{{commit}}")]) {
+            if !out.contains(&at) {
+                out.push(at);
+            }
+        }
+    }
+    out
+}
+
+/// The commits a stacked part's `base` has that `heads` don't, as
+/// `abc1234 subject`, merges left out unless that's all there is, at
+/// most [`BETWEEN_SHOWN`] and a line for the rest. Object ids in: asked
+/// once. With how many there are in all.
+fn between(repo: &str, base: &str, heads: &[String]) -> (Vec<String>, usize) {
+    static KNOWN: Mutex<BTreeMap<(String, String, Vec<String>), (Vec<String>, usize)>> = Mutex::new(BTreeMap::new());
+    let key = (repo.to_string(), base.to_string(), heads.to_vec());
+    if let Some(k) = KNOWN.lock().unwrap().get(&key) {
+        return k.clone();
+    }
+    let log = |merges: bool| -> Option<Vec<String>> {
+        let mut args = vec!["log".to_string(), "--format=%h %s".into()];
+        if !merges {
+            args.push("--no-merges".into());
+        }
+        args.push(base.to_string());
+        args.extend(heads.iter().map(|h| format!("^{h}")));
+        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        crate::cite::git_quiet(repo, &refs).map(|o| o.lines().map(str::to_string).collect())
+    };
+    let Some(mut got) = log(false) else { return (Vec::new(), 0) };
+    if got.is_empty() {
+        got = log(true).unwrap_or_default();
+    }
+    let count = got.len();
+    if got.len() > BETWEEN_SHOWN {
+        let rest = got.len() - (BETWEEN_SHOWN - 1);
+        got.truncate(BETWEEN_SHOWN - 1);
+        got.push(format!("and {rest} more"));
+    }
+    KNOWN.lock().unwrap().insert(key, (got.clone(), count));
+    (got, count)
+}
+
+/// How many commits in between are named before "and N more".
+const BETWEEN_SHOWN: usize = 5;
 
 /// Commits a join at `base` merged in that are not parts: the other
 /// parents of the merges along its first-parent line, back to the parts,
@@ -198,6 +283,14 @@ fn merged_tree(repo: &str, heads: &[String]) -> Option<(String, bool)> {
     let key = (repo.to_string(), heads.to_vec());
     if let Some(k) = KNOWN.lock().unwrap().get(&key) {
         return k.clone();
+    }
+    // One part: nothing to merge, its own tree.
+    if let [one] = heads {
+        let got = git_line(repo, &["rev-parse", "--verify", "--quiet", &format!("{one}^{{tree}}")]).map(|t| (t, false));
+        if got.is_some() {
+            KNOWN.lock().unwrap().insert(key, got.clone());
+        }
+        return got;
     }
     let merge = |a: &str, b: &str| -> Option<(String, bool)> {
         let out = crate::git_command().args(["-C", repo, "merge-tree", "--write-tree", "--no-messages", a, b]).output().ok()?;
@@ -321,7 +414,14 @@ pub(crate) fn group_problems(dir: &Path, log: &Path) -> Vec<String> {
     let mut out = g.problems.clone();
     let Ok(parts) = members(dir, log) else { return out };
     out.extend(apart(&parts).into_iter().map(|a| a.text));
-    out.extend(hidden(&parts).into_iter().map(|h| format!("{} Stack one part on the other instead, so that code is in the second, where the reviewer reads it", h.text.trim_end_matches('.'))));
+    out.extend(hidden(&parts).into_iter().map(|h| {
+        if h.stacked {
+            let which = if h.commits.is_empty() { String::new() } else { format!(" In between: {}.", h.commits.join("; ")) };
+            format!("{}{which} Move it into one of the parts so the reviewer reads it: merge it into the part below and `regroup`, or send this part again starting at the head of the one below (`revised` with `\"restart\":true` and the new range in `to`). If it is main merged in, send the group again with a brief whose range starts from main as it is now.", h.text)
+        } else {
+            format!("{} Stack one part on the other instead, so that code is in the second, where the reviewer reads it.", h.text)
+        }
+    }));
     if let (Some(repo), Some(pin)) = (&own.repo, &own.pin) {
         for r in parts.iter().map(|m| &m.review).filter(|r| r.repo.as_ref() == Some(repo)) {
             if r.pin.as_ref().is_some_and(|p| !contains(repo, &pin.head, &p.head)) {
@@ -555,6 +655,202 @@ mod tests {
         let brief = Body::Brief { title: name.into(), summary: "s".into(), implications: vec![], repo: Some(repo.to_str().unwrap().into()), stack: None, layer: None, repos: Default::default() };
         threshold_core::append_event(&log, Author::Agent, Some(spec.into()), brief).unwrap();
         pin(repo, &log, spec);
+    }
+
+    /// Two parts, one stacked on the other, `high` starting from a branch
+    /// `between` that `between` makes from `low`'s head. As a group, or as
+    /// an older stack of two layers.
+    fn stacked_on(between: impl Fn(&Path), old_style: bool) -> (tempfile::TempDir, PathBuf) {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("repo");
+        let dir = tmp.path().join("reviews");
+        std::fs::create_dir(&repo).unwrap();
+        std::fs::create_dir(&dir).unwrap();
+        git(&repo, &["init", "-q", "-b", "main"]);
+        git(&repo, &["config", "user.email", "t@example.com"]);
+        git(&repo, &["config", "user.name", "T"]);
+        git(&repo, &["commit", "-q", "--allow-empty", "-m", "base"]);
+        let send_as = |name: &str, spec: &str, layer: u32| {
+            if !old_style {
+                return send(&repo, &dir, name, spec);
+            }
+            let log = dir.join(format!("{name}.jsonl"));
+            let brief = Body::Brief { title: name.into(), summary: "s".into(), implications: vec![], repo: Some(repo.to_str().unwrap().into()), stack: Some("lh".into()), layer: Some(layer), repos: Default::default() };
+            threshold_core::append_event(&log, Author::Agent, Some(spec.into()), brief).unwrap();
+            pin(&repo, &log, spec);
+        };
+        git(&repo, &["checkout", "-qb", "low", "main"]);
+        std::fs::write(repo.join("low"), "low\n").unwrap();
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-qm", "low"]);
+        send_as("low", "main...low", 1);
+        git(&repo, &["checkout", "-qb", "between", "low"]);
+        between(&repo);
+        git(&repo, &["checkout", "-qb", "high", "between"]);
+        std::fs::write(repo.join("high"), "high\n").unwrap();
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-qm", "high"]);
+        send_as("high", "between...high", 2);
+        if !old_style {
+            send(&repo, &dir, "whole", "main...high");
+            let shape: Body = serde_json::from_str(r#"{"kind":"group","stack":["low.jsonl","high.jsonl"]}"#).unwrap();
+            threshold_core::append_event(&dir.join("whole.jsonl"), Author::Agent, None, shape).unwrap();
+        }
+        (tmp, dir)
+    }
+
+    /// A commit made between the two parts, on the branch the upper one
+    /// starts from.
+    fn a_fix_between(repo: &Path) {
+        std::fs::write(repo.join("fix"), "made between the parts\n").unwrap();
+        git(repo, &["add", "."]);
+        git(repo, &["commit", "-qm", "a fix in between"]);
+    }
+
+    #[test]
+    fn a_part_stacked_straight_on_the_one_below_hides_nothing() {
+        for old_style in [false, true] {
+            let (_tmp, dir) = stacked_on(|_| {}, old_style);
+            assert!(hidden(&members(&dir, &dir.join("high.jsonl")).unwrap()).is_empty());
+        }
+    }
+
+    #[test]
+    fn commits_between_two_stacked_parts_are_said_and_can_be_read() {
+        let (tmp, dir) = stacked_on(a_fix_between, false);
+        let at = |n: &str| dir.join(format!("{n}.jsonl"));
+        let all = members(&dir, &at("whole")).unwrap();
+        assert!(apart(&all).is_empty(), "the part below is all there");
+        let found = hidden(&all);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].part, at("high"));
+        assert!(found[0].stacked && !found[0].conflicted);
+        assert_eq!(found[0].text, "“high” doesn't start where “low” ends: a commit in between is in neither part's diff.");
+        assert_eq!(found[0].commits.len(), 1);
+        assert!(found[0].commits[0].ends_with(" a fix in between"), "{:?}", found[0].commits);
+        // Exactly the commit in between, nothing of either part.
+        let h = &found[0];
+        let diff = crate::diff_at(&h.repo, false, None, Some(&threshold_core::Pin { base: h.merged.clone(), head: h.base.clone() })).unwrap();
+        let names: Vec<_> = diff.files.iter().filter_map(|f| f.new_path.clone()).collect();
+        assert_eq!(names, vec!["fix".to_string()]);
+        // Approve all leaves it to be read and approved on its own.
+        approve_all(&dir, &tmp.path().join("d.json"), &at("whole"), None).unwrap();
+        assert_eq!([verdicts(&at("low")).len(), verdicts(&at("high")).len()], [1, 0]);
+        // The agent is told what to do about it.
+        let told = group_problems(&dir, &at("whole"));
+        assert!(told.iter().any(|p| p.contains(" a fix in between. Move it into one of the parts so the reviewer reads it: merge it into the part below and `regroup`")), "{told:?}");
+    }
+
+    #[test]
+    fn commits_between_two_layers_of_an_older_stack_are_code_in_no_part_not_apart() {
+        let (tmp, dir) = stacked_on(a_fix_between, true);
+        let high = dir.join("high.jsonl");
+        let all = members(&dir, &high).unwrap();
+        assert!(apart(&all).is_empty(), "{:?}", apart(&all));
+        let found = hidden(&all);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].text.starts_with("Layer 2 (high) doesn't start where Layer 1 (low) ends: a commit in between"), "{}", found[0].text);
+        approve_all(&dir, &tmp.path().join("d.json"), &high, None).unwrap();
+        assert_eq!([verdicts(&dir.join("low.jsonl")).len(), verdicts(&high).len()], [1, 0]);
+    }
+
+    #[test]
+    fn main_merged_in_between_two_stacked_parts_is_not_code_in_no_part() {
+        let (_tmp, dir) = stacked_on(
+            |repo| {
+                git(repo, &["checkout", "-q", "main"]);
+                std::fs::write(repo.join("hotfix"), "fixed on main\n").unwrap();
+                git(repo, &["add", "."]);
+                git(repo, &["commit", "-qm", "hotfix"]);
+                git(repo, &["checkout", "-q", "between"]);
+                git(repo, &["merge", "-q", "--no-edit", "main"]);
+            },
+            false,
+        );
+        assert!(hidden(&members(&dir, &dir.join("whole.jsonl")).unwrap()).is_empty());
+    }
+
+    /// Main gets a hotfix after everything was sent, and it's merged into
+    /// the branch between the parts.
+    fn main_moved_after_and_merged_between(repo: &Path) {
+        git(repo, &["checkout", "-q", "main"]);
+        std::fs::write(repo.join("hotfix"), "fixed on main\n").unwrap();
+        git(repo, &["add", "."]);
+        git(repo, &["commit", "-qm", "hotfix"]);
+        git(repo, &["checkout", "-q", "between"]);
+        git(repo, &["merge", "-q", "--no-edit", "main"]);
+    }
+
+    #[test]
+    fn main_merged_in_between_after_the_stack_was_sent_is_not_code_in_no_part() {
+        for old_style in [false, true] {
+            // Sent first, with nothing between; main moves and is merged
+            // in, and the upper part is pinned again on that.
+            let (tmp, dir) = stacked_on(|_| {}, old_style);
+            let repo = tmp.path().join("repo");
+            main_moved_after_and_merged_between(&repo);
+            git(&repo, &["checkout", "-q", "high"]);
+            git(&repo, &["merge", "-q", "--no-edit", "between"]);
+            let high = dir.join("high.jsonl");
+            threshold_core::append_event(&high, Author::Agent, None, Body::Revised { to: "between...high".into(), note: None, restart: false }).unwrap();
+            pin(&repo, &high, "between...high");
+            let found = hidden(&members(&dir, &high).unwrap());
+            assert!(found.is_empty(), "old style {old_style}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn only_a_merge_with_edits_in_between_is_still_named() {
+        let (_tmp, dir) = stacked_on(
+            |repo| {
+                git(repo, &["checkout", "-q", "main"]);
+                git(repo, &["checkout", "-q", "between"]);
+                git(repo, &["merge", "-q", "--no-edit", "--no-ff", "--no-commit", "main"]);
+                std::fs::write(repo.join("glue"), "edited in the merge\n").unwrap();
+                git(repo, &["add", "."]);
+                git(repo, &["commit", "-qm", "merge main, with an edit"]);
+            },
+            false,
+        );
+        let found = hidden(&members(&dir, &dir.join("whole.jsonl")).unwrap());
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].commits.iter().any(|c| c.ends_with("merge main, with an edit")), "{:?}", found[0].commits);
+    }
+
+    #[test]
+    fn many_commits_in_between_are_named_up_to_a_few() {
+        let (_tmp, dir) = stacked_on(
+            |repo| {
+                for i in 0..8 {
+                    std::fs::write(repo.join(format!("fix{i}")), "x\n").unwrap();
+                    git(repo, &["add", "."]);
+                    git(repo, &["commit", "-qm", &format!("fix {i}")]);
+                }
+            },
+            false,
+        );
+        let found = hidden(&members(&dir, &dir.join("whole.jsonl")).unwrap());
+        assert!(found[0].text.contains("8 commits in between are in neither"), "{}", found[0].text);
+        assert_eq!(found[0].commits.len(), BETWEEN_SHOWN);
+        assert_eq!(found[0].commits.last().unwrap(), "and 4 more");
+    }
+
+    #[test]
+    fn a_branch_nobody_reviewed_merged_in_between_two_stacked_parts_is_code_in_no_part() {
+        let (_tmp, dir) = stacked_on(
+            |repo| {
+                git(repo, &["checkout", "-qb", "stray", "main"]);
+                std::fs::write(repo.join("stray"), "never reviewed\n").unwrap();
+                git(repo, &["add", "."]);
+                git(repo, &["commit", "-qm", "stray"]);
+                git(repo, &["checkout", "-q", "between"]);
+                git(repo, &["merge", "-q", "--no-edit", "stray"]);
+            },
+            false,
+        );
+        let found = hidden(&members(&dir, &dir.join("whole.jsonl")).unwrap());
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].stacked);
     }
 
     #[test]

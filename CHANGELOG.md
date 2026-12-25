@@ -2,6 +2,12 @@
 
 What changed in Threshold, newest first, for anyone deciding whether to update.
 
+## 2026-12-25
+
+### Added
+
+- When one review in a stack doesn't start where the review below it ends, such as with a fix committed on a branch in between, Threshold now shows you that code. Neither review's diff holds it. **Read it** shows it, and **Approve all** leaves that review to you. Reinstall the threshold-review skill so your agent knows.
+
 ## 2026-12-24
 
 ### Added
