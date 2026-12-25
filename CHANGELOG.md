@@ -6,7 +6,7 @@ What changed in Threshold, newest first, for anyone deciding whether to update.
 
 ### Added
 
-- When one review in a stack doesn't start where the review below it ends, such as with a fix committed on a branch in between, Threshold now shows you that code. Neither review's diff holds it. **Read it** shows it, and **Approve all** leaves that review to you. Reinstall the threshold-review skill so your agent knows.
+- When a review in a stack starts from the one below plus extra commits, such as a fix made on a separate branch between them, Threshold now warns you on the upper review: that code is in neither review's diff. **Read it**, in the warning, opens it. **Approve all** skips that review, for you to approve yourself. Reinstall the threshold-review skill.
 
 ## 2026-12-24
 
