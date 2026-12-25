@@ -2111,7 +2111,7 @@ function renderCommitView(): HTMLElement | "" {
           "div",
           { class: "modal-anchor" },
           h("div", { class: "modal-where", text: v ? v.title || "(no message)" : noPart ? "Code in no part" : `Commit ${cv.hash}` }),
-          v && noPart ? h("div", { class: "commit-meta" }, `In the merge “${titleOf(cv.hash.slice("no-part:".length))}” starts from, `, h("code", { text: v.oid.slice(0, 10) }), ` · ${facts}`) : "",
+          v && noPart ? h("div", { class: "commit-meta" }, `In ${state.hidden.find((x) => x.part === cv.hash.slice("no-part:".length))?.stacked ? "what" : "the merge"} “${titleOf(cv.hash.slice("no-part:".length))}” starts from, `, h("code", { text: v.oid.slice(0, 10) }), ` · ${facts}`) : "",
           v && !noPart ? h("div", { class: "commit-meta" }, h("code", { text: v.oid.slice(0, 10) }), ` · ${v.author} · ${citeDate(v.date)}${v.repo ? ` · in ${v.repo}` : ""} · ${facts}`) : "",
           v && v.parents > 1 && !noPart ? h("div", { class: "commit-meta", text: "A merge: shown against its first parent, so this is what it brought in." }) : "",
         ),

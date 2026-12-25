@@ -701,7 +701,7 @@ fn hidden_view(review: PathBuf, part: PathBuf) -> Result<cite::CommitView, Strin
     let diff = diff_at(&h.repo, false, None, Some(&threshold_core::Pin { base: h.merged.clone(), head: h.base.clone() }))?;
     Ok(cite::CommitView {
         cite: cite::CommitCite { oid: h.base.clone(), title: "Code in no part".into(), author: String::new(), date: String::new(), repo: None, parents: 0 },
-        body: format!("{} This is what the starting point has that {} doesn't{}.", h.text, if h.stacked { "the part below by itself" } else { "merging the parts by themselves" }, if h.conflicted { " (where git left a conflict in text, its markers are on the left, labelled with commit ids)" } else { "" }),
+        body: format!("{}{} This is what the starting point has that {} doesn't{}.", h.text, if h.commits.is_empty() { String::new() } else { format!(" In between: {}.", h.commits.join("; ")) }, if h.stacked { "the part below by itself" } else { "merging the parts by themselves" }, if h.conflicted { " (where git left a conflict in text, its markers are on the left, labelled with commit ids)" } else { "" }),
         diff,
     })
 }

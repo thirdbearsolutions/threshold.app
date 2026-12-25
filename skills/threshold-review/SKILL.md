@@ -715,8 +715,10 @@ chapters and flags. A part's revision shows only its own change: from
 what it builds on to itself. A stacked part starts exactly at the head
 of the part below: a commit between the two (a fix on a branch in
 between) is in neither diff, so Threshold shows it to the reviewer as
-code in no part and tells you on the group's log. Put it in one of the
-parts instead. One that comes after a bundle starts from
+code in no part and tells you on the group's log, naming the commits.
+Put them in one of the parts instead, then send the upper part again
+from the lower part's head, as *Re-sending a review* says (`revised`
+with `"restart":true` and the new range in `to`). One that comes after a bundle starts from
 a branch with the bundle's parts merged.
 
 | Part | Builds on | Revision |

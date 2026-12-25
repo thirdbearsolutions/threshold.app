@@ -334,7 +334,7 @@ export interface Apart { part: string; text: string }
 export const apartParts = (review: string) => invoke<Apart[]>("apart_parts", { review });
 /** A part whose starting point merges parts beside it, and holds code
  *  that merging them doesn't: code in no part's diff. */
-export interface Hidden { part: string; text: string; conflicted: boolean }
+export interface Hidden { part: string; text: string; conflicted: boolean; stacked?: boolean }
 export const hiddenParts = (review: string) => invoke<Hidden[]>("hidden_parts", { review });
 /** That code, as a diff to read: the part's starting point against git's
  *  own merge of the parts it joins. */

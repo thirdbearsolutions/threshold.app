@@ -101,8 +101,10 @@ pub(crate) struct Hidden {
     /// fitted together.
     pub conflicted: bool,
     /// It starts from one part, not a join of several.
-    #[serde(skip)]
     pub stacked: bool,
+    /// For a stacked part, the commits in between, as `abc1234 subject`.
+    #[serde(skip)]
+    pub commits: Vec<String>,
     /// What to diff to read it: the tree git's own merge makes, and the
     /// commit the part starts from.
     #[serde(skip)]
@@ -173,14 +175,28 @@ pub(crate) fn hidden(members: &[Member]) -> Vec<Hidden> {
             [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
             _ => String::new(),
         };
+        // The commits in between, so they can be named and found.
+        let commits: Vec<String> = if stacked {
+            let mut args = vec!["log".to_string(), "--no-merges".into(), "--format=%h %s".into(), pin.base.clone()];
+            args.extend(heads.iter().map(|h| format!("^{h}")));
+            let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+            crate::cite::git_quiet(repo, &refs).map(|o| o.lines().map(str::to_string).collect()).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         let text = if stacked {
-            format!("{} starts from {} with more on top of it. What that adds or takes away is in no part's diff.", label(&m.review), names[0])
+            let more = match commits.len() {
+                0 => "more".to_string(),
+                1 => "a commit".to_string(),
+                n => format!("{n} commits"),
+            };
+            format!("{} starts from {} with {more} on top of it. What that adds or takes away is in no part's diff.", label(&m.review), names[0])
         } else if conflicted {
             format!("{} starts from a merge of {joined}, which git can't make by itself. How they were fitted together is in no part's diff.", label(&m.review))
         } else {
             format!("{} starts from a merge of {joined} that isn't what git makes of them by itself. What it adds or takes away is in no part's diff.", label(&m.review))
         };
-        out.push(Hidden { part: m.review.path.clone(), text, conflicted, stacked, repo: repo.to_string(), merged, base: pin.base.clone() });
+        out.push(Hidden { part: m.review.path.clone(), text, conflicted, stacked, commits, repo: repo.to_string(), merged, base: pin.base.clone() });
     }
     out
 }
@@ -351,12 +367,12 @@ pub(crate) fn group_problems(dir: &Path, log: &Path) -> Vec<String> {
     let Ok(parts) = members(dir, log) else { return out };
     out.extend(apart(&parts).into_iter().map(|a| a.text));
     out.extend(hidden(&parts).into_iter().map(|h| {
-        let fix = if h.stacked {
-            "Start the part from the head of the one below, or put what's in between into a part of its own, so the reviewer reads it"
+        if h.stacked {
+            let which = if h.commits.is_empty() { String::new() } else { format!(" ({})", h.commits.join("; ")) };
+            format!("{} In between{which}. Put that into one of the parts, then send this part again starting at the head of the one below (`revised` with `\"restart\":true` and the new range in `to`), so the reviewer reads it.", h.text)
         } else {
-            "Stack one part on the other instead, so that code is in the second, where the reviewer reads it"
-        };
-        format!("{} {fix}", h.text.trim_end_matches('.'))
+            format!("{} Stack one part on the other instead, so that code is in the second, where the reviewer reads it.", h.text)
+        }
     }));
     if let (Some(repo), Some(pin)) = (&own.repo, &own.pin) {
         for r in parts.iter().map(|m| &m.review).filter(|r| r.repo.as_ref() == Some(repo)) {
@@ -661,7 +677,9 @@ mod tests {
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(found[0].part, at("high"));
         assert!(found[0].stacked && !found[0].conflicted);
-        assert_eq!(found[0].text, "“high” starts from “low” with more on top of it. What that adds or takes away is in no part's diff.");
+        assert_eq!(found[0].text, "“high” starts from “low” with a commit on top of it. What that adds or takes away is in no part's diff.");
+        assert_eq!(found[0].commits.len(), 1);
+        assert!(found[0].commits[0].ends_with(" a fix in between"), "{:?}", found[0].commits);
         // Exactly the commit in between, nothing of either part.
         let h = &found[0];
         let diff = crate::diff_at(&h.repo, false, None, Some(&threshold_core::Pin { base: h.merged.clone(), head: h.base.clone() })).unwrap();
@@ -671,7 +689,8 @@ mod tests {
         approve_all(&dir, &tmp.path().join("d.json"), &at("whole"), None).unwrap();
         assert_eq!([verdicts(&at("low")).len(), verdicts(&at("high")).len()], [1, 0]);
         // The agent is told what to do about it.
-        assert!(group_problems(&dir, &at("whole")).iter().any(|p| p.contains("Start the part from the head of the one below")), "{:?}", group_problems(&dir, &at("whole")));
+        let told = group_problems(&dir, &at("whole"));
+        assert!(told.iter().any(|p| p.contains("a fix in between). Put that into one of the parts, then send this part again starting at the head of the one below") && p.ends_with("reads it.")), "{told:?}");
     }
 
     #[test]
@@ -682,7 +701,7 @@ mod tests {
         assert!(apart(&all).is_empty(), "{:?}", apart(&all));
         let found = hidden(&all);
         assert_eq!(found.len(), 1, "{found:?}");
-        assert!(found[0].text.starts_with("Layer 2 (high) starts from Layer 1 (low) with more on top"), "{}", found[0].text);
+        assert!(found[0].text.starts_with("Layer 2 (high) starts from Layer 1 (low) with a commit on top"), "{}", found[0].text);
         approve_all(&dir, &tmp.path().join("d.json"), &high, None).unwrap();
         assert_eq!([verdicts(&dir.join("low.jsonl")).len(), verdicts(&high).len()], [1, 0]);
     }

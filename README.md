@@ -317,8 +317,9 @@ verdict of its own.
   are in neither part's diff. The part and the group's page say so,
   **Read it** shows that code, and **Approve all** leaves the part to be
   approved on its own, as for a join below. What the group as a whole
-  starts from, such as main merged in, doesn't count. This holds for the
-  older kind of stack too.
+  starts from, such as main merged in, doesn't count. The reviewer sees
+  this in the older kind of stack too; the agent is told only in a
+  group, which has a log of its own to tell it in.
 - **Where parts side by side meet.** A part that builds on parts side
   by side starts from a branch that merges them, and that merge is in no
   part's diff. So the skill has the agent check that such parts merge
