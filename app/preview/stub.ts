@@ -161,7 +161,7 @@ const handlers: Record<string, (a: any) => unknown> = {
   hidden_parts: () => stackParam === "hidden"
     ? [{ part: reviews[0].path, text: "“Move book covers into storage” starts from a merge of “Add a storage client” and “Add a placeholder cover” that isn't what git makes of them by itself. What it adds or takes away is in no part's diff.", conflicted: false }]
     : stackParam === "between"
-    ? [{ part: reviews[0].path, text: "Layer 2 (Move book covers into storage) starts from Layer 1 (Add a storage client) with a commit on top of it. What that adds or takes away is in no part's diff.", conflicted: false, stacked: true }]
+    ? [{ part: reviews[0].path, text: "Layer 2 (Move book covers into storage) doesn't start where Layer 1 (Add a storage client) ends: a commit in between is in neither part's diff.", conflicted: false, stacked: true }]
     : [],
   hidden_view: async () => {
     await new Promise((r) => setTimeout(r, 200));
