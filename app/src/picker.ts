@@ -9,6 +9,7 @@
 import { CHOICES, choose, currentChoice, type Choice } from "./theme";
 import { h } from "./util";
 import { loadSeen, saveSeen } from "./whatsnew";
+import { setWakeCommand, wakeSetting } from "./api";
 
 let open: HTMLElement | null = null;
 
@@ -66,6 +67,7 @@ export function openPicker(first: boolean, then?: (tour: boolean) => void, focus
   }
 
   function close(keep: boolean, tour = false): void {
+    pendingWake = null;
     choose(keep ? selected : before, true);
     open?.remove();
     open = null;
@@ -88,9 +90,10 @@ export function openPicker(first: boolean, then?: (tour: boolean) => void, focus
       "div",
       { class: "picker", role: "dialog", "aria-modal": "true", "aria-labelledby": "picker-title" },
       h("h1", { class: "picker-title", id: "picker-title", text: first ? "Choose a look" : "Settings" }),
-      h("p", { class: "picker-lede", text: first ? "You can change it any time from Threshold ▸ Settings… (⌘,)." : "How Threshold looks, and what it shows you." }),
+      h("p", { class: "picker-lede", text: first ? "You can change it any time from Threshold ▸ Settings… (⌘,)." : "How Threshold looks, what it shows you, and what Wake runs." }),
       h("div", { class: "picker-cards" }, ...cards),
       first ? "" : upgrades(focus === "whats-new"),
+      first ? "" : wakePref(),
       first
         ? h(
             "div",
@@ -104,7 +107,9 @@ export function openPicker(first: boolean, then?: (tour: boolean) => void, focus
             { class: "picker-actions" },
             // The tour's way back in that doesn't depend on the menu bar.
             h("button", { class: "link picker-next", text: "Take the tour again", onClick: () => { close(true); window.dispatchEvent(new Event("threshold:tour")); } }),
-            h("button", { class: "btn primary", text: "Done", onClick: () => close(true) }),
+            // Done saves a wake command typed and not saved yet; if the
+            // system's dialog isn't allowed, the sheet stays open to say so.
+            h("button", { class: "btn primary", text: "Done", onClick: async () => { if (!pendingWake || (await pendingWake())) close(true); } }),
           ),
     ),
   );
@@ -126,3 +131,61 @@ function upgrades(lit: boolean): HTMLElement {
     h("label", { for: "whats-new-auto" }, h("b", { text: "Show what's new after each upgrade" }), h("span", { class: "picker-note", text: "It's always in Help ▸ What's New in Threshold." })),
   );
 }
+
+/** An example wake command: Claude Code resumes the session headless,
+ *  reads the review and answers in it. */
+export const WAKE_EXAMPLE = 'claude --resume {session} -p "There is a note for you in Threshold, in {log}. Read the review and answer it."';
+
+/** The command Wake runs, for a review nobody is listening to. Saving
+ *  anything but nothing shows it in a dialog from the system first. */
+function wakePref(): HTMLElement {
+  const input = h("input", { type: "text", id: "wake-command", class: "wake-input", spellcheck: "false", autocomplete: "off", placeholder: "Off" }) as HTMLInputElement;
+  const said = h("span", { class: "picker-note wake-said" });
+  let saved = "";
+  void wakeSetting().then((w) => { input.value = saved = w.command; }).catch(() => {});
+  const save = async (value: string): Promise<boolean> => {
+    said.textContent = "";
+    try {
+      const kept = await setWakeCommand(value);
+      if (kept) input.value = saved = value.trim();
+      said.textContent = !kept ? "Not changed: the command wasn't allowed." : value.trim() ? "Saved." : "Wake is off.";
+      window.dispatchEvent(new Event("threshold:wake-setting"));
+      return kept;
+    } catch (e) {
+      said.textContent = String(e);
+      return false;
+    }
+  };
+  input.addEventListener("input", () => { said.textContent = input.value.trim() !== saved ? "Not saved yet." : ""; });
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); void save(input.value); } });
+  pendingWake = () => (input.value.trim() !== saved ? save(input.value) : Promise.resolve(true));
+  return h(
+    "div",
+    { class: "picker-pref wake-pref" },
+    h(
+      "div",
+      { class: "wake-pref-body" },
+      h("label", { for: "wake-command" }, h("b", { text: "Wake command" })),
+      h("span", {
+        class: "picker-note",
+        text: "When nobody is listening to a review, Wake runs this once, with your login shell, from the folder the agent's session belongs to. {session}, {log}, {repo} and {cwd} stand for the agent's session, the review's file, its repository and that folder. Empty: no Wake button.",
+      }),
+      input,
+      h("span", { class: "picker-note", text: "For example (Use the example puts it in the box):" }),
+      h("code", { class: "wake-example", text: WAKE_EXAMPLE }),
+      h("span", { class: "picker-note", text: "That runs Claude Code with no terminal, with only the tools your Claude Code settings already allow (threshold-log, at least). It answers, and waits for more until its turn ends; Stop it ends it sooner." }),
+      h(
+        "div",
+        { class: "wake-pref-actions" },
+        h("button", { class: "btn small", text: "Save", onClick: () => void save(input.value) }),
+        h("button", { class: "btn small", text: "Use the example", onClick: () => { input.value = WAKE_EXAMPLE; said.textContent = "Not saved yet."; input.focus(); } }),
+        h("button", { class: "btn small", text: "Turn off", onClick: () => void save("") }),
+        said,
+      ),
+    ),
+  );
+}
+
+/** Saves a wake command typed but not saved, when Done is pressed; false
+ *  when the reviewer didn't allow it. Escape leaves it unsaved. */
+let pendingWake: (() => Promise<boolean>) | null = null;

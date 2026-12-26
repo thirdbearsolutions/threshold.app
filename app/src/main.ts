@@ -5,14 +5,14 @@
 import type { BundlePayload, Pairing, PhoneStatus, UiPlace, Update, Chapter, ChapterState, Decision, DiffFile, DiffSize, HunkRef, LineAnchor, Mark, NotificationTarget, Pin, Place, Presence, ReviewSummary, DiffFacts, SessionEvent, Verdict } from "./api";
 import { attachmentsLabel, brokenLabel, isVideo, stepIndex } from "./media";
 import { pinState, revisionLabel, reposLabel, shortName, type RepoView } from "./repos";
-import { activeReview, chapterStates, decide, hasSession, loadPlace, savePlace, initialRepo, initialRevision, lineAnchors, listDecisions, listReviews, fileText, loadBundle, loadDiff, markChapter, nativeNotifications, notify, openReview, phonePairing, phoneRevoke, phoneStatus, pickRepoFolder, postNote, reviewRepo, reviewSizes, sessionEvents, setArchived, deleteReview, fileImage, updateReady, restartForUpdate, approveStack, apartParts, type Apart, hiddenParts, hiddenView, type Hidden, noteToLayer, type About, skillStatus, installSkill, revealSkill, startSample, isSample, openExternal, resolveThread, answerQuestion, saveAttachment, attachmentImage, citeCommits, citeCode, commitView, githubRemote, githubIssue, type CommitView, type Attachment, type SkillStatus, itemContent, markItem, revealItem, type ItemContent, type Spot } from "./api";
+import { activeReview, chapterStates, decide, hasSession, loadPlace, savePlace, initialRepo, initialRevision, lineAnchors, listDecisions, listReviews, fileText, loadBundle, loadDiff, markChapter, nativeNotifications, notify, openReview, phonePairing, phoneRevoke, phoneStatus, pickRepoFolder, postNote, reviewRepo, reviewSizes, sessionEvents, setArchived, deleteReview, fileImage, updateReady, restartForUpdate, approveStack, apartParts, type Apart, hiddenParts, hiddenView, type Hidden, noteToLayer, type About, skillStatus, installSkill, revealSkill, startSample, isSample, openExternal, resolveThread, answerQuestion, saveAttachment, attachmentImage, citeCommits, citeCode, commitView, githubRemote, githubIssue, type CommitView, type Attachment, type SkillStatus, itemContent, markItem, revealItem, type ItemContent, type Spot, wakeSetting, wakeReview, wakeStatus, wakeStop } from "./api";
 import { ASKS, ASK_MENU, askedFor, askRequest, clock, formLabel, formOf, hasScript, itemOf, itemsOf, lineOf, notesOn, parseTable, pendingAsks, spotLabel, type AskKind, type Item, type Subject } from "./alongside";
 import { splitRequest } from "./split";
 import { listen } from "@tauri-apps/api/event";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { gapsAround, layout, open as openGap, sizeOf, spanOf, STEP, type Gap, type Opened } from "./context";
 import { DraftMemory } from "./drafts";
-import { presenceLine } from "./presence";
+import { presenceLine, wakeOffer, WAKE_WAIT_MS, type WakeRun, type WakeSetting } from "./presence";
 import { ACK_MARK, ALIVE_ONLY, BRING_BACK, ackOf, pendingShort, firstUnread, openThreads, pendingText, unseenDue, repeatedFlags, resolutionOf, splitAtRestart } from "./threads";
 import { arrange, collapseStacks, firstToRead, layerLabel, numberingProblems, projectName, projectsIn, setAside, type InboxView } from "./inbox";
 import { conditions, edges, groupFor, leaves, links, names, nextPart, partState, partsAbove, partsOn, pathTo, readable, tally, type Group, type Node as GroupPart } from "./group";
@@ -5076,9 +5076,117 @@ function openPresence(): Presence | null {
 /** Whether anyone is listening to the open review, for the head of its
  *  conversation: the thing to know before writing a note. */
 function presencePill(): HTMLElement | "" {
-  const line = presenceLine(openPresence(), Date.now());
+  const now = Date.now();
+  const p = openPresence();
+  const line = presenceLine(p, now);
   if (!line) return "";
-  return h("div", { class: `presence presence-${line.state}`, title: line.title }, h("i", { class: "presence-dot" }), line.text);
+  const path = state.activeReview ?? "";
+  const offer = wakeOffer(p, wake.setting, wake.at.get(path), agentSaidAt(), now, wake.run.get(path) ?? null);
+  const err = wake.error.get(path);
+  const output = wake.output.get(path);
+  const printed = h("button", { class: "linkish", text: output == null ? "What it printed" : "Hide what it printed", onClick: () => void toggleWakeOutput(path) });
+  const stop = h("button", { class: "linkish", text: "Stop it", title: "End the wake command and everything it started", onClick: () => void stopWake(path) });
+  const code = offer?.kind === "failed" ? offer.code : 0;
+  return h(
+    "div",
+    { class: "presence-wrap" },
+    h(
+      "div",
+      { class: `presence presence-${line.state}`, title: line.title },
+      h("i", { class: "presence-dot" }),
+      line.text,
+      offer?.kind === "button" || offer?.kind === "nothing" || offer?.kind === "failed"
+        ? h("button", { class: "btn small wake-btn", text: offer.kind === "button" ? "Wake" : "Wake again", title: `Run your wake command (Settings): ${wake.setting?.command ?? ""}`, onClick: () => void pressWake(path) })
+        : "",
+    ),
+    offer?.kind === "waking"
+      ? h("div", { class: "wake-state" }, "Waking: ran your command. Waiting for something to start listening… ", offer.running ? stop : "")
+      : "",
+    offer?.kind === "still"
+      ? h("div", { class: "wake-state wake-nothing" }, "Your wake command is still running, but nothing has started listening or written here. ", printed, " · ", stop)
+      : "",
+    offer?.kind === "failed"
+      ? h(
+          "div",
+          { class: "wake-state wake-nothing" },
+          code < 0
+            ? "Your wake command was stopped. "
+            : `Your wake command stopped with exit code ${code}${code === 127 ? ": your login shell couldn't find a program it names. A full path may help" : ""}. `,
+          printed,
+        )
+      : "",
+    offer?.kind === "nothing" ? h("div", { class: "wake-state wake-nothing" }, "Your wake command ended, and nothing started listening or wrote here within a minute. ", printed) : "",
+    err ? h("div", { class: "wake-error", text: err }) : "",
+    output != null ? h("pre", { class: "wake-output", text: output.trim() || "(it printed nothing)" }) : "",
+  );
+}
+
+/** Wake: the reviewer's command (Settings), whether and when it was run
+ *  for each review in this sitting, and what came of it. */
+const wake: { setting: WakeSetting | null; at: Map<string, number>; run: Map<string, WakeRun>; error: Map<string, string>; output: Map<string, string> } = {
+  setting: null,
+  at: new Map(),
+  run: new Map(),
+  error: new Map(),
+  output: new Map(),
+};
+
+async function loadWakeSetting(): Promise<void> {
+  try {
+    wake.setting = await wakeSetting();
+  } catch {
+    wake.setting = null;
+  }
+}
+
+/** When the agent last wrote in the open review. */
+function agentSaidAt(): number | null {
+  let at: number | null = null;
+  for (const e of state.events) if (e.from === "agent" && (at == null || e.at_ms > at)) at = e.at_ms;
+  return at;
+}
+
+async function pressWake(path: string): Promise<void> {
+  wake.error.delete(path);
+  wake.output.delete(path);
+  wake.run.delete(path);
+  try {
+    const at = await wakeReview();
+    wake.at.set(path, at);
+    wake.run.set(path, { running: true, exit_code: null });
+    void watchWake(path, at);
+  } catch (e) {
+    wake.error.set(path, String(e));
+  }
+  render();
+}
+
+async function stopWake(path: string): Promise<void> {
+  await wakeStop(path).catch((e) => wake.error.set(path, String(e)));
+  render();
+}
+
+/** Until the command ends, look at how it stands: every two seconds for
+ *  the first minute, so one that fails at once says so then, and every
+ *  ten after. Whichever review is open. */
+async function watchWake(path: string, at: number): Promise<void> {
+  while (wake.at.get(path) === at) {
+    await new Promise((r) => setTimeout(r, Date.now() - at < WAKE_WAIT_MS ? 2000 : 10_000));
+    const o = await wakeStatus(path).catch(() => null);
+    if (!o || wake.at.get(path) !== at) continue;
+    wake.run.set(path, { running: o.running, exit_code: o.exit_code });
+    if (!o.running) {
+      if (o.exit_code != null && o.exit_code !== 0) wake.output.set(path, o.output);
+      if (state.activeReview === path) render();
+      return;
+    }
+  }
+}
+
+async function toggleWakeOutput(path: string): Promise<void> {
+  if (wake.output.has(path)) wake.output.delete(path);
+  else wake.output.set(path, (await wakeStatus(path).catch(() => null))?.output ?? "");
+  render();
 }
 
 /** Under a thread that is waiting on Claude: whether Claude has seen the
@@ -6197,7 +6305,10 @@ function scheduleUnseen(): void {
   const now = Date.now();
   const presence = openPresence();
   // "Stopped listening 4 min ago" counts up by itself.
-  const due = presence && !presence.listening && presence.left_at_ms ? now + 60_000 : unseenDue(state.events, now, presence);
+  let due = presence && !presence.listening && presence.left_at_ms ? now + 60_000 : unseenDue(state.events, now, presence);
+  // A Wake turns to "nothing started listening" after a minute.
+  const woke = state.activeReview ? wake.at.get(state.activeReview) : undefined;
+  if (woke != null && now - woke < WAKE_WAIT_MS) due = Math.min(due ?? Infinity, woke + WAKE_WAIT_MS);
   if (due != null) unseenTimer = setTimeout(() => { unseenTimer = null; render(); }, Math.max(250, due - now + 50));
 }
 
@@ -6602,6 +6713,8 @@ async function init(): Promise<void> {
   // Launched straight into a review: same reasoning as selecting one.
   if (session) state.showInbox = false;
 
+  await loadWakeSetting();
+  window.addEventListener("threshold:wake-setting", () => void loadWakeSetting().then(render));
   await reopen(session, repo);
   // Then the screen and panes as they were left. After the review, since
   // selecting one tucks the list away.

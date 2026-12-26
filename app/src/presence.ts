@@ -66,3 +66,59 @@ export function unheardText(p: Presence | null | undefined, now: number): { text
   if (line.state === "busy") return { text: "Seen when Claude next checks the review.", away: false };
   return { text: "Nobody is listening: this waits until Claude's session is resumed and told there's a note.", away: true };
 }
+
+/** The reviewer's wake command, as Settings keeps it: empty when there is
+ *  none, and whether it needs the agent's session. */
+export interface WakeSetting {
+  command: string;
+  needs_session: boolean;
+}
+
+/** How long after Wake the review waits for something to start listening
+ *  before it says nothing did. The backend refuses a second Wake for as long. */
+export const WAKE_WAIT_MS = 60_000;
+
+/** How the last wake run for a review stands, as far as the app knows. */
+export interface WakeRun {
+  running: boolean;
+  exit_code: number | null;
+}
+
+export type WakeOffer =
+  /** A Wake button: nobody is listening and the command can run. */
+  | { kind: "button" }
+  /** Wake was pressed less than a minute ago, and nothing listens yet.
+   *  `running`: the command hasn't ended (Stop ends it). */
+  | { kind: "waking"; running: boolean }
+  /** A minute on, the command still runs and nothing listens or writes. */
+  | { kind: "still"; }
+  /** The command ended well, and a minute on nothing came. */
+  | { kind: "nothing" }
+  /** The command ended in failure (a negative code: a signal stopped it)
+   *  before anything showed up. */
+  | { kind: "failed"; code: number };
+
+/** What the line about who is listening offers beside it. `agentSaidAt`
+ *  is when the agent last wrote in the review, and `run` how the last
+ *  wake command stands. Null for no wake command, someone listening, an
+ *  agent busy with what it read (it will be back), no presence at all,
+ *  or a command that needs a session the review doesn't know. The phone
+ *  never offers it. */
+export function wakeOffer(p: Presence | null | undefined, setting: WakeSetting | null, wokeAt: number | undefined, agentSaidAt: number | null, now: number, run: WakeRun | null = null): WakeOffer | null {
+  if (!setting?.command) return null;
+  const line = presenceLine(p, now);
+  if (!line || line.state === "listening") return null;
+  // Since Wake, nothing has listened, left or written in the review: the
+  // woken agent hasn't shown up (yet).
+  const heard = (p?.left_at_ms ?? 0) > (wokeAt ?? 0) || (agentSaidAt ?? 0) > (wokeAt ?? 0);
+  if (wokeAt != null && !heard) {
+    const code = run?.exit_code;
+    if (code != null && code !== 0) return { kind: "failed", code };
+    const running = !!run?.running;
+    if (now - wokeAt < WAKE_WAIT_MS) return { kind: "waking", running };
+    return running ? { kind: "still" } : { kind: "nothing" };
+  }
+  if (line.state !== "away") return null;
+  if (setting.needs_session && !p?.session) return null;
+  return { kind: "button" };
+}

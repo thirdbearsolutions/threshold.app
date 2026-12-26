@@ -136,13 +136,50 @@ diff:
   cleared. Nothing of this is in the log, and an agent on an older
   skill writes no files: then Threshold says nothing about it, and
   guesses as above.
-- **The agent answers only while it is running.** Nothing in a review
-  can start an agent. If its session has ended, because it handed the
+- **The agent answers only while it is running.** Threshold never starts
+  an agent by itself. If its session has ended, because it handed the
   review over and stopped there, a note, **Ask for…** or **Ask for a
   split…** waits until you resume that session and tell it there's a
   note in Threshold. It then reads the log and carries on. The dialogs
   say so, and so does a note that has waited a minute, in a review
   where the agent has never said it picked anything up.
+- **Wake.** You can give Threshold one command to do that resuming for
+  you, in Settings (**Wake command**; empty, and so off, by default).
+  Then a review nobody is listening to shows **Wake** beside the line
+  that says so (on the desktop, never on the phone). Pressing it runs
+  the command once, with your login shell, from the folder the agent's
+  session belongs to (Claude Code's project directory, which its wait
+  recorded, else where the wait ran). `{session}`, `{log}`, `{repo}`
+  and `{cwd}` in it stand for the agent's session (the
+  `CLAUDE_CODE_SESSION_ID` its wait recorded), the review's file, its
+  repository and that folder, each one word inside quotes or not
+  (inside `$( )` or backticks, write `"$THRESHOLD_LOG"` and so on
+  instead); they are also in its environment as
+  `THRESHOLD_SESSION`, `THRESHOLD_LOG`, `THRESHOLD_REPO` and
+  `THRESHOLD_CWD`. For example
+  `claude --resume {session} -p "There is a note for you in Threshold,
+  in {log}. Read the review and answer it."`. That runs Claude Code
+  with no terminal, using only the tools your Claude Code settings
+  already allow (it needs `threshold-log`, at least). It reads the
+  review, answers, and waits for more as the skill says, until its turn
+  ends. The session id comes from Claude Code's `CLAUDE_CODE_SESSION_ID`;
+  another agent has one only if it exports that variable itself. A note never wakes
+  anything by itself; only the button does, and only one run at a time
+  per review: while the command runs, the line offers **Stop it**,
+  which ends it and everything it started. A run outlives Threshold if
+  you quit. If the command fails, the line says so as soon as it ends,
+  with what it printed; if nothing starts listening or writes in the
+  review within a minute, it says that, and whether the command is
+  still running. A woken agent works with nobody watching, and on a
+  colleague's PR it reads text you didn't write: let it do only what
+  you'd let it do unattended. The command is kept in
+  `~/.threshold/wake-command`, and a new one takes effect only after a
+  dialog from the system shows it and you allow it, so the app's page
+  decides when it runs, never what. A command that
+  uses `{session}` is offered only when the agent's wait recorded one,
+  which takes the current threshold-review skill. The login shell runs
+  in the agent's folder, so anything your shell does on entering a
+  folder (a `.envrc`, say) runs too.
 - **Claude's questions.** When the agent needs a decision, it asks it
   as a question rather than burying it in a reply. Questions are
   numbered Q1, Q2… and listed above the conversation: each with where

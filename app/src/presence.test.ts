@@ -53,3 +53,51 @@ test("busy with another part of the group", () => {
   assert.equal(presenceLine(p, now)?.text, "Claude stopped listening 1 min ago to work on another part");
   assert.equal(unheardText(p, now)?.away, false);
 });
+
+import { wakeOffer, WAKE_WAIT_MS } from "./presence.ts";
+
+test("wake: offered only when nobody is listening, a command is set, and it can run", () => {
+  const set = { command: "claude --resume {session}", needs_session: true };
+  const away = { listening: 0, agents: [], left_at_ms: now - 5 * 60_000, left_because: "stopped" as const, session: "s1" };
+  assert.deepEqual(wakeOffer(away, set, undefined, null, now), { kind: "button" });
+  assert.equal(wakeOffer(away, { command: "", needs_session: false }, undefined, null, now), null, "no command");
+  assert.equal(wakeOffer(away, null, undefined, null, now), null, "setting not loaded");
+  assert.equal(wakeOffer({ ...away, listening: 1, left_at_ms: null, left_because: null }, set, undefined, null, now), null, "listening");
+  assert.equal(wakeOffer({ ...away, left_at_ms: now - 30_000, left_because: "read" }, set, undefined, null, now), null, "busy with what it read");
+  assert.equal(wakeOffer(null, set, undefined, null, now), null, "no presence at all");
+  assert.equal(wakeOffer({ ...away, session: undefined }, set, undefined, null, now), null, "needs a session it doesn't know");
+  assert.deepEqual(wakeOffer({ ...away, session: undefined }, { command: "open -a Terminal", needs_session: false }, undefined, null, now), { kind: "button" });
+});
+
+test("wake: waking for a minute, then says nothing came, unless the agent showed up", () => {
+  const set = { command: "x {session}", needs_session: true };
+  const away = { listening: 0, agents: [], left_at_ms: now - 5 * 60_000, left_because: "stopped" as const, session: "s1" };
+  const woke = now - 10_000;
+  assert.deepEqual(wakeOffer(away, set, woke, null, now), { kind: "waking", running: false });
+  assert.deepEqual(wakeOffer(away, set, woke, null, woke + WAKE_WAIT_MS + 1), { kind: "nothing" });
+  // It came and is listening: the line says so, nothing else.
+  assert.equal(wakeOffer({ ...away, listening: 1, left_at_ms: null, left_because: null }, set, woke, null, now), null);
+  // It came, answered and left again: back to the plain button.
+  assert.deepEqual(wakeOffer({ ...away, left_at_ms: now - 1000 }, set, woke, null, now + WAKE_WAIT_MS), { kind: "button" });
+  // It answered without waiting (read, replied): not "nothing came".
+  assert.deepEqual(wakeOffer(away, set, woke, now - 2000, woke + WAKE_WAIT_MS + 1), { kind: "button" });
+});
+
+test("wake: a command that fails says so at once", () => {
+  const set = { command: "x {session}", needs_session: true };
+  const away = { listening: 0, agents: [], left_at_ms: now - 5 * 60_000, left_because: "stopped" as const, session: "s1" };
+  const woke = now - 3000;
+  assert.deepEqual(wakeOffer(away, set, woke, null, now, { running: false, exit_code: 127 }), { kind: "failed", code: 127 });
+  assert.deepEqual(wakeOffer(away, set, woke, null, now, { running: false, exit_code: 0 }), { kind: "waking", running: false }, "ended well: wait for the agent");
+  assert.deepEqual(wakeOffer(away, set, woke, now - 1000, now, { running: false, exit_code: 1 }), { kind: "button" }, "it answered anyway");
+});
+
+test("wake: a command still running a minute on is still running, not 'nothing came'", () => {
+  const set = { command: "x {session}", needs_session: true };
+  const away = { listening: 0, agents: [], left_at_ms: now - 5 * 60_000, left_because: "stopped" as const, session: "s1" };
+  const woke = now - 3000;
+  const run = { running: true, exit_code: null };
+  assert.deepEqual(wakeOffer(away, set, woke, null, now, run), { kind: "waking", running: true });
+  assert.deepEqual(wakeOffer(away, set, woke, null, woke + WAKE_WAIT_MS + 1, run), { kind: "still" });
+  assert.deepEqual(wakeOffer(away, set, woke, null, now, { running: false, exit_code: -15 }), { kind: "failed", code: -15 }, "stopped by a signal");
+});
