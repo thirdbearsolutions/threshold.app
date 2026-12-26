@@ -5098,7 +5098,7 @@ function presencePill(): HTMLElement | "" {
     ),
     offer?.kind === "waking" ? h("div", { class: "wake-state", text: "Waking: ran your command. Waiting for something to start listening…" }) : "",
     offer?.kind === "failed"
-      ? h("div", { class: "wake-state wake-nothing" }, `Your wake command stopped with exit code ${offer.code}. `, h("button", { class: "linkish", text: output == null ? "What it printed" : "Hide what it printed", onClick: () => void toggleWakeOutput(path) }))
+      ? h("div", { class: "wake-state wake-nothing" }, `Your wake command stopped with exit code ${offer.code}${offer.code === 127 ? ": your login shell couldn't find a program it names. A full path may help" : ""}. `, h("button", { class: "linkish", text: output == null ? "What it printed" : "Hide what it printed", onClick: () => void toggleWakeOutput(path) }))
       : "",
     offer?.kind === "nothing"
       ? h("div", { class: "wake-state wake-nothing" }, "Nothing started listening within a minute of Wake. ", h("button", { class: "linkish", text: output == null ? "What it printed" : "Hide what it printed", onClick: () => void toggleWakeOutput(path) }))

@@ -2,8 +2,8 @@
 //!
 //! Threshold never starts an agent on its own. The reviewer can give it one
 //! command, in Settings, and press **Wake** on a review nobody is listening
-//! to; Threshold then runs that command once, from the directory the agent
-//! last ran in, with the agent's session and the review's log in its
+//! to; Threshold then runs that command once, from the folder the agent's
+//! session belongs to, with the agent's session and the review's log in its
 //! environment. What it starts is the reviewer's choice: `claude --resume`,
 //! a new Terminal window, or something that calls a coordinator. The note
 //! the agent is woken for is already in the review's log, which stays the
@@ -113,7 +113,8 @@ pub fn needs_session(cmd: &str) -> bool {
     cmd.contains("{session}") || cmd.contains("THRESHOLD_SESSION")
 }
 
-/// Where the command runs: the directory the agent last ran in, else the
+/// Where the command runs: the folder the agent's session belongs to, as
+/// its wait recorded (Claude Code's project directory), else the
 /// review's repository, else home. Only a directory that exists.
 pub fn run_dir(agent_cwd: Option<&str>, repo: Option<&str>) -> PathBuf {
     [agent_cwd, repo]
@@ -170,7 +171,7 @@ pub async fn set_wake_command(app: AppHandle, command: String) -> Result<bool, S
     let (tx, rx) = std::sync::mpsc::channel();
     app.dialog()
         .message(format!(
-            "When you press Wake on a review nobody is listening to, Threshold will run:\n\n{command}\n\nfrom the directory the agent last ran in, with your login shell. Only allow a command you wrote yourself."
+            "When you press Wake on a review nobody is listening to, Threshold will run:\n\n{command}\n\nwith your login shell, from the folder the agent's session belongs to. Only allow a command you wrote yourself."
         ))
         .title("Let Threshold run this command?")
         .kind(MessageDialogKind::Warning)
@@ -240,7 +241,10 @@ pub fn wake_review(app: AppHandle) -> Result<u64, String> {
     let plan = plan(read_command(&command_file()), &log, repo, SystemTime::now())?;
     let state = app.state::<Waking>();
     let mut waking = state.0.lock().unwrap_or_else(|e| e.into_inner());
-    waking.retain(|_, at| at.elapsed() < PENDING_FOR);
+    // A command that has already failed doesn't hold the next press back:
+    // fixing it and pressing again is the point.
+    let failed = std::fs::read_to_string(exit_file(&log)).ok().and_then(|t| t.trim().parse::<i32>().ok()).is_some_and(|c| c != 0);
+    waking.retain(|l, at| at.elapsed() < PENDING_FOR && !(failed && *l == log));
     if waking.contains_key(&log) {
         return Err("Wake was pressed less than a minute ago. Give it a moment.".into());
     }

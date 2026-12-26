@@ -152,8 +152,9 @@ diff:
   recorded, else where the wait ran). `{session}`, `{log}`, `{repo}`
   and `{cwd}` in it stand for the agent's session (the
   `CLAUDE_CODE_SESSION_ID` its wait recorded), the review's file, its
-  repository and that folder, each one word wherever it stands, inside
-  quotes or not; they are also in its environment as
+  repository and that folder, each one word inside quotes or not
+  (inside `$( )` or backticks, write `"$THRESHOLD_LOG"` and so on
+  instead); they are also in its environment as
   `THRESHOLD_SESSION`, `THRESHOLD_LOG`, `THRESHOLD_REPO` and
   `THRESHOLD_CWD`. For example
   `claude --resume {session} -p "There is a note for you in Threshold,
