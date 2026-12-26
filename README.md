@@ -159,14 +159,23 @@ diff:
   `THRESHOLD_CWD`. For example
   `claude --resume {session} -p "There is a note for you in Threshold,
   in {log}. Read the review and answer it."`. That runs Claude Code
-  with no terminal: it answers once, with only the tools your Claude
-  Code settings already allow, and then stops. A note never wakes
-  anything by itself; only the button does, once a minute at most. If
-  the command fails, the line says so as soon as it ends, with what it
-  printed; if nothing starts listening or writes in the review within
-  a minute, it says that. The command is kept in
+  with no terminal, using only the tools your Claude Code settings
+  already allow (it needs `threshold-log`, at least). It reads the
+  review, answers, and waits for more as the skill says, until its turn
+  ends. The session id comes from Claude Code's `CLAUDE_CODE_SESSION_ID`;
+  another agent has one only if it exports that variable itself. A note never wakes
+  anything by itself; only the button does, and only one run at a time
+  per review: while the command runs, the line offers **Stop it**,
+  which ends it and everything it started. A run outlives Threshold if
+  you quit. If the command fails, the line says so as soon as it ends,
+  with what it printed; if nothing starts listening or writes in the
+  review within a minute, it says that, and whether the command is
+  still running. A woken agent works with nobody watching, and on a
+  colleague's PR it reads text you didn't write: let it do only what
+  you'd let it do unattended. The command is kept in
   `~/.threshold/wake-command`, and a new one takes effect only after a
-  dialog from the system shows it and you allow it. A command that
+  dialog from the system shows it and you allow it, so the app's page
+  decides when it runs, never what. A command that
   uses `{session}` is offered only when the agent's wait recorded one,
   which takes the current threshold-review skill. The login shell runs
   in the agent's folder, so anything your shell does on entering a

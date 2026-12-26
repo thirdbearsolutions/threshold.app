@@ -125,7 +125,7 @@ pub fn last_watcher(log: &Path) -> Option<LastWatcher> {
     let from_lock = |l: Lock| LastWatcher { session: nonempty(l.session), cwd: nonempty(l.cwd) };
     let from_left = |l: Left| LastWatcher { session: nonempty(l.session), cwd: nonempty(l.cwd) };
     let w = match (newest_lock, left) {
-        (Some((lock, at)), Some(left)) if at > left.at_ms || left.session.is_none() => from_lock(lock),
+        (Some((lock, at)), Some(left)) if at > left.at_ms => from_lock(lock),
         (_, Some(left)) => from_left(left),
         (Some((lock, _)), None) => from_lock(lock),
         (None, None) => return None,
@@ -466,6 +466,16 @@ mod tests {
         assert!(locks(&dir).is_empty());
         let w = last_watcher(&log).unwrap();
         assert_eq!((w.session.as_deref(), w.cwd.as_deref()), (Some("s1"), Some("/work/a")));
+    }
+
+    #[test]
+    fn a_later_wait_with_no_session_isnt_taken_for_an_earlier_ones_session() {
+        let tmp = tempfile::tempdir().unwrap();
+        let log = tmp.path().join("r.jsonl");
+        let dir = watchers_dir(&log);
+        raw_lock(&dir, "s1-1", "{\"pid\":1,\"host\":\"h\",\"session\":\"s1\"}\n", at(1000));
+        std::fs::write(dir.join("left"), "{\"at_ms\":2000000,\"why\":\"stopped\"}\n").unwrap();
+        assert_eq!(last_watcher(&log), None);
     }
 
     #[test]

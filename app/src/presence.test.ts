@@ -73,7 +73,7 @@ test("wake: waking for a minute, then says nothing came, unless the agent showed
   const set = { command: "x {session}", needs_session: true };
   const away = { listening: 0, agents: [], left_at_ms: now - 5 * 60_000, left_because: "stopped" as const, session: "s1" };
   const woke = now - 10_000;
-  assert.deepEqual(wakeOffer(away, set, woke, null, now), { kind: "waking" });
+  assert.deepEqual(wakeOffer(away, set, woke, null, now), { kind: "waking", running: false });
   assert.deepEqual(wakeOffer(away, set, woke, null, woke + WAKE_WAIT_MS + 1), { kind: "nothing" });
   // It came and is listening: the line says so, nothing else.
   assert.equal(wakeOffer({ ...away, listening: 1, left_at_ms: null, left_because: null }, set, woke, null, now), null);
@@ -87,7 +87,17 @@ test("wake: a command that fails says so at once", () => {
   const set = { command: "x {session}", needs_session: true };
   const away = { listening: 0, agents: [], left_at_ms: now - 5 * 60_000, left_because: "stopped" as const, session: "s1" };
   const woke = now - 3000;
-  assert.deepEqual(wakeOffer(away, set, woke, null, now, 127), { kind: "failed", code: 127 });
-  assert.deepEqual(wakeOffer(away, set, woke, null, now, 0), { kind: "waking" }, "ended well: wait for the agent");
-  assert.deepEqual(wakeOffer(away, set, woke, now - 1000, now, 1), { kind: "button" }, "it answered anyway");
+  assert.deepEqual(wakeOffer(away, set, woke, null, now, { running: false, exit_code: 127 }), { kind: "failed", code: 127 });
+  assert.deepEqual(wakeOffer(away, set, woke, null, now, { running: false, exit_code: 0 }), { kind: "waking", running: false }, "ended well: wait for the agent");
+  assert.deepEqual(wakeOffer(away, set, woke, now - 1000, now, { running: false, exit_code: 1 }), { kind: "button" }, "it answered anyway");
+});
+
+test("wake: a command still running a minute on is still running, not 'nothing came'", () => {
+  const set = { command: "x {session}", needs_session: true };
+  const away = { listening: 0, agents: [], left_at_ms: now - 5 * 60_000, left_because: "stopped" as const, session: "s1" };
+  const woke = now - 3000;
+  const run = { running: true, exit_code: null };
+  assert.deepEqual(wakeOffer(away, set, woke, null, now, run), { kind: "waking", running: true });
+  assert.deepEqual(wakeOffer(away, set, woke, null, woke + WAKE_WAIT_MS + 1, run), { kind: "still" });
+  assert.deepEqual(wakeOffer(away, set, woke, null, now, { running: false, exit_code: -15 }), { kind: "failed", code: -15 }, "stopped by a signal");
 });

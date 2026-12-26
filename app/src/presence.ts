@@ -78,23 +78,33 @@ export interface WakeSetting {
  *  before it says nothing did. The backend refuses a second Wake for as long. */
 export const WAKE_WAIT_MS = 60_000;
 
+/** How the last wake run for a review stands, as far as the app knows. */
+export interface WakeRun {
+  running: boolean;
+  exit_code: number | null;
+}
+
 export type WakeOffer =
   /** A Wake button: nobody is listening and the command can run. */
   | { kind: "button" }
-  /** Wake was pressed less than a minute ago, and nothing listens yet. */
-  | { kind: "waking" }
-  /** A minute went by after Wake with nothing listening. */
+  /** Wake was pressed less than a minute ago, and nothing listens yet.
+   *  `running`: the command hasn't ended (Stop ends it). */
+  | { kind: "waking"; running: boolean }
+  /** A minute on, the command still runs and nothing listens or writes. */
+  | { kind: "still"; }
+  /** The command ended well, and a minute on nothing came. */
   | { kind: "nothing" }
-  /** The command ended in failure before anything showed up. */
+  /** The command ended in failure (a negative code: a signal stopped it)
+   *  before anything showed up. */
   | { kind: "failed"; code: number };
 
 /** What the line about who is listening offers beside it. `agentSaidAt`
- *  is when the agent last wrote in the review, and `exitCode` how the
- *  command ended, once it has. Null for no
- *  wake command, someone listening, an agent busy with what it read (it
- *  will be back), no presence at all, or a command that needs a session
- *  the review doesn't know. The phone never offers it. */
-export function wakeOffer(p: Presence | null | undefined, setting: WakeSetting | null, wokeAt: number | undefined, agentSaidAt: number | null, now: number, exitCode: number | null = null): WakeOffer | null {
+ *  is when the agent last wrote in the review, and `run` how the last
+ *  wake command stands. Null for no wake command, someone listening, an
+ *  agent busy with what it read (it will be back), no presence at all,
+ *  or a command that needs a session the review doesn't know. The phone
+ *  never offers it. */
+export function wakeOffer(p: Presence | null | undefined, setting: WakeSetting | null, wokeAt: number | undefined, agentSaidAt: number | null, now: number, run: WakeRun | null = null): WakeOffer | null {
   if (!setting?.command) return null;
   const line = presenceLine(p, now);
   if (!line || line.state === "listening") return null;
@@ -102,8 +112,11 @@ export function wakeOffer(p: Presence | null | undefined, setting: WakeSetting |
   // woken agent hasn't shown up (yet).
   const heard = (p?.left_at_ms ?? 0) > (wokeAt ?? 0) || (agentSaidAt ?? 0) > (wokeAt ?? 0);
   if (wokeAt != null && !heard) {
-    if (exitCode != null && exitCode !== 0) return { kind: "failed", code: exitCode };
-    return now - wokeAt < WAKE_WAIT_MS ? { kind: "waking" } : { kind: "nothing" };
+    const code = run?.exit_code;
+    if (code != null && code !== 0) return { kind: "failed", code };
+    const running = !!run?.running;
+    if (now - wokeAt < WAKE_WAIT_MS) return { kind: "waking", running };
+    return running ? { kind: "still" } : { kind: "nothing" };
   }
   if (line.state !== "away") return null;
   if (setting.needs_session && !p?.session) return null;

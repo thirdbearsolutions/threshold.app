@@ -169,7 +169,8 @@ export const wakeSetting = () => invoke<import("./presence").WakeSetting>("wake_
 export const setWakeCommand = (command: string) => invoke<boolean>("set_wake_command", { command });
 /** When the command started, in ms. Rejects with a sentence to show. */
 export const wakeReview = () => invoke<number>("wake_review");
-export const wakeOutput = () => invoke<{ output: string; exit_code: number | null }>("wake_output");
+export const wakeStatus = (path: string) => invoke<{ running: boolean; exit_code: number | null; output: string }>("wake_status", { path });
+export const wakeStop = (path: string) => invoke<void>("wake_stop", { path });
 export const itemContent = (item: number, name: string) => invoke<ItemContent>("item_content", { item, name });
 /** Put an item's files in a folder under their own names, and show one
  *  in Finder. */

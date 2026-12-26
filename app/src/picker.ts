@@ -173,7 +173,7 @@ function wakePref(): HTMLElement {
       input,
       h("span", { class: "picker-note", text: "For example (Use the example puts it in the box):" }),
       h("code", { class: "wake-example", text: WAKE_EXAMPLE }),
-      h("span", { class: "picker-note", text: "That runs Claude Code with no terminal: it answers once, with only the tools your Claude Code settings already allow." }),
+      h("span", { class: "picker-note", text: "That runs Claude Code with no terminal, with only the tools your Claude Code settings already allow (threshold-log, at least). It answers, and waits for more until its turn ends; Stop it ends it sooner." }),
       h(
         "div",
         { class: "wake-pref-actions" },

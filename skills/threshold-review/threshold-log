@@ -121,9 +121,8 @@ watch_agent=$(printf '%s' "$watch_agent" | tr -cd ' !#-[]-~' | cut -c1-60)
 # where its session can be resumed, else where this runs. A path with a
 # newline or a control character in it is left out.
 watch_cwd=${CLAUDE_PROJECT_DIR:-$(pwd 2>/dev/null)}
-case "$watch_cwd" in
-  *[![:print:]]*) watch_cwd="" ;;
-esac
+# (Only control characters: a path in any language is kept.)
+[ "$(printf '%s' "$watch_cwd" | tr -d '\000-\037\177')" = "$watch_cwd" ] || watch_cwd=""
 watch_cwd=$(printf '%s' "$watch_cwd" | sed 's/\\/\\\\/g; s/"/\\"/g')
 watch_who=""
 [ -n "$watch_session" ] && watch_who="$watch_who,\"session\":\"$watch_session\""

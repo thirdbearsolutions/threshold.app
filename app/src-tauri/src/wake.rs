@@ -17,23 +17,38 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Mutex;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
-/// How long one Wake is waited on before the review says nothing came,
-/// and before another may be pressed for the same review.
+/// How long after Wake the review waits for something to start listening
+/// before it says nothing has.
 pub const PENDING_FOR: Duration = Duration::from_secs(60);
+
+/// How long an agent that went to act on what it read counts as busy
+/// rather than gone (the review's line says the same).
+const BUSY_FOR: Duration = Duration::from_secs(15 * 60);
 
 /// The most of what the command printed that the review shows.
 const OUTPUT_TAIL: u64 = 4000;
 
-/// Reviews woken in the last minute, so one press runs one command.
+/// One run of the wake command for a review: its process (the leader of
+/// its own process group, so Stop ends everything it started), and how it
+/// ended, once it has.
+#[derive(Clone, Copy, Debug)]
+struct Run {
+    pid: u32,
+    exit: Option<i32>,
+}
+
+/// The runs Threshold started, by review: at most one running per review,
+/// so pressing Wake while the last one runs never starts a second agent
+/// on the same session.
 #[derive(Default)]
-pub struct Waking(Mutex<HashMap<PathBuf, Instant>>);
+pub struct Waking(Arc<Mutex<HashMap<PathBuf, Run>>>);
 
 fn threshold_home() -> PathBuf {
     let home = std::env::var("HOME").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("."));
@@ -68,6 +83,16 @@ const PLACEHOLDERS: [(&str, &str); 4] = [
 /// `${VAR}` (already quoted there); inside single quotes, where nothing
 /// expands, the single quotes are closed around `"$VAR"` and reopened.
 pub fn expand(cmd: &str) -> String {
+    expand_for(cmd, false)
+}
+
+/// Whether the shell the command runs in is fish, which writes `{$VAR}`
+/// where the others write `${VAR}`, and never splits a variable.
+fn is_fish(shell: &str) -> bool {
+    Path::new(shell).file_name().is_some_and(|n| n == "fish")
+}
+
+pub fn expand_for(cmd: &str, fish: bool) -> String {
     #[derive(Clone, Copy, PartialEq)]
     enum Q { None, Single, Double }
     let mut out = String::with_capacity(cmd.len() + 32);
@@ -78,6 +103,7 @@ pub fn expand(cmd: &str) -> String {
             if rest.starts_with(p) {
                 out.push_str(&match q {
                     Q::None => format!("\"${var}\""),
+                    Q::Double if fish => format!("{{${var}}}"),
                     Q::Double => format!("${{{var}}}"),
                     Q::Single => format!("'\"${var}\"'"),
                 });
@@ -127,10 +153,6 @@ pub fn run_dir(agent_cwd: Option<&str>, repo: Option<&str>) -> PathBuf {
 
 fn output_file(log: &Path) -> PathBuf {
     threshold_core::watchers::watchers_dir(log).join("wake.out")
-}
-
-fn exit_file(log: &Path) -> PathBuf {
-    threshold_core::watchers::watchers_dir(log).join("wake.exit")
 }
 
 fn now_ms() -> u64 {
@@ -208,8 +230,16 @@ pub fn plan(command: Option<String>, log: &Path, repo: Option<String>, now: Syst
     if threshold_core::is_deleted(log) || !log.is_file() {
         return Err("This review is gone.".into());
     }
-    if threshold_core::presence(log, now).is_some_and(|p| p.listening > 0) {
-        return Err("An agent is listening to this review already: your note reaches it without waking anything.".into());
+    if let Some(p) = threshold_core::presence(log, now) {
+        if p.listening > 0 {
+            return Err("An agent is listening to this review already: your note reaches it without waking anything.".into());
+        }
+        // Gone to act on what it read: busy, and back when it next looks.
+        let busy = matches!(p.left_because, Some(threshold_core::watchers::LeftBecause::Read | threshold_core::watchers::LeftBecause::Elsewhere));
+        let since = p.left_at_ms.map(|at| now.duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0).saturating_sub(at));
+        if busy && since.is_some_and(|ms| ms < BUSY_FOR.as_millis() as u64) {
+            return Err("The agent is working on what you sent, and reads anything new when it next looks at the review.".into());
+        }
     }
     let last = threshold_core::watchers::last_watcher(log).unwrap_or_default();
     if needs_session(&command) && last.session.is_none() {
@@ -222,7 +252,7 @@ pub fn plan(command: Option<String>, log: &Path, repo: Option<String>, now: Syst
         ("THRESHOLD_REPO", repo.unwrap_or_default()),
         ("THRESHOLD_CWD", dir.display().to_string()),
     ];
-    Ok(Plan { shell_command: expand(&command), dir, env })
+    Ok(Plan { shell_command: expand_for(&command, is_fish(&shell())), dir, env })
 }
 
 /// The shell the command runs in: the reviewer's own, as a login shell, so
@@ -233,20 +263,17 @@ fn shell() -> String {
 }
 
 /// Run the wake command once for the open review. Returns when it started
-/// (ms), for the review to say what happened within a minute.
+/// (ms), for the review to say what happened within a minute. Refused
+/// while the last run for this review is still going.
 #[tauri::command]
 pub fn wake_review(app: AppHandle) -> Result<u64, String> {
     let log = crate::session_path_for(&app).ok_or("No review is open.")?;
     let repo = crate::repo_of(&log).or_else(|| crate::multi::parts_of(&log).into_iter().next().map(|p| p.repo));
     let plan = plan(read_command(&command_file()), &log, repo, SystemTime::now())?;
-    let state = app.state::<Waking>();
-    let mut waking = state.0.lock().unwrap_or_else(|e| e.into_inner());
-    // A command that has already failed doesn't hold the next press back:
-    // fixing it and pressing again is the point.
-    let failed = std::fs::read_to_string(exit_file(&log)).ok().and_then(|t| t.trim().parse::<i32>().ok()).is_some_and(|c| c != 0);
-    waking.retain(|l, at| at.elapsed() < PENDING_FOR && !(failed && *l == log));
-    if waking.contains_key(&log) {
-        return Err("Wake was pressed less than a minute ago. Give it a moment.".into());
+    let runs = app.state::<Waking>().0.clone();
+    let mut waking = runs.lock().unwrap_or_else(|e| e.into_inner());
+    if waking.get(&log).is_some_and(|r| r.exit.is_none()) {
+        return Err("Your wake command is still running for this review. Stop it first to run it again.".into());
     }
     let out_path = output_file(&log);
     std::fs::create_dir_all(out_path.parent().unwrap()).map_err(|e| e.to_string())?;
@@ -257,35 +284,86 @@ pub fn wake_review(app: AppHandle) -> Result<u64, String> {
     for (k, v) in &plan.env {
         cmd.env(k, v);
     }
-    let exit_path = exit_file(&log);
-    let _ = std::fs::remove_file(&exit_path);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
     let mut child = cmd.spawn().map_err(|e| format!("couldn't start your shell, {}: {e}", shell()))?;
+    waking.insert(log.clone(), Run { pid: child.id(), exit: None });
+    drop(waking);
     // Reaped when it ends, however long that is, and how it ended kept for
     // the review: a command that fails at once shouldn't wait a minute to say.
+    let pid = child.id();
     std::thread::spawn(move || {
-        if let Ok(status) = child.wait() {
-            let code = status.code().unwrap_or(-1);
-            let _ = std::fs::write(&exit_path, format!("{code}\n"));
+        let code = match child.wait() {
+            Ok(status) => exit_code(status),
+            Err(_) => -1,
+        };
+        let mut waking = runs.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(r) = waking.get_mut(&log).filter(|r| r.pid == pid) {
+            r.exit = Some(code);
         }
     });
-    waking.insert(log, Instant::now());
     Ok(now_ms())
 }
 
-/// What the last wake command for the open review printed (its end), and
-/// its exit code once it has ended.
+/// The exit code, or -(signal) for a process a signal ended.
+fn exit_code(status: std::process::ExitStatus) -> i32 {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        if let Some(sig) = status.signal() {
+            return -sig;
+        }
+    }
+    status.code().unwrap_or(-1)
+}
+
+/// End the open review's wake run, and everything it started.
+#[tauri::command]
+pub fn wake_stop(app: AppHandle, path: String) -> Result<(), String> {
+    let log = in_inbox(&path)?;
+    let runs = app.state::<Waking>();
+    let waking = runs.0.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(run) = waking.get(&log).filter(|r| r.exit.is_none()) else { return Ok(()) };
+    #[cfg(unix)]
+    {
+        let _ = Command::new("kill").arg("-TERM").arg(format!("-{}", run.pid)).status();
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = Command::new("taskkill").args(["/T", "/F", "/PID", &run.pid.to_string()]).status();
+    }
+    Ok(())
+}
+
+/// A review's log, named by the page: only a file directly in the inbox.
+fn in_inbox(path: &str) -> Result<PathBuf, String> {
+    let p = PathBuf::from(path);
+    if p.parent() != Some(crate::inbox().as_path()) {
+        return Err("only a review in the inbox".into());
+    }
+    Ok(p)
+}
+
+/// How a review's last wake run stands: still running, or how it ended,
+/// and the end of what it printed.
 #[derive(Serialize, Default)]
-pub struct WakeOutput {
-    output: String,
+pub struct WakeStatus {
+    running: bool,
     exit_code: Option<i32>,
+    output: String,
 }
 
 #[tauri::command]
-pub fn wake_output(app: AppHandle) -> WakeOutput {
-    let Some(log) = crate::session_path_for(&app) else { return WakeOutput::default() };
-    WakeOutput {
+pub fn wake_status(app: AppHandle, path: String) -> WakeStatus {
+    let Ok(log) = in_inbox(&path) else { return WakeStatus::default() };
+    let run = app.state::<Waking>().0.lock().unwrap_or_else(|e| e.into_inner()).get(&log).copied();
+    WakeStatus {
+        running: run.is_some_and(|r| r.exit.is_none()),
+        exit_code: run.and_then(|r| r.exit),
         output: tail(&output_file(&log), OUTPUT_TAIL).unwrap_or_default(),
-        exit_code: std::fs::read_to_string(exit_file(&log)).ok().and_then(|t| t.trim().parse().ok()),
     }
 }
 
@@ -322,6 +400,7 @@ mod tests {
         assert_eq!(expand("claude --resume {session}"), "claude --resume \"$THRESHOLD_SESSION\"");
         assert_eq!(expand("cd {cwd} && x {log} {repo}"), "cd \"$THRESHOLD_CWD\" && x \"$THRESHOLD_LOG\" \"$THRESHOLD_REPO\"");
         assert_eq!(expand("x \"in {log}.\""), "x \"in ${THRESHOLD_LOG}.\"");
+        assert_eq!(expand_for("x \"in {log}.\"", true), "x \"in {$THRESHOLD_LOG}.\"");
         assert_eq!(expand("x 'in {log}.'"), "x 'in '\"$THRESHOLD_LOG\"'.'");
         assert_eq!(expand("x \\\"{log}"), "x \\\"\"$THRESHOLD_LOG\"");
         assert!(needs_session("claude --resume {session}"));
