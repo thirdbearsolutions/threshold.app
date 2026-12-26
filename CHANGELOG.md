@@ -6,7 +6,7 @@ What changed in Threshold, newest first, for anyone deciding whether to update.
 
 ### Added
 
-- When your agent has stopped listening to a review, **Wake** brings it back without a trip to the terminal. Set a wake command in Settings, such as `claude --resume {session} -p "…"`. Threshold runs it once, from where the agent last ran, and says if nothing answered within a minute. Reinstall the threshold-review skill.
+- When your agent has stopped listening to a review, **Wake** brings it back without a trip to the terminal. Set a wake command in Settings, such as `claude --resume {session} -p "…"`. Threshold runs it once, from the agent's project folder, and tells you if it fails or nothing answers within a minute. Reinstall the threshold-review skill.
 
 ## 2026-12-25
 

@@ -1037,7 +1037,7 @@ mod tests {
             let l = log.to_str().unwrap();
             run(&["append", l, r#"{"kind":"brief"}"#]);
             let mut c = Command::new("sh");
-            c.arg(SCRIPT).args(["wait", l, "30"]).current_dir(&work).env_remove("THRESHOLD_AGENT").env("CLAUDE_CODE_SESSION_ID", "sess-1");
+            c.arg(SCRIPT).args(["wait", l, "30"]).current_dir(&work).env_remove("THRESHOLD_AGENT").env_remove("CLAUDE_PROJECT_DIR").env("CLAUDE_CODE_SESSION_ID", "sess-1");
             let mut child = c.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
             assert!(soon(|| locks(&log).len() == 1));
             let body: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(threshold_core::watchers::watchers_dir(&log).join(&locks(&log)[0])).unwrap()).unwrap();
@@ -1050,6 +1050,20 @@ mod tests {
             let w = threshold_core::watchers::last_watcher(&log).unwrap();
             assert_eq!(w.session.as_deref(), Some("sess-1"));
             assert_eq!(std::fs::canonicalize(w.cwd.unwrap()).unwrap(), real);
+        }
+
+        #[test]
+        fn a_wait_records_claude_codes_project_directory_over_where_it_runs() {
+            let tmp = tempfile::tempdir().unwrap();
+            let sub = tmp.path().join("sub");
+            std::fs::create_dir(&sub).unwrap();
+            let log = tmp.path().join("r.jsonl");
+            let l = log.to_str().unwrap();
+            run(&["append", l, r#"{"kind":"brief"}"#]);
+            let out = Command::new("sh").arg(SCRIPT).args(["wait", l, "1"]).current_dir(&sub)
+                .env("CLAUDE_CODE_SESSION_ID", "s").env("CLAUDE_PROJECT_DIR", "/the/project").output().unwrap();
+            assert_eq!(out.status.code(), Some(124));
+            assert_eq!(left(&log)["cwd"], "/the/project");
         }
 
         #[test]

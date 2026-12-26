@@ -5081,7 +5081,7 @@ function presencePill(): HTMLElement | "" {
   const line = presenceLine(p, now);
   if (!line) return "";
   const path = state.activeReview ?? "";
-  const offer = wakeOffer(p, wake.setting, wake.at.get(path), agentSaidAt(), now);
+  const offer = wakeOffer(p, wake.setting, wake.at.get(path), agentSaidAt(), now, wake.exit.get(path) ?? null);
   const err = wake.error.get(path);
   const output = wake.output.get(path);
   return h(
@@ -5092,11 +5092,14 @@ function presencePill(): HTMLElement | "" {
       { class: `presence presence-${line.state}`, title: line.title },
       h("i", { class: "presence-dot" }),
       line.text,
-      offer?.kind === "button" || offer?.kind === "nothing"
-        ? h("button", { class: "btn small wake-btn", text: offer.kind === "nothing" ? "Wake again" : "Wake", title: `Run your wake command (Settings): ${wake.setting?.command ?? ""}`, onClick: () => void pressWake(path) })
+      offer?.kind === "button" || offer?.kind === "nothing" || offer?.kind === "failed"
+        ? h("button", { class: "btn small wake-btn", text: offer.kind === "button" ? "Wake" : "Wake again", title: `Run your wake command (Settings): ${wake.setting?.command ?? ""}`, onClick: () => void pressWake(path) })
         : "",
     ),
     offer?.kind === "waking" ? h("div", { class: "wake-state", text: "Waking: ran your command. Waiting for something to start listening…" }) : "",
+    offer?.kind === "failed"
+      ? h("div", { class: "wake-state wake-nothing" }, `Your wake command stopped with exit code ${offer.code}. `, h("button", { class: "linkish", text: output == null ? "What it printed" : "Hide what it printed", onClick: () => void toggleWakeOutput(path) }))
+      : "",
     offer?.kind === "nothing"
       ? h("div", { class: "wake-state wake-nothing" }, "Nothing started listening within a minute of Wake. ", h("button", { class: "linkish", text: output == null ? "What it printed" : "Hide what it printed", onClick: () => void toggleWakeOutput(path) }))
       : "",
@@ -5107,8 +5110,9 @@ function presencePill(): HTMLElement | "" {
 
 /** Wake: the reviewer's command (Settings), whether and when it was run
  *  for each review in this sitting, and what came of it. */
-const wake: { setting: WakeSetting | null; at: Map<string, number>; error: Map<string, string>; output: Map<string, string> } = {
+const wake: { setting: WakeSetting | null; at: Map<string, number>; exit: Map<string, number>; error: Map<string, string>; output: Map<string, string> } = {
   setting: null,
+  exit: new Map(),
   at: new Map(),
   error: new Map(),
   output: new Map(),
@@ -5132,17 +5136,36 @@ function agentSaidAt(): number | null {
 async function pressWake(path: string): Promise<void> {
   wake.error.delete(path);
   wake.output.delete(path);
+  wake.exit.delete(path);
   try {
-    wake.at.set(path, await wakeReview());
+    const at = await wakeReview();
+    wake.at.set(path, at);
+    void watchWake(path, at);
   } catch (e) {
     wake.error.set(path, String(e));
   }
   render();
 }
 
+/** Until the minute is up, look every two seconds at how the command
+ *  ended: one that fails at once says so then, not a minute later. */
+async function watchWake(path: string, at: number): Promise<void> {
+  while (Date.now() - at < WAKE_WAIT_MS && wake.at.get(path) === at) {
+    await new Promise((r) => setTimeout(r, 2000));
+    if (state.activeReview !== path) continue;
+    const o = await wakeOutput().catch(() => null);
+    if (o?.exit_code != null) {
+      wake.exit.set(path, o.exit_code);
+      if (o.exit_code !== 0) wake.output.set(path, o.output);
+      render();
+      return;
+    }
+  }
+}
+
 async function toggleWakeOutput(path: string): Promise<void> {
   if (wake.output.has(path)) wake.output.delete(path);
-  else wake.output.set(path, (await wakeOutput().catch(() => null)) ?? "");
+  else wake.output.set(path, (await wakeOutput().catch(() => null))?.output ?? "");
   render();
 }
 

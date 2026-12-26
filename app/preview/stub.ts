@@ -35,7 +35,8 @@ const fresh: Record<string, (a: any) => unknown> = {
 };
 let skillState = "missing";
 // ?wake: a wake command is set (Settings). ?wake=fail: running it fails;
-// ?wake=nothing: it ran a minute ago and nothing came.
+// ?wake=nothing: it ran a minute ago and nothing came; ?wake=exit: it
+// stops at once with code 127.
 const wakeParam = new URLSearchParams(location.search).get("wake");
 let wakeCommand = wakeParam !== null ? 'claude --resume {session} -p "There is a note for you in Threshold, in {log}. Read the review and answer it."' : "";
 // Once the tour has made its sample, the inbox is no longer empty.
@@ -79,7 +80,7 @@ const handlers: Record<string, (a: any) => unknown> = {
     if (wakeParam === "fail") throw "couldn't run the wake command: No such file or directory (os error 2)";
     return wakeParam === "nothing" ? Date.now() - 61_000 : Date.now();
   },
-  wake_output: () => "zsh:1: command not found: claude\n",
+  wake_output: () => ({ output: "zsh:1: command not found: claude\n", exit_code: wakeParam === "exit" ? 127 : null }),
   // Writes land in the fixture's own list, for as long as the page is open.
   post_note: (a) => {
     if (!String(a.text ?? "").trim() && !a.attachments?.length) throw "a note needs some text";

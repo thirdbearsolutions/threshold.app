@@ -82,3 +82,12 @@ test("wake: waking for a minute, then says nothing came, unless the agent showed
   // It answered without waiting (read, replied): not "nothing came".
   assert.deepEqual(wakeOffer(away, set, woke, now - 2000, woke + WAKE_WAIT_MS + 1), { kind: "button" });
 });
+
+test("wake: a command that fails says so at once", () => {
+  const set = { command: "x {session}", needs_session: true };
+  const away = { listening: 0, agents: [], left_at_ms: now - 5 * 60_000, left_because: "stopped" as const, session: "s1" };
+  const woke = now - 3000;
+  assert.deepEqual(wakeOffer(away, set, woke, null, now, 127), { kind: "failed", code: 127 });
+  assert.deepEqual(wakeOffer(away, set, woke, null, now, 0), { kind: "waking" }, "ended well: wait for the agent");
+  assert.deepEqual(wakeOffer(away, set, woke, now - 1000, now, 1), { kind: "button" }, "it answered anyway");
+});

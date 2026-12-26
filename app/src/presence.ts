@@ -84,14 +84,17 @@ export type WakeOffer =
   /** Wake was pressed less than a minute ago, and nothing listens yet. */
   | { kind: "waking" }
   /** A minute went by after Wake with nothing listening. */
-  | { kind: "nothing" };
+  | { kind: "nothing" }
+  /** The command ended in failure before anything showed up. */
+  | { kind: "failed"; code: number };
 
 /** What the line about who is listening offers beside it. `agentSaidAt`
- *  is when the agent last wrote in the review. Null for no
+ *  is when the agent last wrote in the review, and `exitCode` how the
+ *  command ended, once it has. Null for no
  *  wake command, someone listening, an agent busy with what it read (it
  *  will be back), no presence at all, or a command that needs a session
- *  the review doesn't know. Only ever on the Mac. */
-export function wakeOffer(p: Presence | null | undefined, setting: WakeSetting | null, wokeAt: number | undefined, agentSaidAt: number | null, now: number): WakeOffer | null {
+ *  the review doesn't know. The phone never offers it. */
+export function wakeOffer(p: Presence | null | undefined, setting: WakeSetting | null, wokeAt: number | undefined, agentSaidAt: number | null, now: number, exitCode: number | null = null): WakeOffer | null {
   if (!setting?.command) return null;
   const line = presenceLine(p, now);
   if (!line || line.state === "listening") return null;
@@ -99,6 +102,7 @@ export function wakeOffer(p: Presence | null | undefined, setting: WakeSetting |
   // woken agent hasn't shown up (yet).
   const heard = (p?.left_at_ms ?? 0) > (wokeAt ?? 0) || (agentSaidAt ?? 0) > (wokeAt ?? 0);
   if (wokeAt != null && !heard) {
+    if (exitCode != null && exitCode !== 0) return { kind: "failed", code: exitCode };
     return now - wokeAt < WAKE_WAIT_MS ? { kind: "waking" } : { kind: "nothing" };
   }
   if (line.state !== "away") return null;

@@ -146,22 +146,30 @@ diff:
 - **Wake.** You can give Threshold one command to do that resuming for
   you, in Settings (**Wake command**; empty, and so off, by default).
   Then a review nobody is listening to shows **Wake** beside the line
-  that says so, on the Mac only. Pressing it runs the command once,
-  with your login shell, from the directory the agent last ran in.
-  `{session}`, `{log}`, `{repo}` and `{cwd}` in it stand for the
-  agent's session (the `CLAUDE_CODE_SESSION_ID` its wait recorded), the
-  review's file, its repository and that directory; they are also in
-  its environment as `THRESHOLD_SESSION`, `THRESHOLD_LOG`,
-  `THRESHOLD_REPO` and `THRESHOLD_CWD`. For example
+  that says so (on the desktop, never on the phone). Pressing it runs
+  the command once, with your login shell, from the folder the agent's
+  session belongs to (Claude Code's project directory, which its wait
+  recorded, else where the wait ran). `{session}`, `{log}`, `{repo}`
+  and `{cwd}` in it stand for the agent's session (the
+  `CLAUDE_CODE_SESSION_ID` its wait recorded), the review's file, its
+  repository and that folder, each one word wherever it stands, inside
+  quotes or not; they are also in its environment as
+  `THRESHOLD_SESSION`, `THRESHOLD_LOG`, `THRESHOLD_REPO` and
+  `THRESHOLD_CWD`. For example
   `claude --resume {session} -p "There is a note for you in Threshold,
-  in {log}. Read the review and answer it."`. A note never wakes
+  in {log}. Read the review and answer it."`. That runs Claude Code
+  with no terminal: it answers once, with only the tools your Claude
+  Code settings already allow, and then stops. A note never wakes
   anything by itself; only the button does, once a minute at most. If
-  nothing starts listening or writes in the review within a minute, the
-  line says so, and shows what the command printed. The command is kept
-  in `~/.threshold/wake-command`, and a new one takes effect only after
-  a dialog from the system shows it and you allow it. A command that
+  the command fails, the line says so as soon as it ends, with what it
+  printed; if nothing starts listening or writes in the review within
+  a minute, it says that. The command is kept in
+  `~/.threshold/wake-command`, and a new one takes effect only after a
+  dialog from the system shows it and you allow it. A command that
   uses `{session}` is offered only when the agent's wait recorded one,
-  which takes the current threshold-review skill.
+  which takes the current threshold-review skill. The login shell runs
+  in the agent's folder, so anything your shell does on entering a
+  folder (a `.envrc`, say) runs too.
 - **Claude's questions.** When the agent needs a decision, it asks it
   as a question rather than burying it in a reply. Questions are
   numbered Q1, Q2… and listed above the conversation: each with where

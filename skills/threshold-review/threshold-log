@@ -116,9 +116,11 @@ watch_agent=${THRESHOLD_AGENT:-}
 [ -n "$watch_agent" ] || { [ -n "$watch_session" ] && watch_agent="Claude Code"; }
 # Plain printable text, with nothing that would need escaping in JSON.
 watch_agent=$(printf '%s' "$watch_agent" | tr -cd ' !#-[]-~' | cut -c1-60)
-# The directory the agent runs in, as a JSON string's insides: a path
-# with a newline or a control character in it is left out.
-watch_cwd=$(pwd 2>/dev/null)
+# The directory the agent's session belongs to, as a JSON string's
+# insides: Claude Code's project directory when it says, since that is
+# where its session can be resumed, else where this runs. A path with a
+# newline or a control character in it is left out.
+watch_cwd=${CLAUDE_PROJECT_DIR:-$(pwd 2>/dev/null)}
 case "$watch_cwd" in
   *[![:print:]]*) watch_cwd="" ;;
 esac

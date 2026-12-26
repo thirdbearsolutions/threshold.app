@@ -12,7 +12,7 @@
 //! The command lives in a file of its own, `~/.threshold/wake-command`, and
 //! is changed only after a native dialog shows it and the reviewer allows
 //! it, so nothing inside the app's web view can make Threshold run
-//! something the reviewer hasn't seen. It is never offered on the phone.
+//! something the reviewer hasn't seen. The phone never offers it.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -62,12 +62,48 @@ const PLACEHOLDERS: [(&str, &str); 4] = [
     ("{cwd}", "THRESHOLD_CWD"),
 ];
 
-/// The command as the shell gets it: each placeholder turned into
-/// `"$THRESHOLD_…"`.
+/// The command as the shell gets it: each placeholder turned into a
+/// reference to its variable that is one word wherever it stands. Outside
+/// quotes it becomes `"$VAR"`; inside the reviewer's double quotes,
+/// `${VAR}` (already quoted there); inside single quotes, where nothing
+/// expands, the single quotes are closed around `"$VAR"` and reopened.
 pub fn expand(cmd: &str) -> String {
-    let mut out = cmd.to_string();
-    for (p, var) in PLACEHOLDERS {
-        out = out.replace(p, &format!("\"${var}\""));
+    #[derive(Clone, Copy, PartialEq)]
+    enum Q { None, Single, Double }
+    let mut out = String::with_capacity(cmd.len() + 32);
+    let mut q = Q::None;
+    let mut rest = cmd;
+    'scan: while let Some(c) = rest.chars().next() {
+        for (p, var) in PLACEHOLDERS {
+            if rest.starts_with(p) {
+                out.push_str(&match q {
+                    Q::None => format!("\"${var}\""),
+                    Q::Double => format!("${{{var}}}"),
+                    Q::Single => format!("'\"${var}\"'"),
+                });
+                rest = &rest[p.len()..];
+                continue 'scan;
+            }
+        }
+        // A backslash outside single quotes keeps the next character as it is.
+        if c == '\\' && q != Q::Single {
+            let mut it = rest.chars();
+            out.push(it.next().unwrap());
+            if let Some(n) = it.next() {
+                out.push(n);
+            }
+            rest = it.as_str();
+            continue;
+        }
+        q = match (q, c) {
+            (Q::None, '\'') => Q::Single,
+            (Q::Single, '\'') => Q::None,
+            (Q::None, '"') => Q::Double,
+            (Q::Double, '"') => Q::None,
+            (q, _) => q,
+        };
+        out.push(c);
+        rest = &rest[c.len_utf8()..];
     }
     out
 }
@@ -90,6 +126,10 @@ pub fn run_dir(agent_cwd: Option<&str>, repo: Option<&str>) -> PathBuf {
 
 fn output_file(log: &Path) -> PathBuf {
     threshold_core::watchers::watchers_dir(log).join("wake.out")
+}
+
+fn exit_file(log: &Path) -> PathBuf {
+    threshold_core::watchers::watchers_dir(log).join("wake.exit")
 }
 
 fn now_ms() -> u64 {
@@ -213,20 +253,36 @@ pub fn wake_review(app: AppHandle) -> Result<u64, String> {
     for (k, v) in &plan.env {
         cmd.env(k, v);
     }
-    let mut child = cmd.spawn().map_err(|e| format!("couldn't run the wake command: {e}"))?;
-    // Reaped when it ends, however long that is.
+    let exit_path = exit_file(&log);
+    let _ = std::fs::remove_file(&exit_path);
+    let mut child = cmd.spawn().map_err(|e| format!("couldn't start your shell, {}: {e}", shell()))?;
+    // Reaped when it ends, however long that is, and how it ended kept for
+    // the review: a command that fails at once shouldn't wait a minute to say.
     std::thread::spawn(move || {
-        let _ = child.wait();
+        if let Ok(status) = child.wait() {
+            let code = status.code().unwrap_or(-1);
+            let _ = std::fs::write(&exit_path, format!("{code}\n"));
+        }
     });
     waking.insert(log, Instant::now());
     Ok(now_ms())
 }
 
-/// The end of what the last wake command printed, for the open review.
+/// What the last wake command for the open review printed (its end), and
+/// its exit code once it has ended.
+#[derive(Serialize, Default)]
+pub struct WakeOutput {
+    output: String,
+    exit_code: Option<i32>,
+}
+
 #[tauri::command]
-pub fn wake_output(app: AppHandle) -> Option<String> {
-    let log = crate::session_path_for(&app)?;
-    tail(&output_file(&log), OUTPUT_TAIL)
+pub fn wake_output(app: AppHandle) -> WakeOutput {
+    let Some(log) = crate::session_path_for(&app) else { return WakeOutput::default() };
+    WakeOutput {
+        output: tail(&output_file(&log), OUTPUT_TAIL).unwrap_or_default(),
+        exit_code: std::fs::read_to_string(exit_file(&log)).ok().and_then(|t| t.trim().parse().ok()),
+    }
 }
 
 fn tail(path: &Path, max: u64) -> Option<String> {
@@ -261,9 +317,30 @@ mod tests {
     fn placeholders_become_quoted_variables_never_values() {
         assert_eq!(expand("claude --resume {session}"), "claude --resume \"$THRESHOLD_SESSION\"");
         assert_eq!(expand("cd {cwd} && x {log} {repo}"), "cd \"$THRESHOLD_CWD\" && x \"$THRESHOLD_LOG\" \"$THRESHOLD_REPO\"");
+        assert_eq!(expand("x \"in {log}.\""), "x \"in ${THRESHOLD_LOG}.\"");
+        assert_eq!(expand("x 'in {log}.'"), "x 'in '\"$THRESHOLD_LOG\"'.'");
+        assert_eq!(expand("x \\\"{log}"), "x \\\"\"$THRESHOLD_LOG\"");
         assert!(needs_session("claude --resume {session}"));
         assert!(needs_session("claude --resume \"$THRESHOLD_SESSION\""));
         assert!(!needs_session("open -a Terminal"));
+    }
+
+    #[test]
+    fn a_placeholder_is_one_argument_in_any_quotes_whatever_its_value() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("decoy"), "").unwrap();
+        let val = format!("{}/a b/* $HOME 'q' \"d\"", tmp.path().display());
+        for shell in ["/bin/sh", "/bin/bash"].into_iter().filter(|s| Path::new(s).exists()) {
+            for (cmd, want) in [
+                ("printf '[%s]' {log}", format!("[{val}]")),
+                ("printf '[%s]' \"in {log}.\"", format!("[in {val}.]")),
+                ("printf '[%s]' 'in {log}.'", format!("[in {val}.]")),
+                ("printf '[%s]' x{log}y", format!("[x{val}y]")),
+            ] {
+                let out = Command::new(shell).arg("-c").arg(expand(cmd)).current_dir(tmp.path()).env("THRESHOLD_LOG", &val).output().unwrap();
+                assert_eq!(String::from_utf8_lossy(&out.stdout), want, "{shell}: {cmd} -> {}", expand(cmd));
+            }
+        }
     }
 
     #[test]

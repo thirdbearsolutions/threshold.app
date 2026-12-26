@@ -67,6 +67,9 @@ export function openPicker(first: boolean, then?: (tour: boolean) => void, focus
   }
 
   function close(keep: boolean, tour = false): void {
+    // A wake command typed and not saved isn't lost by closing.
+    void pendingWake?.();
+    pendingWake = null;
     choose(keep ? selected : before, true);
     open?.remove();
     open = null;
@@ -89,7 +92,7 @@ export function openPicker(first: boolean, then?: (tour: boolean) => void, focus
       "div",
       { class: "picker", role: "dialog", "aria-modal": "true", "aria-labelledby": "picker-title" },
       h("h1", { class: "picker-title", id: "picker-title", text: first ? "Choose a look" : "Settings" }),
-      h("p", { class: "picker-lede", text: first ? "You can change it any time from Threshold ▸ Settings… (⌘,)." : "How Threshold looks, and what it shows you." }),
+      h("p", { class: "picker-lede", text: first ? "You can change it any time from Threshold ▸ Settings… (⌘,)." : "How Threshold looks, what it shows you, and what Wake runs." }),
       h("div", { class: "picker-cards" }, ...cards),
       first ? "" : upgrades(focus === "whats-new"),
       first ? "" : wakePref(),
@@ -136,20 +139,24 @@ export const WAKE_EXAMPLE = 'claude --resume {session} -p "There is a note for y
 /** The command Wake runs, for a review nobody is listening to. Saving
  *  anything but nothing shows it in a dialog from the system first. */
 function wakePref(): HTMLElement {
-  const input = h("input", { type: "text", id: "wake-command", class: "wake-input", spellcheck: "false", autocomplete: "off", placeholder: WAKE_EXAMPLE }) as HTMLInputElement;
+  const input = h("input", { type: "text", id: "wake-command", class: "wake-input", spellcheck: "false", autocomplete: "off", placeholder: "Off" }) as HTMLInputElement;
   const said = h("span", { class: "picker-note wake-said" });
-  void wakeSetting().then((w) => { input.value = w.command; }).catch(() => {});
+  let saved = "";
+  void wakeSetting().then((w) => { input.value = saved = w.command; }).catch(() => {});
   const save = async (value: string): Promise<void> => {
     said.textContent = "";
     try {
       const kept = await setWakeCommand(value);
-      if (kept) input.value = value.trim();
+      if (kept) input.value = saved = value.trim();
       said.textContent = !kept ? "Not changed." : value.trim() ? "Saved." : "Wake is off.";
       window.dispatchEvent(new Event("threshold:wake-setting"));
     } catch (e) {
       said.textContent = String(e);
     }
   };
+  input.addEventListener("input", () => { said.textContent = input.value.trim() !== saved ? "Not saved yet." : ""; });
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); void save(input.value); } });
+  pendingWake = () => (input.value.trim() !== saved ? save(input.value) : Promise.resolve());
   return h(
     "div",
     { class: "picker-pref wake-pref" },
@@ -159,17 +166,21 @@ function wakePref(): HTMLElement {
       h("label", { for: "wake-command" }, h("b", { text: "Wake command" })),
       h("span", {
         class: "picker-note",
-        text: "When nobody is listening to a review, Wake runs this once, from the directory the agent last ran in. {session}, {log}, {repo} and {cwd} stand for the agent's session, the review's file, its repository and that directory. Empty: no Wake button.",
+        text: "When nobody is listening to a review, Wake runs this once, with your login shell, from the folder the agent's session belongs to. {session}, {log}, {repo} and {cwd} stand for the agent's session, the review's file, its repository and that folder. Empty: no Wake button.",
       }),
       input,
+      h("span", { class: "picker-note", text: `For example: ${WAKE_EXAMPLE}. That runs Claude Code with no terminal: it answers once, with only the tools your Claude Code settings already allow.` }),
       h(
         "div",
         { class: "wake-pref-actions" },
         h("button", { class: "btn small", text: "Save", onClick: () => void save(input.value) }),
-        h("button", { class: "btn small", text: "Use the example", onClick: () => { input.value = WAKE_EXAMPLE; input.focus(); } }),
+        h("button", { class: "btn small", text: "Use the example", onClick: () => { input.value = WAKE_EXAMPLE; said.textContent = "Not saved yet."; input.focus(); } }),
         h("button", { class: "btn small", text: "Turn off", onClick: () => void save("") }),
         said,
       ),
     ),
   );
 }
+
+/** A wake command typed but not saved, saved when the sheet closes. */
+let pendingWake: (() => Promise<void>) | null = null;
