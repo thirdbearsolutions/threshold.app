@@ -9,6 +9,7 @@
 import { CHOICES, choose, currentChoice, type Choice } from "./theme";
 import { h } from "./util";
 import { loadSeen, saveSeen } from "./whatsnew";
+import { setWakeCommand, wakeSetting } from "./api";
 
 let open: HTMLElement | null = null;
 
@@ -91,6 +92,7 @@ export function openPicker(first: boolean, then?: (tour: boolean) => void, focus
       h("p", { class: "picker-lede", text: first ? "You can change it any time from Threshold ▸ Settings… (⌘,)." : "How Threshold looks, and what it shows you." }),
       h("div", { class: "picker-cards" }, ...cards),
       first ? "" : upgrades(focus === "whats-new"),
+      first ? "" : wakePref(),
       first
         ? h(
             "div",
@@ -124,5 +126,50 @@ function upgrades(lit: boolean): HTMLElement {
     { class: `picker-pref${lit ? " lit" : ""}` },
     box,
     h("label", { for: "whats-new-auto" }, h("b", { text: "Show what's new after each upgrade" }), h("span", { class: "picker-note", text: "It's always in Help ▸ What's New in Threshold." })),
+  );
+}
+
+/** An example wake command: Claude Code resumes the session headless,
+ *  reads the review and answers in it. */
+export const WAKE_EXAMPLE = 'claude --resume {session} -p "There is a note for you in Threshold, in {log}. Read the review and answer it."';
+
+/** The command Wake runs, for a review nobody is listening to. Saving
+ *  anything but nothing shows it in a dialog from the system first. */
+function wakePref(): HTMLElement {
+  const input = h("input", { type: "text", id: "wake-command", class: "wake-input", spellcheck: "false", autocomplete: "off", placeholder: WAKE_EXAMPLE }) as HTMLInputElement;
+  const said = h("span", { class: "picker-note wake-said" });
+  void wakeSetting().then((w) => { input.value = w.command; }).catch(() => {});
+  const save = async (value: string): Promise<void> => {
+    said.textContent = "";
+    try {
+      const kept = await setWakeCommand(value);
+      if (kept) input.value = value.trim();
+      said.textContent = !kept ? "Not changed." : value.trim() ? "Saved." : "Wake is off.";
+      window.dispatchEvent(new Event("threshold:wake-setting"));
+    } catch (e) {
+      said.textContent = String(e);
+    }
+  };
+  return h(
+    "div",
+    { class: "picker-pref wake-pref" },
+    h(
+      "div",
+      { class: "wake-pref-body" },
+      h("label", { for: "wake-command" }, h("b", { text: "Wake command" })),
+      h("span", {
+        class: "picker-note",
+        text: "When nobody is listening to a review, Wake runs this once, from the directory the agent last ran in. {session}, {log}, {repo} and {cwd} stand for the agent's session, the review's file, its repository and that directory. Empty: no Wake button.",
+      }),
+      input,
+      h(
+        "div",
+        { class: "wake-pref-actions" },
+        h("button", { class: "btn small", text: "Save", onClick: () => void save(input.value) }),
+        h("button", { class: "btn small", text: "Use the example", onClick: () => { input.value = WAKE_EXAMPLE; input.focus(); } }),
+        h("button", { class: "btn small", text: "Turn off", onClick: () => void save("") }),
+        said,
+      ),
+    ),
   );
 }

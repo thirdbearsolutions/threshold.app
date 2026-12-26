@@ -136,13 +136,32 @@ diff:
   cleared. Nothing of this is in the log, and an agent on an older
   skill writes no files: then Threshold says nothing about it, and
   guesses as above.
-- **The agent answers only while it is running.** Nothing in a review
-  can start an agent. If its session has ended, because it handed the
+- **The agent answers only while it is running.** Threshold never starts
+  an agent by itself. If its session has ended, because it handed the
   review over and stopped there, a note, **Ask for…** or **Ask for a
   split…** waits until you resume that session and tell it there's a
   note in Threshold. It then reads the log and carries on. The dialogs
   say so, and so does a note that has waited a minute, in a review
   where the agent has never said it picked anything up.
+- **Wake.** You can give Threshold one command to do that resuming for
+  you, in Settings (**Wake command**; empty, and so off, by default).
+  Then a review nobody is listening to shows **Wake** beside the line
+  that says so, on the Mac only. Pressing it runs the command once,
+  with your login shell, from the directory the agent last ran in.
+  `{session}`, `{log}`, `{repo}` and `{cwd}` in it stand for the
+  agent's session (the `CLAUDE_CODE_SESSION_ID` its wait recorded), the
+  review's file, its repository and that directory; they are also in
+  its environment as `THRESHOLD_SESSION`, `THRESHOLD_LOG`,
+  `THRESHOLD_REPO` and `THRESHOLD_CWD`. For example
+  `claude --resume {session} -p "There is a note for you in Threshold,
+  in {log}. Read the review and answer it."`. A note never wakes
+  anything by itself; only the button does, once a minute at most. If
+  nothing starts listening or writes in the review within a minute, the
+  line says so, and shows what the command printed. The command is kept
+  in `~/.threshold/wake-command`, and a new one takes effect only after
+  a dialog from the system shows it and you allow it. A command that
+  uses `{session}` is offered only when the agent's wait recorded one,
+  which takes the current threshold-review skill.
 - **Claude's questions.** When the agent needs a decision, it asks it
   as a question rather than burying it in a reply. Questions are
   numbered Q1, Q2… and listed above the conversation: each with where

@@ -354,7 +354,7 @@ export const reviews = [
 // to see the inbox's mark beside one that doesn't.
 const presenceParam = typeof location !== "undefined" ? new URLSearchParams(location.search).get("presence") : null;
 if (presenceParam !== null) {
-  const left = (why: string, ago: number) => ({ listening: 0, agents: [], left_at_ms: Date.now() - ago, left_because: why });
+  const left = (why: string, ago: number) => ({ listening: 0, agents: [], left_at_ms: Date.now() - ago, left_because: why, session: "8f3c2a1e-preview" });
   Object.assign(reviews[0], {
     presence:
       presenceParam === "two" ? { listening: 2, agents: ["Claude Code"], left_at_ms: null, left_because: null }

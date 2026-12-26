@@ -1316,3 +1316,13 @@ button.item-card:hover { border-color: var(--agent); }
 .presence-away { color: #b26a00; }
 .presence-away .presence-dot { background: #d08a1a; }
 .review-listening { display: inline-flex; align-items: center; margin-left: 2px; }
+
+/* Wake, beside the line about who is listening. */
+.wake-state { font-size: 12px; color: var(--muted); margin: -2px 0 6px 13px; }
+.wake-nothing { color: #b26a00; }
+.presence .wake-btn { margin-left: auto; padding: 1px 10px; font-size: 12px; flex: 0 0 auto; }
+.wake-error { font-size: 12px; color: #b3261e; margin: 0 0 6px; }
+.wake-output { font-size: 11px; max-height: 140px; overflow: auto; background: var(--panel, rgba(127,127,127,0.08)); border-radius: 6px; padding: 6px 8px; margin: 0 0 6px; white-space: pre-wrap; }
+.wake-pref-body { display: flex; flex-direction: column; gap: 6px; width: 100%; font-size: var(--fs-md); }
+.wake-input { width: 100%; box-sizing: border-box; font-family: var(--mono, ui-monospace, monospace); font-size: 12px; padding: 6px 8px; }
+.wake-pref-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

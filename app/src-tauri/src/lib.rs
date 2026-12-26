@@ -23,6 +23,7 @@ mod skill;
 mod server;
 mod stack;
 mod upgrade;
+mod wake;
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -2191,6 +2192,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(upgrade::Waiting::default())
+        .manage(wake::Waking::default())
         .plugin(tauri_plugin_notification::init())
         // The window only ever shows Threshold's own pages; a link goes to
         // the browser.
@@ -2341,6 +2343,10 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            wake::wake_setting,
+            wake::set_wake_command,
+            wake::wake_review,
+            wake::wake_output,
             initial_repo,
             initial_revision,
             pick_repo_folder,

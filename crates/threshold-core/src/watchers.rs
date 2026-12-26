@@ -6,7 +6,9 @@
 //! something new (every two seconds). Two agents on one review keep two
 //! files; one agent waiting on five reviews keeps five. When the wait
 //! ends, it removes its file and writes `<log>.watchers/left`: when it
-//! left, and why.
+//! left, and why. Each file also says which session the agent was
+//! running in and the directory it ran from, when it knows, so a review
+//! whose agent has stopped can be handed back to that same session.
 //!
 //! Nothing here is in the log. The log is the conversation, and who
 //! happens to be reading it is not something anyone said. An agent on an
@@ -37,6 +39,8 @@ struct Lock {
     agent: Option<String>,
     #[serde(default)]
     session: Option<String>,
+    #[serde(default)]
+    cwd: Option<String>,
 }
 
 /// What the last watcher to leave wrote.
@@ -48,6 +52,10 @@ struct Left {
     why: Option<String>,
     #[serde(default)]
     agent: Option<String>,
+    #[serde(default)]
+    session: Option<String>,
+    #[serde(default)]
+    cwd: Option<String>,
 }
 
 /// Why the last watcher went.
@@ -82,6 +90,47 @@ pub struct Presence {
     pub left_at_ms: Option<u64>,
     /// And why.
     pub left_because: Option<LeftBecause>,
+    /// The session of the agent that watched last, listening now or not,
+    /// when its wait said (Claude Code's session id). What **Wake** hands
+    /// the reviewer's command.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+}
+
+/// The agent that watched a review last: which session it ran in, and
+/// from which directory, as far as its wait said.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LastWatcher {
+    pub session: Option<String>,
+    pub cwd: Option<String>,
+}
+
+fn nonempty(s: Option<String>) -> Option<String> {
+    s.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+fn read_lock(path: &Path) -> Lock {
+    std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(t.trim()).ok()).unwrap_or_default()
+}
+
+/// Which session watched `log` last, and from where: a wait running now
+/// (the most recently touched), or else whichever stopped last, said
+/// goodbye or went quiet. `None` when no wait has ever said.
+pub fn last_watcher(log: &Path) -> Option<LastWatcher> {
+    let dir = watchers_dir(log);
+    let mut all = locks(&dir);
+    all.sort_by_key(|(_, m)| std::cmp::Reverse(*m));
+    let newest_lock = all.first().map(|(p, m)| (read_lock(p), ms(*m)));
+    let left = read_left(&dir);
+    let from_lock = |l: Lock| LastWatcher { session: nonempty(l.session), cwd: nonempty(l.cwd) };
+    let from_left = |l: Left| LastWatcher { session: nonempty(l.session), cwd: nonempty(l.cwd) };
+    let w = match (newest_lock, left) {
+        (Some((lock, at)), Some(left)) if at > left.at_ms || left.session.is_none() => from_lock(lock),
+        (_, Some(left)) => from_left(left),
+        (Some((lock, _)), None) => from_lock(lock),
+        (None, None) => return None,
+    };
+    (w.session.is_some() || w.cwd.is_some()).then_some(w)
 }
 
 fn ms(t: SystemTime) -> u64 {
@@ -132,7 +181,7 @@ pub fn presence(log: &Path, now: SystemTime) -> Option<Presence> {
     for (path, modified) in locks(&dir) {
         let fresh = is_fresh(modified, now);
         if fresh {
-            let lock: Lock = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(t.trim()).ok()).unwrap_or_default();
+            let lock = read_lock(&path);
             live.push(lock.agent.filter(|a| !a.trim().is_empty()));
             match lock.session.filter(|s| !s.is_empty()) {
                 Some(s) if !sessions.contains(&s) => sessions.push(s),
@@ -158,7 +207,8 @@ pub fn presence(log: &Path, now: SystemTime) -> Option<Presence> {
     agents.sort();
     agents.dedup();
     if !live.is_empty() {
-        return Some(Presence { listening: sessions.len() + lone, agents, left_at_ms: None, left_because: None });
+        let session = last_watcher(log).and_then(|w| w.session);
+        return Some(Presence { listening: sessions.len() + lone, agents, left_at_ms: None, left_because: None, session });
     }
     let said = left.as_ref().filter(|l| l.at_ms > 0).map(|l| {
         let why = match l.why.as_deref() {
@@ -183,7 +233,8 @@ pub fn presence(log: &Path, now: SystemTime) -> Option<Presence> {
         (Some(l), Some((at, _)), s) if s.is_none_or(|s| at >= s) => l.agent.iter().filter(|a| !a.trim().is_empty()).cloned().collect(),
         _ => agents,
     };
-    Some(Presence { listening: 0, agents, left_at_ms, left_because })
+    let session = last_watcher(log).and_then(|w| w.session);
+    Some(Presence { listening: 0, agents, left_at_ms, left_because, session })
 }
 
 /// Remove the files of watchers that have stopped without removing them,
@@ -196,7 +247,13 @@ pub fn sweep(log: &Path, now: SystemTime) {
     let Some(newest) = stale.iter().map(|(_, m)| ms(*m)).max() else { return };
     let left = read_left(&dir).unwrap_or_default();
     if newest > left.at_ms {
-        let line = serde_json::json!({ "at_ms": newest, "why": "stopped" }).to_string();
+        // Which session it was, so the review can still be handed back to it.
+        let last = stale.iter().max_by_key(|(_, m)| *m).map(|(p, _)| read_lock(p)).unwrap_or_default();
+        let mut line = serde_json::json!({ "at_ms": newest, "why": "stopped" });
+        if let Some(a) = nonempty(last.agent) { line["agent"] = a.into(); }
+        if let Some(s) = nonempty(last.session) { line["session"] = s.into(); }
+        if let Some(c) = nonempty(last.cwd) { line["cwd"] = c.into(); }
+        let line = line.to_string();
         let tmp = dir.join("left.sweep");
         if std::fs::write(&tmp, format!("{line}\n")).and_then(|_| std::fs::rename(&tmp, dir.join("left"))).is_err() {
             // Without the time kept, removing them would lose it.
@@ -368,5 +425,55 @@ mod tests {
         remove(&log).unwrap();
         assert!(!watchers_dir(&log).exists());
         remove(&log).unwrap();
+    }
+
+    fn raw_lock(dir: &Path, id: &str, body: &str, touched: SystemTime) {
+        std::fs::create_dir_all(dir).unwrap();
+        let p = dir.join(format!("{id}.lock"));
+        std::fs::write(&p, body).unwrap();
+        std::fs::File::options().write(true).open(&p).unwrap().set_modified(touched).unwrap();
+    }
+
+    #[test]
+    fn the_session_that_watched_last_is_kept_after_it_leaves() {
+        let tmp = tempfile::tempdir().unwrap();
+        let log = tmp.path().join("r.jsonl");
+        let dir = watchers_dir(&log);
+        assert_eq!(last_watcher(&log), None);
+        raw_lock(&dir, "s1-1", "{\"pid\":1,\"host\":\"h\",\"session\":\"s1\",\"cwd\":\"/work/a\"}\n", at(1000));
+        let w = last_watcher(&log).unwrap();
+        assert_eq!((w.session.as_deref(), w.cwd.as_deref()), (Some("s1"), Some("/work/a")));
+        assert_eq!(presence(&log, at(1001)).unwrap().session.as_deref(), Some("s1"));
+        // It says goodbye: the lock goes, and `left` keeps who it was.
+        std::fs::remove_file(dir.join("s1-1.lock")).unwrap();
+        std::fs::write(dir.join("left"), "{\"at_ms\":1002000,\"why\":\"stopped\",\"session\":\"s1\",\"cwd\":\"/work/a\"}\n").unwrap();
+        assert_eq!(last_watcher(&log).unwrap().session.as_deref(), Some("s1"));
+        let p = presence(&log, at(2000)).unwrap();
+        assert_eq!((p.listening, p.session.as_deref()), (0, Some("s1")));
+        // A later session takes over.
+        raw_lock(&dir, "s2-9", "{\"pid\":9,\"host\":\"h\",\"session\":\"s2\"}\n", at(3000));
+        let w = last_watcher(&log).unwrap();
+        assert_eq!((w.session.as_deref(), w.cwd), (Some("s2"), None));
+    }
+
+    #[test]
+    fn a_killed_wait_swept_away_still_names_its_session() {
+        let tmp = tempfile::tempdir().unwrap();
+        let log = tmp.path().join("r.jsonl");
+        let dir = watchers_dir(&log);
+        raw_lock(&dir, "s1-1", "{\"pid\":1,\"host\":\"h\",\"session\":\"s1\",\"cwd\":\"/work/a\"}\n", at(1000));
+        sweep(&log, at(2000));
+        assert!(locks(&dir).is_empty());
+        let w = last_watcher(&log).unwrap();
+        assert_eq!((w.session.as_deref(), w.cwd.as_deref()), (Some("s1"), Some("/work/a")));
+    }
+
+    #[test]
+    fn a_wait_with_no_session_names_none() {
+        let tmp = tempfile::tempdir().unwrap();
+        let log = tmp.path().join("r.jsonl");
+        lock(&watchers_dir(&log), "h-1", None, at(1000));
+        assert_eq!(last_watcher(&log), None);
+        assert_eq!(presence(&log, at(1001)).unwrap().session, None);
     }
 }

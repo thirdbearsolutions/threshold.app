@@ -66,3 +66,42 @@ export function unheardText(p: Presence | null | undefined, now: number): { text
   if (line.state === "busy") return { text: "Seen when Claude next checks the review.", away: false };
   return { text: "Nobody is listening: this waits until Claude's session is resumed and told there's a note.", away: true };
 }
+
+/** The reviewer's wake command, as Settings keeps it: empty when there is
+ *  none, and whether it needs the agent's session. */
+export interface WakeSetting {
+  command: string;
+  needs_session: boolean;
+}
+
+/** How long after Wake the review waits for something to start listening
+ *  before it says nothing did. The backend refuses a second Wake for as long. */
+export const WAKE_WAIT_MS = 60_000;
+
+export type WakeOffer =
+  /** A Wake button: nobody is listening and the command can run. */
+  | { kind: "button" }
+  /** Wake was pressed less than a minute ago, and nothing listens yet. */
+  | { kind: "waking" }
+  /** A minute went by after Wake with nothing listening. */
+  | { kind: "nothing" };
+
+/** What the line about who is listening offers beside it. `agentSaidAt`
+ *  is when the agent last wrote in the review. Null for no
+ *  wake command, someone listening, an agent busy with what it read (it
+ *  will be back), no presence at all, or a command that needs a session
+ *  the review doesn't know. Only ever on the Mac. */
+export function wakeOffer(p: Presence | null | undefined, setting: WakeSetting | null, wokeAt: number | undefined, agentSaidAt: number | null, now: number): WakeOffer | null {
+  if (!setting?.command) return null;
+  const line = presenceLine(p, now);
+  if (!line || line.state === "listening") return null;
+  // Since Wake, nothing has listened, left or written in the review: the
+  // woken agent hasn't shown up (yet).
+  const heard = (p?.left_at_ms ?? 0) > (wokeAt ?? 0) || (agentSaidAt ?? 0) > (wokeAt ?? 0);
+  if (wokeAt != null && !heard) {
+    return now - wokeAt < WAKE_WAIT_MS ? { kind: "waking" } : { kind: "nothing" };
+  }
+  if (line.state !== "away") return null;
+  if (setting.needs_session && !p?.session) return null;
+  return { kind: "button" };
+}

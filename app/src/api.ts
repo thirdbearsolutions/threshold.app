@@ -164,6 +164,12 @@ export interface Spot {
 }
 /** A file of an item as it can be shown. */
 export type ItemContent = { kind: "text"; text: string; /** Where a web page's frame loads it from. */ page?: string } | { kind: "media"; url: string } | { kind: "other" };
+export const wakeSetting = () => invoke<import("./presence").WakeSetting>("wake_setting");
+/** Resolves false when the reviewer didn't allow the command in the dialog. */
+export const setWakeCommand = (command: string) => invoke<boolean>("set_wake_command", { command });
+/** When the command started, in ms. Rejects with a sentence to show. */
+export const wakeReview = () => invoke<number>("wake_review");
+export const wakeOutput = () => invoke<string | null>("wake_output");
 export const itemContent = (item: number, name: string) => invoke<ItemContent>("item_content", { item, name });
 /** Put an item's files in a folder under their own names, and show one
  *  in Finder. */
@@ -219,6 +225,9 @@ export interface Presence {
   /** With nobody listening: when the last one stopped, and why. */
   left_at_ms: number | null;
   left_because: "read" | "elsewhere" | "timeout" | "stopped" | null;
+  /** The session of the agent that watched last, when its wait said:
+   *  what Wake hands the reviewer's command. */
+  session?: string;
 }
 
 export interface ReviewSummary {

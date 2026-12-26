@@ -1029,6 +1029,30 @@ mod tests {
         }
 
         #[test]
+        fn a_wait_says_which_session_and_directory_it_runs_in_and_that_outlives_it() {
+            let tmp = tempfile::tempdir().unwrap();
+            let work = tmp.path().join("a \"quoted\" dir");
+            std::fs::create_dir(&work).unwrap();
+            let log = tmp.path().join("r.jsonl");
+            let l = log.to_str().unwrap();
+            run(&["append", l, r#"{"kind":"brief"}"#]);
+            let mut c = Command::new("sh");
+            c.arg(SCRIPT).args(["wait", l, "30"]).current_dir(&work).env_remove("THRESHOLD_AGENT").env("CLAUDE_CODE_SESSION_ID", "sess-1");
+            let mut child = c.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
+            assert!(soon(|| locks(&log).len() == 1));
+            let body: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(threshold_core::watchers::watchers_dir(&log).join(&locks(&log)[0])).unwrap()).unwrap();
+            let real = std::fs::canonicalize(&work).unwrap();
+            assert_eq!(body["session"], "sess-1");
+            assert_eq!(std::fs::canonicalize(body["cwd"].as_str().unwrap()).unwrap(), real);
+            Command::new("kill").arg(child.id().to_string()).status().unwrap();
+            child.wait().unwrap();
+            assert_eq!(left(&log)["session"], "sess-1");
+            let w = threshold_core::watchers::last_watcher(&log).unwrap();
+            assert_eq!(w.session.as_deref(), Some("sess-1"));
+            assert_eq!(std::fs::canonicalize(w.cwd.unwrap()).unwrap(), real);
+        }
+
+        #[test]
         fn a_wait_that_runs_out_of_time_says_so_and_the_next_follows() {
             let tmp = tempfile::tempdir().unwrap();
             let log = tmp.path().join("r.jsonl");

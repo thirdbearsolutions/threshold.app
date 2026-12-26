@@ -378,7 +378,9 @@ seconds. So the reviewer sees "Claude stopped listening" whenever no
 that is true, and it is why you start the next one promptly. With
 `CLAUDE_CODE_SESSION_ID` set, the file is named by your session;
 otherwise by host and process. Set `THRESHOLD_AGENT` to name yourself
-there if you aren't Claude Code. You don't manage these files.
+there if you aren't Claude Code. The file also records your session and
+the directory you run from, so that once you've stopped, the reviewer's
+**Wake** can resume this same session. You don't manage these files.
 
 **If you won't be waiting**, because the user said not to or your
 session is ending, say so in chat before you stop: see *Say when you
@@ -1067,7 +1069,10 @@ not be pinned; treat it as covering only what the log says was reviewed
   resume it if you know (for example, your session's name or id), and
   give the log's path in case the session has lost track of it. When they
   do, run `read` on the log and deal with what arrived, as in step 3,
-  then `wait` again.
+  then `wait` again. The reviewer may also have set Threshold to resume
+  you itself, with **Wake**: you are then started with a short prompt
+  naming the log, perhaps with no terminal attached. Do the same: `read`,
+  answer in the review, then `wait`.
 - **Answer promptly.** An unanswered annotation shows as "waiting for
   Claude…" in the UI. If you are going to be a while, say so in a reply.
 - **A narrative is not a substitute for the brief.** The brief says what

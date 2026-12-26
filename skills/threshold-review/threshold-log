@@ -102,7 +102,9 @@ set_cursor() {
 # act on a note from the reviewer; "elsewhere": wait-group went to act on
 # one in another part; "timeout": its time limit ran out, and the next
 # wait follows; "stopped": anything else). Each wait is its own file,
-# named by session (or host) and pid; Threshold counts sessions.
+# named by session (or host) and pid; Threshold counts sessions. Both
+# files say which session this is and the directory it runs in, so the
+# reviewer's Wake can resume this same session once it has stopped.
 safe() {
   printf '%s' "$1" | tr -c 'A-Za-z0-9._-' '_' | cut -c1-80
 }
@@ -114,6 +116,16 @@ watch_agent=${THRESHOLD_AGENT:-}
 [ -n "$watch_agent" ] || { [ -n "$watch_session" ] && watch_agent="Claude Code"; }
 # Plain printable text, with nothing that would need escaping in JSON.
 watch_agent=$(printf '%s' "$watch_agent" | tr -cd ' !#-[]-~' | cut -c1-60)
+# The directory the agent runs in, as a JSON string's insides: a path
+# with a newline or a control character in it is left out.
+watch_cwd=$(pwd 2>/dev/null)
+case "$watch_cwd" in
+  *[![:print:]]*) watch_cwd="" ;;
+esac
+watch_cwd=$(printf '%s' "$watch_cwd" | sed 's/\\/\\\\/g; s/"/\\"/g')
+watch_who=""
+[ -n "$watch_session" ] && watch_who="$watch_who,\"session\":\"$watch_session\""
+[ -n "$watch_cwd" ] && watch_who="$watch_who,\"cwd\":\"$watch_cwd\""
 watched=""
 read_dirs=""
 why=stopped
@@ -148,8 +160,7 @@ watch() {
       rm -f "$other"
     fi
   done
-  extra=""
-  [ -n "$watch_session" ] && extra="$extra,\"session\":\"$watch_session\""
+  extra="$watch_who"
   [ -n "$watch_agent" ] && extra="$extra,\"agent\":\"$watch_agent\""
   # Whole or not at all, so Threshold never reads half of it.
   printf '{"pid":%s,"host":"%s"%s,"started_at_ms":%s000,"command":"%s"}\n' "$$" "$watch_host" "$extra" "$(date +%s)" "$cmd" > "$wf.tmp" 2>/dev/null \
@@ -188,8 +199,8 @@ $wd
         *) w=elsewhere ;;
       esac
     fi
-    a=""
-    [ -n "$watch_agent" ] && a=",\"agent\":\"$watch_agent\""
+    a="$watch_who"
+    [ -n "$watch_agent" ] && a="$a,\"agent\":\"$watch_agent\""
     if [ -f "${wd%.watchers}" ]; then
       printf '{"at_ms":%s000,"why":"%s"%s}\n' "$(date +%s)" "$w" "$a" > "$wd/left.$$" 2>/dev/null && mv "$wd/left.$$" "$wd/left" 2>/dev/null
     fi
