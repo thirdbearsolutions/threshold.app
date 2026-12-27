@@ -317,6 +317,17 @@ the verdict doesn't cover it.
   app. Web pages are drawn in a sealed frame: no scripts, no network,
   and only the files they came with. **Show in Finder**
   opens a copy of the files.
+- **Running a page's scripts.** On a Mac (macOS 14 or later) you can
+  turn on **Run pages' scripts** in Settings. A page with scripts, such
+  as a simulation or a chart you can drag, then has **Run it**, which
+  opens it in a window of its own, in its own web process, so a page
+  that hangs doesn't hang the review. That window reaches only the
+  page's own files: no network (anything a content policy doesn't stop
+  goes to a proxy inside Threshold that goes nowhere), no WebRTC, no
+  links out, not even to your browser, and none of Threshold's commands.
+  It's off until you turn it on. `scripts/lab-check.sh` checks all of
+  this on your Mac: it puts a page in your inbox that tries every way out
+  it knows, and listens for anything that reaches it.
 - **Talking about it.** Comment on a line, a table row, a moment in a
   video or the whole thing. It can be marked like a chapter.
 - **After a revision**, anything made before it says so, and can be asked
@@ -646,6 +657,15 @@ one, that a `revised` event retires the pin even when the spec string is
 unchanged), and line anchors against hand-built diffs (insertions,
 deletions, a changed line, a rename, the text fallback for an unpinned
 review).
+
+A page that runs its scripts is served whole, under a policy tested to
+name nothing but its own item's files, with no frames, workers or
+connections, and its window is tested to go nowhere but that item.
+What a unit test can't reach, the window itself, is what
+`scripts/lab-check.sh` is for: run on a Mac, a page tries every way out
+it knows (the network, WebRTC, a fresh blank frame, link hints, new
+windows, Threshold's commands) while the script listens for anything
+that arrives.
 
 The Tauri shell is tested against real repositories. A pinned review
 renders the same diff across a new commit on `main`, and in the same

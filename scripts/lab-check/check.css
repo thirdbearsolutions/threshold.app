@@ -1,0 +1,7 @@
+body { font: 15px/1.45 -apple-system, system-ui, sans-serif; max-width: 52rem; margin: 2rem auto; padding: 0 1rem; }
+table { border-collapse: collapse; width: 100%; }
+td, th { border-bottom: 1px solid #ccc; padding: .3rem .5rem; text-align: left; vertical-align: top; }
+.blocked { color: #176b2c; }
+.through { color: #b00020; font-weight: 700; }
+.info { color: #555; }
+#sum { font-weight: 700; font-size: 1.1rem; }

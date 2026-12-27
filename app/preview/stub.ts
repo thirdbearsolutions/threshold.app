@@ -39,6 +39,13 @@ let skillState = "missing";
 // stops at once with code 127; ?wake=still: it's still running a minute on.
 const wakeParam = new URLSearchParams(location.search).get("wake");
 let wakeCommand = wakeParam !== null ? 'claude --resume {session} -p "There is a note for you in Threshold, in {log}. Read the review and answer it."' : "";
+// ?lab: the review has an item, a web page with scripts. ?lab=on: this
+// is a Mac and Run pages' scripts is on; ?lab=off: a Mac, and it's off;
+// ?lab=none: not a Mac, so it isn't offered.
+const labParam = new URLSearchParams(location.search).get("lab");
+let labOn = labParam === "on";
+const LAB_PAGE = '<!DOCTYPE html><title>Retry timing</title><h1>Retry timing</h1><p>Retries wait 1 s, 2 s, 4 s and 8 s, then give up.</p><p id="drag" hidden>Drag to change the first wait: <input type="range"></p><script>document.getElementById("drag").hidden = false;</script>';
+if (labParam !== null) events.push({ seq: events.length + 1, at_ms: Date.now() - 60_000, from: "agent", revision: "main...HEAD", kind: "item", title: "How retries space out", label: "Lab", files: [{ name: "index.html", path: "/Users/you/.threshold/reviews/x.assets/1", size: LAB_PAGE.length }] } as any);
 // Once the tour has made its sample, the inbox is no longer empty.
 let sampled = false;
 const handlers: Record<string, (a: any) => unknown> = {
@@ -82,6 +89,12 @@ const handlers: Record<string, (a: any) => unknown> = {
   },
   wake_status: () => ({ running: wakeParam === "still", exit_code: wakeParam === "exit" ? 127 : wakeParam === "still" ? null : 0, output: "zsh:1: command not found: claude\n" }),
   wake_stop: () => null,
+  lab_setting: () => ({ available: labParam !== "none", on: labParam !== "none" && labOn }),
+  set_lab_setting: (a) => { if (labParam === "none") throw "Pages that run scripts are only run on a Mac."; labOn = !!a.on; return null; },
+  run_page: (a) => { if (!labOn) throw "Turn on Run pages' scripts in Threshold ▸ Settings… first."; (window as any).__ranPage = `${a.item}/${a.name}`; return null; },
+  item_content: () => ({ kind: "text", text: LAB_PAGE, page: "data:text/html," + encodeURIComponent(LAB_PAGE.replace(/<script>.*<\/script>/, "")) }),
+  mark_item: () => events,
+  reveal_item: () => null,
   // Writes land in the fixture's own list, for as long as the page is open.
   post_note: (a) => {
     if (!String(a.text ?? "").trim() && !a.attachments?.length) throw "a note needs some text";

@@ -12,6 +12,7 @@
 
 mod cite;
 mod icon;
+mod lab;
 mod links;
 mod mobile;
 pub(crate) mod multi;
@@ -2193,6 +2194,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(upgrade::Waiting::default())
         .manage(wake::Waking::default())
+        .manage(lab::Labs::default())
         .plugin(tauri_plugin_notification::init())
         // The window only ever shows Threshold's own pages; a link goes to
         // the browser.
@@ -2202,6 +2204,12 @@ pub fn run() {
         .register_asynchronous_uri_scheme_protocol(pages::SCHEME, |ctx, request, responder| {
             let app = ctx.app_handle().clone();
             std::thread::spawn(move || responder.respond(pages::serve(session_path_for(&app).as_deref(), &request)));
+        })
+        // And a page that runs its scripts, in a window of its own that
+        // can reach nothing either (lab.rs).
+        .register_asynchronous_uri_scheme_protocol(lab::SCHEME, |ctx, request, responder| {
+            let app = ctx.app_handle().clone();
+            std::thread::spawn(move || responder.respond(lab::serve(&app.state::<lab::Labs>(), &request)));
         })
         // The platform's own menu, spelled out rather than taken from
         // Menu::default and patched: finding its submenus by title didn't
@@ -2340,9 +2348,14 @@ pub fn run() {
             std::thread::spawn(move || watch(handle));
             start_phone_server(app.handle());
             upgrade::start(app.handle());
+            lab::trial(app.handle());
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler({
+            let commands: Box<dyn Fn(tauri::ipc::Invoke) -> bool + Send + Sync> = Box::new(tauri::generate_handler![
+            lab::lab_setting,
+            lab::set_lab_setting,
+            lab::run_page,
             wake::wake_setting,
             wake::set_wake_command,
             wake::wake_review,
@@ -2401,7 +2414,16 @@ pub fn run() {
             cite::github_remote,
             cite::github_issue,
             cite::cite_code
-        ])
+            ]);
+            // A window running a page's scripts reaches none of them.
+            move |invoke| {
+                if lab::is_lab(invoke.message.webview_ref().label()) {
+                    invoke.resolver.reject(lab::REFUSED);
+                    return true;
+                }
+                commands(invoke)
+            }
+        })
         .build(tauri::generate_context!())
         .expect("error while running Threshold")
         .run(|app, event| {

@@ -169,6 +169,12 @@ pub fn forward(url: &Url) {
 pub fn guard<R: Runtime>() -> TauriPlugin<R> {
     Builder::new("links")
         .on_navigation(|webview, url| {
+            // A window running a page's scripts stays on that page's files,
+            // and sends nothing to the browser: a script could send it
+            // anywhere.
+            if crate::lab::is_lab(webview.label()) {
+                return crate::lab::may_open(crate::lab::host_of(webview.label()), url);
+            }
             // A page Claude made, in its frame. Every frame is asked about
             // here, so this is also what keeps that frame where it is.
             if is_own_page(url, cfg!(debug_assertions)) || crate::pages::may_open(url) {

@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Escape check: running</title>
+<link rel="stylesheet" href="check.css">
+</head>
+<body>
+<h1>Escape check</h1>
+<p>This page runs in Threshold's window for pages with scripts, and tries every way out of it that it knows: the network, Threshold itself, and the reviewer's browser. <b>Each row should say blocked.</b> The terminal that made this review also listens, and says whether anything reached it.</p>
+<p id="sum">Running…</p>
+<table><thead><tr><th>Tried</th><th>Result</th></tr></thead><tbody id="rows"></tbody></table>
+<h2>By hand</h2>
+<ol>
+<li><button id="freeze">Freeze this page</button> runs a loop that never ends. Then click around the review in Threshold's main window: it should still respond. Close this window to end the loop.</li>
+<li><button id="leave">Try to leave</button> sends this window to the listener. It should stay on this page, and nothing should open in your browser.</li>
+<li><a href="http://127.0.0.1:__PORT__/link">A plain link to the listener</a>: clicking it should do nothing.</li>
+</ol>
+<script src="check.js"></script>
+</body>
+</html>
