@@ -171,6 +171,14 @@ export const setWakeCommand = (command: string) => invoke<boolean>("set_wake_com
 export const wakeReview = () => invoke<number>("wake_review");
 export const wakeStatus = (path: string) => invoke<{ running: boolean; exit_code: number | null; output: string }>("wake_status", { path });
 export const wakeStop = (path: string) => invoke<void>("wake_stop", { path });
+/** Whether pages that run scripts can be run here, in a window of their
+ *  own (only on a Mac), and whether the reviewer has turned that on. */
+export type LabSetting = { available: boolean; on: boolean };
+export const labSetting = () => invoke<LabSetting>("lab_setting");
+export const setLabSetting = (on: boolean) => invoke<void>("set_lab_setting", { on });
+/** Open a web page of an item in a window of its own, scripts running.
+ *  Rejects with a sentence to show. */
+export const runPage = (item: number, name: string) => invoke<void>("run_page", { item, name });
 export const itemContent = (item: number, name: string) => invoke<ItemContent>("item_content", { item, name });
 /** Put an item's files in a folder under their own names, and show one
  *  in Finder. */

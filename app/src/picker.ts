@@ -9,7 +9,7 @@
 import { CHOICES, choose, currentChoice, type Choice } from "./theme";
 import { h } from "./util";
 import { loadSeen, saveSeen } from "./whatsnew";
-import { setWakeCommand, wakeSetting } from "./api";
+import { labSetting, setLabSetting, setWakeCommand, wakeSetting } from "./api";
 
 let open: HTMLElement | null = null;
 
@@ -90,10 +90,11 @@ export function openPicker(first: boolean, then?: (tour: boolean) => void, focus
       "div",
       { class: "picker", role: "dialog", "aria-modal": "true", "aria-labelledby": "picker-title" },
       h("h1", { class: "picker-title", id: "picker-title", text: first ? "Choose a look" : "Settings" }),
-      h("p", { class: "picker-lede", text: first ? "You can change it any time from Threshold ▸ Settings… (⌘,)." : "How Threshold looks, what it shows you, and what Wake runs." }),
+      h("p", { class: "picker-lede", text: first ? "You can change it any time from Threshold ▸ Settings… (⌘,)." : "How Threshold looks, what it shows you, and what it may run." }),
       h("div", { class: "picker-cards" }, ...cards),
       first ? "" : upgrades(focus === "whats-new"),
       first ? "" : wakePref(),
+      first ? "" : labPref(),
       first
         ? h(
             "div",
@@ -184,6 +185,38 @@ function wakePref(): HTMLElement {
       ),
     ),
   );
+}
+
+/** Whether a page Claude made that runs scripts can be run, in a window
+ *  of its own. Only on a Mac; off until turned on. */
+function labPref(): HTMLElement {
+  const box = h("input", { type: "checkbox", id: "lab-on" }) as HTMLInputElement;
+  const said = h("span", { class: "picker-note" });
+  const row = h(
+    "div",
+    { class: "picker-pref" },
+    box,
+    h(
+      "label",
+      { for: "lab-on" },
+      h("b", { text: "Run pages' scripts, in a window of their own" }),
+      h("span", {
+        class: "picker-note",
+        text: "A web page Claude made that runs scripts, such as a simulation or a chart you can drag, gets Run it. It opens in its own window, which can't reach the internet, Threshold, your files or other pages. Off: such pages are shown without their scripts.",
+      }),
+      said,
+    ),
+  );
+  // The row's own display would show it through `hidden`, so it is set here.
+  row.style.display = "none";
+  void labSetting().then((l) => { row.style.display = l.available ? "" : "none"; box.checked = l.on; }).catch(() => {});
+  box.addEventListener("change", () => {
+    said.textContent = "";
+    setLabSetting(box.checked)
+      .then(() => window.dispatchEvent(new Event("threshold:lab-setting")))
+      .catch((e) => { box.checked = !box.checked; said.textContent = String(e); });
+  });
+  return row;
 }
 
 /** Saves a wake command typed but not saved, when Done is pressed; false

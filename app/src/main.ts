@@ -5,7 +5,7 @@
 import type { BundlePayload, Pairing, PhoneStatus, UiPlace, Update, Chapter, ChapterState, Decision, DiffFile, DiffSize, HunkRef, LineAnchor, Mark, NotificationTarget, Pin, Place, Presence, ReviewSummary, DiffFacts, SessionEvent, Verdict } from "./api";
 import { attachmentsLabel, brokenLabel, isVideo, stepIndex } from "./media";
 import { pinState, revisionLabel, reposLabel, shortName, type RepoView } from "./repos";
-import { activeReview, chapterStates, decide, hasSession, loadPlace, savePlace, initialRepo, initialRevision, lineAnchors, listDecisions, listReviews, fileText, loadBundle, loadDiff, markChapter, nativeNotifications, notify, openReview, phonePairing, phoneRevoke, phoneStatus, pickRepoFolder, postNote, reviewRepo, reviewSizes, sessionEvents, setArchived, deleteReview, fileImage, updateReady, restartForUpdate, approveStack, apartParts, type Apart, hiddenParts, hiddenView, type Hidden, noteToLayer, type About, skillStatus, installSkill, revealSkill, startSample, isSample, openExternal, resolveThread, answerQuestion, saveAttachment, attachmentImage, citeCommits, citeCode, commitView, githubRemote, githubIssue, type CommitView, type Attachment, type SkillStatus, itemContent, markItem, revealItem, type ItemContent, type Spot, wakeSetting, wakeReview, wakeStatus, wakeStop } from "./api";
+import { activeReview, chapterStates, decide, hasSession, loadPlace, savePlace, initialRepo, initialRevision, lineAnchors, listDecisions, listReviews, fileText, loadBundle, loadDiff, markChapter, nativeNotifications, notify, openReview, phonePairing, phoneRevoke, phoneStatus, pickRepoFolder, postNote, reviewRepo, reviewSizes, sessionEvents, setArchived, deleteReview, fileImage, updateReady, restartForUpdate, approveStack, apartParts, type Apart, hiddenParts, hiddenView, type Hidden, noteToLayer, type About, skillStatus, installSkill, revealSkill, startSample, isSample, openExternal, resolveThread, answerQuestion, saveAttachment, attachmentImage, citeCommits, citeCode, commitView, githubRemote, githubIssue, type CommitView, type Attachment, type SkillStatus, itemContent, markItem, revealItem, type ItemContent, type Spot, wakeSetting, wakeReview, wakeStatus, wakeStop, labSetting, runPage, type LabSetting } from "./api";
 import { ASKS, ASK_MENU, askedFor, askRequest, clock, formLabel, formOf, hasScript, itemOf, itemsOf, lineOf, notesOn, parseTable, pendingAsks, spotLabel, type AskKind, type Item, type Subject } from "./alongside";
 import { splitRequest } from "./split";
 import { listen } from "@tauri-apps/api/event";
@@ -4425,7 +4425,7 @@ function renderItemFile(i: Item, name: string, data: ItemContent | "loading" | {
     return h(
       "div",
       { class: "item-framed" },
-      kept(`script|${itemFileKey(seq, name)}`, () => hasScript(data.text)) ? h("div", { class: "commit-note muted", text: "This page has scripts, which don't run here. To run them, use Show in Finder and open it in a browser." }) : "",
+      kept(`script|${itemFileKey(seq, name)}`, () => hasScript(data.text)) ? scriptNote(seq, name) : "",
       h("div", { class: "item-frame", "data-src": page, "data-file": name, "data-plays": kept(`plays|${itemFileKey(seq, name)}`, () => /<(video|audio)\b/i.test(data.text)) ? "1" : undefined, "data-title": `${i.title}, ${name}` }),
     );
   }
@@ -4527,6 +4527,35 @@ function itemVideo(key: string, src: string): HTMLVideoElement {
   v.muted = true;
   videoNodes.set(key, v);
   return v;
+}
+
+/** Whether pages that run scripts can be run here, and are to be. */
+let lab: LabSetting = { available: false, on: false };
+async function loadLabSetting(): Promise<void> {
+  lab = await labSetting().catch(() => ({ available: false, on: false }));
+}
+
+/** Over a page whose scripts don't run in the frame: how to run them. */
+function scriptNote(seq: number, name: string): HTMLElement {
+  if (!lab.on) {
+    // Where Threshold can run it, that's the way: a browser keeps the page
+    // off nothing.
+    const how = lab.available
+      ? "To run them in a window of their own, with no internet, turn on Run pages' scripts in Threshold ▸ Settings…."
+      : "Opened in a browser they would run, with your browser's access to the internet.";
+    return h("div", { class: "commit-note muted", text: `This page has scripts, which don't run here. ${how}` });
+  }
+  return h(
+    "div",
+    { class: "commit-note muted item-runs" },
+    h("button", {
+      class: "btn small",
+      text: "Run it",
+      title: "Opens the page in a window of its own, with its scripts running",
+      onClick: () => void runPage(seq, name).catch((e) => { state.error = String(e); render(); }),
+    }),
+    h("span", { text: " This page has scripts, which don't run here. Run it opens it in a window of its own, with no internet and no way into Threshold. It isn't part of the change." }),
+  );
 }
 
 /** Where a web page's frame loads it from, for a file that is one. */
@@ -6714,6 +6743,8 @@ async function init(): Promise<void> {
   if (session) state.showInbox = false;
 
   await loadWakeSetting();
+  await loadLabSetting();
+  window.addEventListener("threshold:lab-setting", () => void loadLabSetting().then(render));
   window.addEventListener("threshold:wake-setting", () => void loadWakeSetting().then(render));
   await reopen(session, repo);
   // Then the screen and panes as they were left. After the review, since

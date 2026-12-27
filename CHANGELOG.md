@@ -2,6 +2,12 @@
 
 What changed in Threshold, newest first, for anyone deciding whether to update.
 
+## 2026-12-27
+
+### Added
+
+- On a Mac, a web page Claude made can now run its scripts, such as a simulation you can drag. Turn on **Run pages' scripts** in Settings, then press **Run it** above the page. It opens in its own window, which can't reach the internet, your browser or Threshold. Needs macOS 14.
+
 ## 2026-12-26
 
 ### Added

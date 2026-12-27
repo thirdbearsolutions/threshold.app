@@ -24,7 +24,7 @@ use threshold_core::Event;
 pub const SCHEME: &str = "threshold-page";
 
 /// The first part of a host: which review, as something a host can hold.
-fn review_key(log: &Path) -> String {
+pub(crate) fn review_key(log: &Path) -> String {
     let name = log.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     format!("{:x}", Sha256::digest(name.as_bytes()))[..16].to_string()
 }
@@ -331,18 +331,22 @@ pub fn link(url: &tauri::Url) -> Option<Link> {
     Some(Link { base: format!("{SCHEME}://{}/", url.host_str()?), name: decoded(url.path())?, part: url.fragment().map(Into::into) })
 }
 
-fn is_page(name: &str) -> bool {
+pub(crate) fn is_page(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     lower.ends_with(".html") || lower.ends_with(".htm")
 }
 
 /// Only what a page is drawn with is served as itself. The rest is text,
 /// or bytes nothing draws.
-fn mime(name: &str, bytes: &[u8]) -> &'static str {
+pub(crate) fn mime(name: &str, bytes: &[u8]) -> &'static str {
     match name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).as_deref() {
         // Any other encoding could be read as another page than the one cleaned.
         Some("html" | "htm") if std::str::from_utf8(bytes).is_ok() => "text/html; charset=utf-8",
         Some("css") => "text/css; charset=utf-8",
+        // Only ever run in a page's own window (lab.rs); a frame runs nothing.
+        Some("js" | "mjs") => "text/javascript; charset=utf-8",
+        Some("json") => "application/json",
+        Some("wasm") => "application/wasm",
         Some("svg") => "image/svg+xml",
         Some("png" | "apng") => "image/png",
         Some("jpg" | "jpeg") => "image/jpeg",
@@ -377,7 +381,7 @@ fn range(asked: &str, len: usize) -> Option<(usize, usize)> {
 }
 
 /// The name a path stands for: `%` escapes undone.
-fn decoded(path: &str) -> Option<String> {
+pub(crate) fn decoded(path: &str) -> Option<String> {
     let raw = path.strip_prefix('/')?.as_bytes();
     let mut out = Vec::with_capacity(raw.len());
     let mut i = 0;
@@ -420,17 +424,24 @@ pub fn serve(log: Option<&Path>, request: &Request<Vec<u8>>) -> Response<Vec<u8>
         Some((name, bytes))
     };
     // The host goes into a header, and is only ever one of ours there.
-    let (mut status, kind, mut body, policy) = match found() {
+    match found() {
         Some((name, bytes)) => {
             let kind = mime(&name, &bytes);
-            if !kind.starts_with("text/html") {
-                (StatusCode::OK, kind, bytes, policy(&host))
-            } else {
-                (StatusCode::OK, kind, cleaned(&String::from_utf8_lossy(&bytes)).into_bytes(), policy(&host))
-            }
+            let body = if kind.starts_with("text/html") { cleaned(&String::from_utf8_lossy(&bytes)).into_bytes() } else { bytes };
+            respond(request, StatusCode::OK, kind, body, policy(&host))
         }
-        None => (StatusCode::NOT_FOUND, "text/plain; charset=utf-8", b"This file isn't among the ones Claude handed over.".to_vec(), "sandbox; default-src 'none'".into()),
-    };
+        None => not_handed_over(request),
+    }
+}
+
+/// What a frame is told for a file that isn't one of the item's.
+pub(crate) fn not_handed_over(request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
+    respond(request, StatusCode::NOT_FOUND, "text/plain; charset=utf-8", b"This file isn't among the ones Claude handed over.".to_vec(), "sandbox; default-src 'none'".into())
+}
+
+/// A file as a page's frame or window is given it: in pieces if asked,
+/// never cached, and saying what it may do.
+pub(crate) fn respond(request: &Request<Vec<u8>>, mut status: StatusCode, kind: &str, mut body: Vec<u8>, policy: String) -> Response<Vec<u8>> {
     let mut out = Response::builder();
     let len = body.len();
     let part = request.headers().get(header::RANGE).and_then(|r| r.to_str().ok()).and_then(|r| range(r, len));

@@ -639,6 +639,15 @@ it lands in the change. Then hand over the file or the folder:
   HTML and CSS, and put its styles, images and fonts in the folder and
   link to them by relative path. Draw a chart as SVG in the page.
   A link to the web opens in the reader's browser.
+- A page that needs its scripts (a simulation, something to drag) can
+  have them: on a Mac the reviewer can choose **Run it**, which opens it
+  in a window of its own. There it still has no network, no storage and
+  no links out, so put every script in the folder and load it by
+  relative path, and keep its data in the folder too. Make it read well
+  without its scripts as well, since that is how it is shown until the
+  reviewer runs it: put the answer for the default values in the page
+  itself (a table, an SVG), and start the controls `hidden`, for the
+  script to show.
 - Every file in the folder goes, except `.DS_Store`. Leave out what can be rebuilt (`node_modules`, build output,
   caches) and anything secret. A file can be up to 20 MB.
 - Say in it what it doesn't show. A recording of the one path that
