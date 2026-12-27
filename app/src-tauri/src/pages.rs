@@ -345,8 +345,6 @@ pub(crate) fn mime(name: &str, bytes: &[u8]) -> &'static str {
         Some("css") => "text/css; charset=utf-8",
         // Only ever run in a page's own window (lab.rs); a frame runs nothing.
         Some("js" | "mjs") => "text/javascript; charset=utf-8",
-        Some("json") => "application/json",
-        Some("wasm") => "application/wasm",
         Some("svg") => "image/svg+xml",
         Some("png" | "apng") => "image/png",
         Some("jpg" | "jpeg") => "image/jpeg",

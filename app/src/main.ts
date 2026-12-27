@@ -4542,7 +4542,7 @@ function scriptNote(seq: number, name: string): HTMLElement {
     // off nothing.
     const how = lab.available
       ? "To run them in a window of their own, with no internet, turn on Run pages' scripts in Threshold ▸ Settings…."
-      : "Opened in a browser they would run, with your browser's access to the internet.";
+      : "To run them, use Show in Finder and open it in a browser, where nothing keeps it off the internet.";
     return h("div", { class: "commit-note muted", text: `This page has scripts, which don't run here. ${how}` });
   }
   return h(

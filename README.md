@@ -325,9 +325,10 @@ the verdict doesn't cover it.
   page's own files: no network (anything a content policy doesn't stop
   goes to a proxy inside Threshold that goes nowhere), no WebRTC, no
   links out, not even to your browser, and none of Threshold's commands.
-  It's off until you turn it on. `scripts/lab-check.sh` checks all of
-  this on your Mac: it puts a page in your inbox that tries every way out
-  it knows, and listens for anything that reaches it.
+  It's off until you turn it on. `scripts/lab-check.sh`, run from a
+  clone of this repository, puts a page in your inbox that tries the ways
+  out it knows, and listens for anything that reaches it. It isn't
+  proof: a clean run says only that those ways are closed.
 - **Talking about it.** Comment on a line, a table row, a moment in a
   video or the whole thing. It can be marked like a chapter.
 - **After a revision**, anything made before it says so, and can be asked

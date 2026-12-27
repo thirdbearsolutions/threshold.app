@@ -182,7 +182,11 @@ pub async fn run_page(app: AppHandle, item: u64, name: String) -> Result<(), Str
         open.navigate(page).map_err(|e| e.to_string())?;
         return open.set_focus().map_err(|e| e.to_string());
     }
-    app.state::<Labs>().0.lock().unwrap_or_else(|e| e.into_inner()).insert(host.clone(), log.clone());
+    // One window per item: a second press while the first is being made
+    // waits for that one rather than making, or unmaking, another.
+    if app.state::<Labs>().0.lock().unwrap_or_else(|e| e.into_inner()).insert(host.clone(), log.clone()).is_some() {
+        return Ok(());
+    }
     let start = Url::parse(&format!("{SCHEME}://{host}/")).map_err(|e| e.to_string())?;
     let proxy = match dead_end() {
         Some(port) => port,

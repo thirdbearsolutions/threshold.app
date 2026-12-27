@@ -640,10 +640,14 @@ it lands in the change. Then hand over the file or the folder:
   link to them by relative path. Draw a chart as SVG in the page.
   A link to the web opens in the reader's browser.
 - A page that needs its scripts (a simulation, something to drag) can
-  have them: on a Mac the reviewer can choose **Run it**, which opens it
+  have them. Say in it which code it models, since it is your own model
+  of the change, not the change itself. On a Mac the reviewer can
+  choose **Run it**, which opens it
   in a window of its own. There it still has no network, no storage and
-  no links out, so put every script in the folder and load it by
-  relative path, and keep its data in the folder too. Make it read well
+  no links out, and it can't fetch anything, not even its own files: put
+  every script in the folder and load it with a `<script src>` by
+  relative path, and put its data in a script too, not in a file it
+  fetches. Make it read well
   without its scripts as well, since that is how it is shown until the
   reviewer runs it: put the answer for the default values in the page
   itself (a table, an SVG), and start the controls `hidden`, for the

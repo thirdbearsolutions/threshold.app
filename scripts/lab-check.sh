@@ -10,8 +10,8 @@
 # Run pages' scripts in Settings, open the review, open the page under
 # Alongside it and press Run it. The page tries every way out it knows and
 # shows each result. Then press Enter here: this says whether anything
-# reached the port. Needs python3, and the threshold-review skill
-# (scripts/install-skill.sh) or a clone of this repository.
+# reached the port. Run it from a clone of this repository; it needs
+# python3.
 #
 # Nothing it makes is part of any real review. Delete the review from
 # Threshold's Archived list when you're done.

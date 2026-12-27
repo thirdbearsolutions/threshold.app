@@ -2188,6 +2188,8 @@ pub fn run() {
                         | tauri_plugin_window_state::StateFlags::MAXIMIZED
                         | tauri_plugin_window_state::StateFlags::FULLSCREEN,
                 )
+                // A page's own window is opened fresh each time, not kept.
+                .with_filter(|label| !lab::is_lab(label))
                 .build(),
         )
         .plugin(tauri_plugin_dialog::init())
